@@ -9,11 +9,14 @@
             [codecloud.render.hud.chooser :as chooser]
             [codecloud.render.hud.coworkers :as coworkers]
             [codecloud.render.hud.dock :as dock]
+            [codecloud.render.hud.find-bar :as find-bar]
+            [codecloud.render.hud.hover :as hover]
             [codecloud.render.hud.inspector :as inspector]
             [codecloud.render.hud.legend :as legend]
             [codecloud.render.hud.menu :as menu]
             [codecloud.render.hud.messages :as messages]
             [codecloud.render.hud.pointer :as pointer]
+            [codecloud.render.hud.preview :as preview]
             [codecloud.render.hud.repl-view :as repl-view]
             [codecloud.render.hud.search :as search]
             [codecloud.render.hud.timeline :as timeline]
@@ -21,14 +24,14 @@
             [codecloud.render.hud.toolbar :as toolbar]
             [codecloud.render.hud.views :as views]))
 
-(def panels
+(def panel-definitions
   "Every overlay panel in drawing order."
-  [title/panel toolbar/panel search/panel
+  [title/panel toolbar/panel find-bar/panel search/panel
    messages/status-panel messages/notices-panel messages/empty-panel
-   legend/panel views/panel arrange/panel coworkers/panel coworkers/following-panel assistant-view/panel inspector/panel
+   legend/panel views/panel arrange/panel coworkers/panel assistant-view/panel inspector/panel
    timeline/panel
    repl-view/panel menu/panel chooser/panel
-   pointer/tooltip-panel pointer/dive-panel])
+   preview/panel hover/panel pointer/tooltip-panel pointer/dive-panel])
 
 (defn- follow-edges!
   "Marks `root` while the pointer is near the top or the bottom edge of
@@ -85,7 +88,7 @@
                                      (dock/add-pane! side-dock id (:root instance)))
                                  (.appendChild root (:root instance)))
                                [id (assoc instance :update (:update panel))])))
-                      panels)]
+                      panel-definitions)]
     (.appendChild container root)
     (follow-edges! root)
     {:root root :panels mounted :dock side-dock}))
@@ -101,9 +104,23 @@
   (dock/update-dock! dock state))
 
 (defn update-pointer-overlays!
-  "Moves the tooltip and dive ring with the pointer. Runs every frame."
+  "Moves the tooltip and dive ring with the pointer and keeps the preview
+  of a definition beside it. Runs every frame."
   [{:keys [panels]} pointer-state]
+  (preview/update-preview! (:preview panels) pointer-state)
   (pointer/update-overlays! (:tooltip panels) (:dive panels) pointer-state))
+
+(defn scroll-preview!
+  "Scrolls an open preview of a definition too tall for the window,
+  returning true when it took the scroll."
+  [{:keys [panels]} pixels]
+  (preview/scroll! (:preview panels) pixels))
+
+(defn focus-find!
+  "Gives the keyboard to the find bar's query field, or its replace field
+  for `target` :replacement."
+  [{:keys [panels]} target]
+  (find-bar/focus! (:find panels) target))
 
 (defn apply-theme!
   "Sets the overlay's colors from the palette for the sky's current theme."
@@ -112,7 +129,8 @@
         properties [["--ink" :ink] ["--ink-soft" :ink-soft] ["--cycle" :cycle] ["--cycle-warning" :cycle-warning]
                     ["--parse-error" :parse-error] ["--panel" :panel] ["--panel-edge" :panel-edge]
                     ["--accent" :accent] ["--edge" :edge-strong] ["--problem-error" :problem-error]
-                    ["--problem-warning" :problem-warning] ["--problem-information" :problem-information]]]
+                    ["--problem-warning" :problem-warning] ["--problem-information" :problem-information]
+                    ["--inspect-gold" :inspect-gold] ["--inspect-glow" :inspect-glow]]]
     (.setAttribute document-element "data-sky" (name theme-name))
     (doseq [[property color-key] properties]
       (.setProperty (.-style document-element) property (palette/hex-of theme-name color-key)))

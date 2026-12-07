@@ -11,7 +11,7 @@
   `port`, the body parsed when it is JSON."
   [port {:keys [method path headers body] :or {method "POST" path "/mcp"}}]
   (js/Promise.
-   (fn [resolve reject]
+   (fn [fulfill reject]
      (let [^js request (.request http #js {:host "127.0.0.1" :port port :method method :path path
                                            :headers (clj->js headers)}
                                  (fn [^js response]
@@ -21,7 +21,7 @@
                                           (fn []
                                             (let [text (.toString (js/Buffer.concat chunks) "utf8")
                                                   json? (string/includes? (or (gobj/get (.-headers response) "content-type") "") "json")]
-                                              (resolve {:status (.-statusCode response)
+                                              (fulfill {:status (.-statusCode response)
                                                         :headers (js->clj (.-headers response))
                                                         :body (if (and json? (seq text)) (js->clj (js/JSON.parse text)) text)})))))))]
        (.on request "error" reject)

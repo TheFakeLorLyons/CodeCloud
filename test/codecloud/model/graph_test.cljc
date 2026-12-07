@@ -1,9 +1,9 @@
 (ns codecloud.model.graph-test
   (:require [clojure.test :refer [deftest is testing]]
+            [codecloud.languages.clojure :as clojure]
             [codecloud.model.cycles :as cycles]
             [codecloud.model.graph :as graph]
             [codecloud.model.importance :as importance]
-            [codecloud.model.parse :as parse]
             [codecloud.model.restriction :as restriction]
             [codecloud.model.snapshot :as snapshot]))
 
@@ -24,7 +24,7 @@
    "build.clj" "(require '[shop.core :as core]) (core/run)"})
 
 (def file-facts
-  (mapv (fn [[path text]] (parse/analyze-file path text)) sources))
+  (mapv (fn [[path text]] (clojure/read-namespace path text {})) sources))
 
 (defn- edge-between [edges from to]
   (some #(when (and (= from (:from %)) (= to (:to %))) %) edges))
@@ -53,12 +53,30 @@
       (is (= [] (:external-requires (get nodes "shop.cart")))))))
 
 (deftest refer-all-resolves-against-definitions
-  (let [facts (mapv (fn [[path text]] (parse/analyze-file path text))
+  (let [facts (mapv (fn [[path text]] (clojure/read-namespace path text {}))
                     {"src/a.clj" "(ns a (:use b)) (defn x [] (helper) (helper) (map inc []))"
                      "src/b.clj" "(ns b) (defn helper [] 1)"})
         {:keys [edges nodes]} (graph/build-graph facts)]
     (is (= 2 (:reference-count (edge-between edges "a" "b"))))
     (is (= 2 (:inbound-count (first (:definitions (get nodes "b"))))))))
+
+(deftest clojure-nodes-keep-the-names-their-requirements-reach
+  (let [{:keys [nodes]} (graph/build-graph file-facts)]
+    (testing "aliases name the namespaces they stand for"
+      (is (= {"cart" "shop.cart" "db" "shop.db"} (:aliases (get nodes "shop.core"))))
+      (is (= {"core" "shop.core"} (:aliases (get nodes "build.clj"))) "a script's top-level require counts"))
+    (testing "a namespace that refers nothing keeps empty tables"
+      (is (= {} (:refers (get nodes "shop.core"))))
+      (is (= [] (:refer-all (get nodes "shop.core"))))))
+  (let [facts (mapv (fn [[path text]] (clojure/read-namespace path text {}))
+                    {"src/a.clj" "(ns a (:use b) (:require [c :refer [deep] :rename {deep shallow}]))"
+                     "src/b.clj" "(ns b)"
+                     "src/c.clj" "(ns c) (defn deep [] 1)"})
+        {:keys [nodes]} (graph/build-graph facts)]
+    (testing "referred names keep the qualified names they stand for, renamed ones by their new names"
+      (is (= {"shallow" "c/deep"} (:refers (get nodes "a")))))
+    (testing ":use refers every name of its namespace"
+      (is (= ["b"] (:refer-all (get nodes "a")))))))
 
 (deftest finds-cycles
   (let [{:keys [nodes edges]} (graph/build-graph file-facts)
@@ -75,10 +93,11 @@
                                                            {:from "y" :to "x" :kind :load :load-platforms #{:cljs}}])))))))
 
 (deftest cljc-namespaces-may-require-their-own-macros
-  (let [facts [(parse/analyze-file "src/lib/core.cljc"
-                                   "(ns lib.core #?(:cljs (:require-macros [lib.core])) (:require [lib.util :as util]))
-                                    (defmacro m [] 1) (defn f [] (util/g))")
-               (parse/analyze-file "src/lib/util.cljc" "(ns lib.util) (defn g [] 2)")]
+  (let [facts [(clojure/read-namespace "src/lib/core.cljc"
+                                       "(ns lib.core #?(:cljs (:require-macros [lib.core])) (:require [lib.util :as util]))
+                                    (defmacro m [] 1) (defn f [] (util/g))"
+                                       {})
+               (clojure/read-namespace "src/lib/util.cljc" "(ns lib.util) (defn g [] 2)" {})]
         {:keys [nodes edges]} (graph/build-graph facts)]
     (is (nil? (edge-between edges "lib.core" "lib.core")))
     (is (empty? (:cycles (cycles/find-cycles (keys nodes) edges))))

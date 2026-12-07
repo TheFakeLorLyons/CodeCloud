@@ -58,6 +58,6 @@
   (testing "a Clojure file requiring a module by a relative string reaches its exports through the alias"
     (let [page {:id "web/js/plot.js" :kind :module :language :javascript :files [{:path "web/js/plot.js"}]}]
       (is (= [{:line 3 :column 2}]
-             (uses/places {:path "src/app/core.cljs"
+             (uses/places {:path "src/app/core.cljs" :language :clojure
                            :text "(ns app.core\n  (:require [\"../../web/js/plot.js\" :as chart]))\n(chart/plot 1)\n"}
                           page {:name "plot" :kind :function :line 5 :path "web/js/plot.js"}))))))

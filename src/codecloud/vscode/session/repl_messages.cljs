@@ -1,16 +1,18 @@
 (ns codecloud.vscode.session.repl-messages
   "A session's handlers for REPL tabs, Calva's tab, and shell tabs, and
   evaluation from VS Code's editor."
-  (:require ["path" :as path]
-            [clojure.string :as string]
+  (:require [clojure.string :as string]
             [codecloud.io.task :as task]
             [codecloud.protocol :as protocol]
             [codecloud.vscode.api :as api]
+            [codecloud.vscode.api.extensions :as vscode-extensions]
             [codecloud.vscode.calva :as calva]
             [codecloud.vscode.editor-evaluation :as editor-evaluation]
+            [codecloud.vscode.pty :as pty]
             [codecloud.vscode.repl-host :as repl-host]
             [codecloud.vscode.session.common :as common]
-            [codecloud.vscode.shells :as shells]))
+            [codecloud.vscode.shells :as shells]
+            ["path" :as path]))
 
 (defn repl-context
   "What REPL tab `tab`'s functions need from a session, its REPL made when
@@ -30,7 +32,7 @@
   other tab."
   [{:keys [host calva-tabs root-directory] :as session} tab act]
   (when-let [calva-state (get @calva-tabs tab)]
-    (task/then (api/calva-api)
+    (task/then (vscode-extensions/calva-api)
                (fn [calva-api]
                  (act {:calva calva-state
                        :api calva-api
@@ -93,9 +95,24 @@
 (defmethod common/handle-message :view/shell-interrupt [session message]
   (shells/interrupt! (shell-context session) message))
 
+(defmethod common/handle-message :view/pty-input [session message]
+  (pty/write! (shell-context session) message))
+
+(defmethod common/handle-message :view/pty-resize [session message]
+  (pty/resize! (shell-context session) message))
+
+(defmethod common/handle-message :view/pty-ack [session message]
+  (pty/acknowledge! (shell-context session) message))
+
+(defn session-tabs
+  "The REPL, Calva, and shell tabs the host keeps for a session's view,
+  which a reloaded view takes back."
+  [{:keys [repls calva-tabs shells]}]
+  (vec (concat (keys @repls) (keys @calva-tabs) (keys @shells))))
+
 (defmethod common/handle-message :view/list-terminals [session _message]
   (common/post! session (protocol/message :host/terminals {:terminals (shells/list-terminals)
-                                                   :calva? (api/calva-installed?)})))
+                                                   :calva? (vscode-extensions/calva-installed?)})))
 
 (defn evaluate-from-editor!
   "Passes an evaluation from a VS Code editor, `request` as

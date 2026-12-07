@@ -1,0 +1,18 @@
+// The palette: yellowed wallpaper, damp carpet, and fluorescent light.
+$wallpaper: #cbb85a !default;
+$carpet: #7d6b3a !default;
+$light: #fbf6d8 !default;
+$ink: #2f2a12 !default;
+$water: #4f7d8c !default;
+$smiler: #f1f1f1 !default;
+$map-font: ui-monospace, "DejaVu Sans Mono", monospace !default;
+
+// Each level's wall and floor, as colors and as glyphs, in the levels' order.
+$themes: (
+  "lobby": (wall: $wallpaper, floor: $carpet, wall-glyph: "#", floor-glyph: "."),
+  "habitable-zone": (wall: #a9a596, floor: #5e5b50, wall-glyph: "%", floor-glyph: ","),
+  "pipe-dreams": (wall: #6f5a43, floor: #2f2722, wall-glyph: "=", floor-glyph: ":"),
+);
+
+// Each glyph the map draws, with its color.
+$glyphs: (player: ("@" $ink), smiler: ("S" $smiler), exit: ("E" $ink), water: ("~" $water));

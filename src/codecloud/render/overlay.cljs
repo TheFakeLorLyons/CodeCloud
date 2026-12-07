@@ -2,12 +2,13 @@
   "Overlay facts worked out each frame, the labels, the folder clouds on
   screen, and the hovered thing."
   (:require [codecloud.presentation.arrangement :as arrangement]
-            [codecloud.presentation.ui-state :as ui-state]
+            [codecloud.presentation.edit-session :as edit-session]
             [codecloud.presentation.wording :as wording]
             [codecloud.presentation.zoom :as zoom]
             [codecloud.render.camera :as camera]
             [codecloud.render.gestures :as gestures]
             [codecloud.render.grid :as grid]
+            [codecloud.render.inspect-view :as inspect-view]
             [codecloud.render.navigation :as navigation]
             [codecloud.render.pages :as pages]
             [codecloud.render.windows :as windows]))
@@ -113,11 +114,11 @@
 (defn- folder-labels
   "Label candidates for folder clouds seen from afar."
   [app lifting?]
-  (let [{:keys [directory-visuals folder-screens hover]} @(:frame app)
+  (let [{:keys [directory-visuals hover] screens :folder-screens} @(:frame app)
         smallest-pixels 26
         largest-share 0.9
         label-rise 0.72]
-    (for [[path {:keys [screen-x screen-y radius-pixels on-screen? depth]}] folder-screens
+    (for [[path {:keys [screen-x screen-y radius-pixels on-screen? depth]}] screens
           :let [{:keys [prefix leaf emphasis]} (get directory-visuals path)]
           :when (and on-screen? (< smallest-pixels radius-pixels (* largest-share (camera/viewport-height app)))
                      (not (and lifting? (< (or emphasis 1) 0.5))))]
@@ -155,6 +156,7 @@
       (let [hit (when (:inside? pointer) (gestures/pick app (:ndc-x pointer) (:ndc-y pointer)))
             hover (when hit (select-keys hit [:kind :id :node :origin :path]))
             previous (:hover @(:frame app))]
+        (inspect-view/refresh! app hit (gestures/readable-code? hit))
         (swap! (:frame app) assoc :hover hover)
         (when (not= (select-keys previous [:kind :id :path]) (select-keys hover [:kind :id :path]))
           (swap! (:frame app) assoc :hover-since (js/performance.now)))
@@ -176,9 +178,8 @@
              (filter #(<= (:line %) line (:end-line %)) (get-in state [:diagnostics (:path origin)])))))
 
 (defn shown-hover
-  "What the tooltip describes, which is the hovered page, line, or folder
-  cloud unless it is lifted or carried. A window has its own bar and so
-  no tooltip. Code waits until the pointer rests on it, and a line with
+  "What the tooltip describes: the hovered page, line, or folder unless
+  lifted or carried. Code waits for the pointer to rest, and a line with
   problems shows them sooner, even on the lifted page."
   [app now]
   (let [{:keys [hover hover-since pointer directory-visuals visuals carried]} @(:frame app)
@@ -200,7 +201,7 @@
                          :unit-words (wording/unit-words {:namespaces (select-keys (get-in state [:snapshot :namespaces])
                                                                                    (:member-ids folder))})))
         :code (assoc hover
-                     :editable? (ui-state/editable? state (:node hover) (get-in hover [:origin :path]))
+                     :editable? (edit-session/editable? state (:node hover) (get-in hover [:origin :path]))
                      :problems problems)
         :namespace (assoc hover
                           :rank (get-in visuals [(:id hover) :rank])

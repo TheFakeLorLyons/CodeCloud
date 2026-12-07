@@ -57,4 +57,10 @@
 (defn pause
   "Promise that resolves after `milliseconds`, letting other work run."
   [milliseconds]
-  (js/Promise. (fn [resolve _reject] (js/setTimeout resolve milliseconds))))
+  (js/Promise. (fn [fulfill _reject] (js/setTimeout fulfill milliseconds))))
+
+(defn next-turn
+  "Promise that resolves once the event loop has handled what waits, so a
+  long run of work lets other work in between its steps."
+  []
+  (js/Promise. (fn [fulfill _reject] (js/setImmediate fulfill))))

@@ -1,14 +1,13 @@
 (ns codecloud.render.editing-view
-  "Editing on a page in the cloud. The text of pages whose files have
-  buffers is lexed again only where an edit changed it, the caret, the
-  selection, and the brackets matching at the caret are drawn on the
-  page, and the text position under the pointer is found."
-  (:require ["three" :as three]
-            [codecloud.languages.lexer :as lexer]
+  "Editing on a page in the cloud: relexing only what an edit changed,
+  drawing the caret, selection, and matching brackets, and finding the text
+  position under the pointer."
+  (:require [codecloud.languages.lexer :as lexer]
             [codecloud.languages.lexicons :as lexicons]
             [codecloud.presentation.code-colors :as code-colors]
             [codecloud.presentation.color :as color]
             [codecloud.presentation.editing-state :as editing-state]
+            [codecloud.presentation.inspection :as inspection]
             [codecloud.presentation.page :as page]
             [codecloud.presentation.palette :as palette]
             [codecloud.render.pages :as pages]
@@ -46,7 +45,7 @@
                 text-of (fn [path] (some #(when (= path (:path %)) (:text %)) files))
                 lines (pages/panel-lines node-files
                                          (fn [{:keys [path language]}]
-                                           (let [language-id (or language :clojure)]
+                                           (let [language-id (or language :plain)]
                                              (if-let [{buffer-lines :lines} (get buffers path)]
                                                (buffer-tokens cache path language-id buffer-lines)
                                                (text/tokenize-source language-id (or (text-of path) ""))))))
@@ -78,40 +77,56 @@
 (defn- line-text [{:keys [lines]} line]
   (get lines line ""))
 
+(defn- pointed-place
+  "[line visual] under the page-local point `local` in file `path`: the
+  zero-based line and the fractional screen column along it, whichever of
+  the line's rows the point is on. Nil off the file's code, unless
+  `nearest?` takes the nearest row."
+  [page-object local path nearest?]
+  (let [{:keys [geometry files]} (:visual page-object)
+        {:keys [panel-line column]} (page/place-at geometry local nearest?)
+        origin (when panel-line (page/panel-line-origin files panel-line))]
+    (when (and origin (= path (:path origin)) (not (:heading? origin)))
+      [(dec (:line origin)) column])))
+
 (defn text-position
   "Zero-based [line column] in the buffer at the page-local point `local`,
-  or nil off its file; with `nearest?`, a point beside it lands on the
-  file's nearest end."
+  the gap between characters nearest it, or nil off its file; with
+  `nearest?`, a point beside it lands on the file's nearest end."
   [page-object local buffer nearest?]
   (let [{:keys [geometry files]} (:visual page-object)
-        panel-line (if nearest? (page/line-near geometry local) (page/line-at geometry local))
-        origin (when panel-line (page/panel-line-origin files panel-line))
         path (:path buffer)]
-    (cond
-      (and origin (= path (:path origin)) (not (:heading? origin)))
-      (let [line (dec (:line origin))
-            column (quot panel-line (:rows geometry))
-            code-left (+ (page/column-left geometry column) (* (:gutter-characters geometry) (:character-width geometry)))
-            visual (js/Math.round (/ (- (first local) code-left) (:character-width geometry)))]
-        [line (editing-state/column-at-visual (line-text buffer line) (max 0 visual) page/tab-size)])
+    (if-let [[line visual] (pointed-place page-object local path nearest?)]
+      [line (editing-state/column-at-visual (line-text buffer line) (max 0 (js/Math.round visual)) page/tab-size)]
+      (when nearest?
+        (let [panel-line (page/line-near geometry local)
+              first-panel-line (page/origin-panel-line files path 1)]
+          (if (and first-panel-line panel-line (< panel-line first-panel-line))
+            [0 0]
+            (let [last-line (dec (count (:lines buffer)))]
+              [last-line (count (line-text buffer last-line))])))))))
 
-      nearest?
-      (let [first-panel-line (page/origin-panel-line files path 1)]
-        (if (and first-panel-line panel-line (< panel-line first-panel-line))
-          [0 0]
-          (let [last-line (dec (count (:lines buffer)))]
-            [last-line (count (line-text buffer last-line))])))
-
-      :else nil)))
+(defn character-position
+  "Zero-based [line column] of the character drawn under the page-local
+  point `local` in file `path`, whose lines are `token-lines`, or nil off
+  its code."
+  [page-object local path token-lines]
+  (when-let [[line visual] (pointed-place page-object local path false)]
+    (when (>= visual 0)
+      [line (inspection/character-at-visual (inspection/line-text token-lines line) (js/Math.floor visual) page/tab-size)])))
 
 (defn local-line-point
   "Page-local [x y] of the start of zero-based screen column `visual` on
-  line `line` of `path`, halfway up the line."
+  line `line` of `path`, halfway up the row of the line that holds it."
   [{:keys [geometry files]} path line visual]
-  (let [panel-line (page/origin-panel-line files path (inc line))
-        [line-x line-y] (page/line-center geometry panel-line)
-        {:keys [character-width code-characters]} geometry]
-    [(+ line-x (* character-width (min visual code-characters))) line-y]))
+  (page/column-point geometry (page/origin-panel-line files path (inc line)) visual))
+
+(defn local-line-spans
+  "Where screen columns `from` to `to` of line `line` of `path` draw, one
+  piece for each row of the line they reach: [[left y] width], width in
+  columns."
+  [{:keys [geometry files]} path line from to]
+  (page/column-spans geometry (page/origin-panel-line files path (inc line)) from to))
 
 ;; Drawing the caret and the selection
 
@@ -122,17 +137,6 @@
   {:caret (planes/overlay-mesh)
    :selection (atom [])
    :brackets [(planes/overlay-mesh) (planes/overlay-mesh)]})
-
-(defn- set-color! [^js mesh [red green blue] opacity]
-  (let [^js material (.-material mesh)]
-    (.setRGB (.-color material) red green blue three/SRGBColorSpace)
-    (set! (.-opacity material) opacity)
-    (set! (.-visible mesh) (> opacity 0.003))))
-
-(defn- adopt! [^js group ^js mesh]
-  (when-not (identical? group (.-parent mesh))
-    (when-let [^js parent (.-parent mesh)] (.remove parent mesh))
-    (.add group mesh)))
 
 (defn- hide-all! [{:keys [^js caret selection brackets]}]
   (set! (.-visible caret) false)
@@ -167,10 +171,10 @@
         (let [visual-column (editing-state/visual-column (line-text buffer line) column page/tab-size)
               [left y] (local-line-point visual (:path buffer) line visual-column)
               mark-width (* character-width width)]
-          (adopt! group mesh)
+          (planes/adopt! group mesh)
           (.set (.-position mesh) (+ left (* 0.5 mark-width)) y 0.02)
           (.set (.-scale mesh) mark-width 0.92 1)
-          (set-color! mesh (color/oklch->rgb (palette/color-of theme-name color-key)) (* strength opacity)))
+          (planes/set-color! mesh (color/oklch->rgb (palette/color-of theme-name color-key)) (* strength opacity)))
         (set! (.-visible mesh) false)))))
 
 (defn update-caret!
@@ -181,8 +185,7 @@
   (if-not (and page-object buffer (> (:text-share page-object) 0.4))
     (hide-all! layer)
     (let [{:keys [^js group visual pixels-per-unit opacity screen-y]} page-object
-          {:keys [geometry]} visual
-          {:keys [character-width code-characters]} geometry
+          {:keys [character-width]} (:geometry visual)
           path (:path buffer)
           blink-period 1060
           steady-after-change 500
@@ -205,23 +208,24 @@
                        (let [screen (- screen-y (* pixels-per-unit local-y))
                              margin pixels-per-unit]
                          (< (- margin) screen (+ (:height viewport) margin))))
-          spans (when (editing-state/selected? buffer)
-                  (take most-spans (filter #(on-screen? (local-line-point visual path (first %) 0))
-                                           (selection-spans buffer))))]
-      (adopt! group caret)
+          pieces (when (editing-state/selected? buffer)
+                   (->> (selection-spans buffer)
+                        (mapcat (fn [[line from to]] (local-line-spans visual path line from to)))
+                        (filter (fn [[point]] (on-screen? point)))
+                        (take most-spans)))]
+      (planes/adopt! group caret)
       (.set (.-position caret) caret-x caret-y 0.04)
       (.set (.-scale caret) caret-width 0.92 1)
-      (set-color! caret (color/hex->rgb (:color (code-colors/style code-colors theme-name :caret)))
+      (planes/set-color! caret (color/hex->rgb (:color (code-colors/style code-colors theme-name :caret)))
                   caret-opacity)
-      (doseq [[index [line from to]] (map-indexed vector spans)]
+      (doseq [[index [[left y] columns]] (map-indexed vector pieces)]
         (let [^js mesh (planes/pooled-mesh! (:selection layer) index)
-              [left y] (local-line-point visual path line from)
-              width (* character-width (- (min to code-characters) (min from code-characters)))]
-          (adopt! group mesh)
+              width (* character-width columns)]
+          (planes/adopt! group mesh)
           (.set (.-position mesh) (+ left (* 0.5 width)) y 0.01)
           (.set (.-scale mesh) (max 0.001 width) 1 1)
-          (set-color! mesh (color/oklch->rgb (palette/color-of theme-name :selection)) (* 0.55 opacity))))
-      (doseq [^js mesh (drop (count spans) @(:selection layer))]
+          (planes/set-color! mesh (color/oklch->rgb (palette/color-of theme-name :selection)) (* 0.55 opacity))))
+      (doseq [^js mesh (drop (count pieces) @(:selection layer))]
         (set! (.-visible mesh) false))
       (draw-brackets! layer page-object buffer token-lines theme-name))))
 

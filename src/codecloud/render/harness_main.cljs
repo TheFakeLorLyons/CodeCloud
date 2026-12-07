@@ -1,30 +1,28 @@
 (ns codecloud.render.harness-main
-  "The browser harness, standing in for VS Code. It loads a bundle from
-  `node dist/cli.js bundle` and acts out the host's answers, a REPL,
-  shells, agents, formatting, the assistant, and what the cloud leaves
-  out. Query parameters set
-  what the extension would, such as data, theme, sky, spaces, and
-  arrange, and scripts drive the view through window.codecloudDispatch
-  and codecloudDeliver and read it through codecloudStateAt,
-  codecloudScreenOf, codecloudPointOf, and codecloudFlying."
+  "The browser harness standing in for VS Code: it loads a bundle from `node
+  dist/cli.js bundle`, plays the host, and exposes window hooks such as
+  codecloudDispatch for scripts."
   (:require [cljs.reader :as reader]
             [clojure.string :as string]
             [codecloud.model.ignored :as ignored]
             [codecloud.model.metrics :as metrics]
             [codecloud.model.new-file :as new-file]
+            [codecloud.model.source :as source]
             [codecloud.presentation.clojure-format :as clojure-format]
             [codecloud.presentation.code-colors :as code-colors]
             [codecloud.presentation.editing-state :as editing-state]
             [codecloud.presentation.environments :as environments]
             [codecloud.presentation.forms-state :as forms-state]
             [codecloud.presentation.page-commands :as page-commands]
-            [codecloud.presentation.ui-state :as ui-state]
+            [codecloud.presentation.shown :as shown]
             [codecloud.render.app :as app]
             [codecloud.render.backdrop :as backdrop]
             [codecloud.render.dom :as dom]
             [codecloud.render.editing-view :as editing-view]
+            [codecloud.render.harness-intents :as harness-intents]
             [codecloud.render.navigation :as navigation]
-            [codecloud.render.pages :as pages]))
+            [codecloud.render.pages :as pages]
+            [codecloud.render.placement :as placement]))
 
 (defn- query-parameter [parameter-name]
   (.get (js/URLSearchParams. (.-search js/location)) parameter-name))
@@ -100,19 +98,32 @@
           "window" "8765/test-resources/windows/page.html"}
          {"title" "Note the place" "shell" "echo ${relativeFile}:${line}"}]))
 
+(def ^:private featured-commands
+  "The commands VS Code with Calva and Calva Power Tools installed would
+  feature, as the host sends them."
+  [{:title "Calva: Load/Evaluate Current File and its Requires/Dependencies" :command "calva.loadFile"
+    :places #{:clojure}}
+   {:title "Calva Power Tools: Clay Make File" :command "calva-power-tools.clayMakeFile" :places #{:clojure}}
+   {:title "Calva: Start a Project REPL and Connect (aka Jack-In)" :command "calva.jackIn" :places #{:sky :folder}
+    :args {:connectSequence {:projectType "${projectType}" :projectRootPath ["${folder}"]}}}])
+
 (defn- init-message
   "The settings and preferences the extension would send first, from the
   query string and what this browser remembers."
   [bundle]
   (let [spaces (environments/spaces-from-setting (when (= "demo" (query-parameter "spaces")) demo-spaces))]
     {:type :host/init
+     :intents harness-intents/intents
+     :editor-languages (:editor-languages bundle)
      :settings {:zoom-out-threshold 150
                 :editor-colors? (or (= "on" (query-parameter "editor-colors")) (true? (remembered :editor-colors?)))
+                :definition-preview? (not (or (= "off" (query-parameter "preview")) (false? (remembered :definition-preview?))))
                 :toolbar-colors (case (query-parameter "toolbar")
                                   "plain" :plain
                                   "white" {"all" "#ffffff"}
                                   (or (remembered :toolbar-colors) :colored))
-                :page-commands (when (= "demo" (query-parameter "commands")) demo-page-commands)}
+                :page-commands (when (= "demo" (query-parameter "commands")) demo-page-commands)
+                :featured-commands featured-commands}
      :theme-kind (if (= "light" (query-parameter "theme")) :light :dark)
      :sky-mode (environments/chosen-id (or (query-parameter "sky") (some-> (remembered :sky-mode) name) "auto") spaces)
      :simple-color (remembered :simple-color)
@@ -131,11 +142,13 @@
      :shown-ignored (remembered :shown-ignored)
      :tint-clouds? (remembered :tint-clouds?)
      :inspector-minimized? (remembered :inspector-minimized?)
+     :inspector-hidden? (remembered :inspector-hidden?)
      :repl-geometry (remembered :repl-geometry)
      :dock (remembered :dock)
      :spread (or (some-> (query-parameter "spread") js/parseFloat) (remembered :spread))
      :cloud-name (:root-name bundle)
-     :editor-font {:family nil :size 14 :line-height 0}}))
+     :editor-font {:family nil :size 14 :line-height 0}
+     :sessions []}))
 
 (defonce ^:private made-files
   (atom {}))
@@ -162,8 +175,8 @@
                              :path "target/generated.clj" :inbound-count 0 :local-count 0}]
               :parse-error? false :name "orchard.generated" :cycle-id nil :external-requires [] :hotspots []
               :requires [] :id "orchard.generated" :kind :namespace :required-by [] :ignored? true
-              :files [{:path "target/generated.clj" :dialect "clj" :line-count (count lines)
-                       :longest-line (apply max (map count lines)) :content-key "generated" :parse-error nil :ignored? true}]
+              :files [(merge {:path "target/generated.clj" :dialect "clj" :content-key "generated" :parse-error nil :ignored? true}
+                             (source/line-measures lines))]
               :line-count (count lines) :method-count 0
               :doc nil :flag-counts {}
               :importance 0.1}]
@@ -186,7 +199,7 @@
   (let [working-files (or (:files (get @made-files namespace-id))
                           (when (= "orchard.generated" namespace-id) [{:path "target/generated.clj" :text generated-text}])
                           (get-in bundle [:sources namespace-id] []))]
-    (if (= source-key (ui-state/source-key (working-snapshot bundle) namespace-id))
+    (if (= source-key (shown/source-key (working-snapshot bundle) namespace-id))
       working-files
       (mapv #(assoc % :text "") working-files))))
 
@@ -362,8 +375,23 @@
   (swap! acted-presence update :pins (fn [pins] (filterv #(not= pin-id (:id %)) pins)))
   (later! deliver! 60 (presence-message)))
 
+(defn- tabs-message
+  "VS Code's tabs as the harness stands in for them: the bundle's first two
+  files, a Markdown file a window shows, and a file outside the cloud."
+  [bundle]
+  (let [listed 2
+        file-paths (take listed (sort (map :path (apply concat (vals (:sources bundle))))))]
+    {:type :host/tabs
+     :tabs (into (vec (map-indexed (fn [index file-path]
+                                     {:label (last (string/split file-path #"/")) :path file-path :active? (zero? index)
+                                      :text? true})
+                                   file-paths))
+                 [{:label "guide.md" :path "guide.md" :window {:kind :markdown :source "guide.md"}}
+                  {:label "settings.json" :path "/home/harness/.config/Code/User/settings.json"}])}))
+
 (defmethod answer! :view/ready [bundle _message deliver!]
   (deliver! (init-message bundle))
+  (deliver! (tabs-message bundle))
   (reset! present-agents (into []
                                (comp (remove #(contains? #{"" "off"} %))
                                      (map (fn [agent-name] {:name agent-name :since (js/Date.now)})))
@@ -411,6 +439,14 @@
 (defn- bundle-text [bundle path]
   (some #(when (= path (:path %)) (:text %)) (apply concat (vals (:sources bundle)))))
 
+(defonce ^:private asked-intents (atom []))
+
+(defmethod answer! :view/ask [bundle {:keys [id intent arguments]} deliver!]
+  (swap! asked-intents conj intent)
+  (let [paths (map :path (apply concat (vals (:sources bundle))))]
+    (later! deliver! 30 {:type :host/answer :id id
+                         :value (harness-intents/answer (partial bundle-text bundle) paths intent arguments)})))
+
 (defn- bracket-problems [text]
   (for [{[line column] :start :keys [closed? kind]} (forms-state/read-forms (editing-state/text-lines text))
         :when (and (not closed?) (not= :atom kind))]
@@ -449,12 +485,12 @@
   "A page for a Clojure file just made at `path` holding `text`, as the
   analyzer would read it."
   [path namespace-name text]
-  (let [line-count (count (editing-state/text-lines text))]
+  (let [lines (editing-state/text-lines text)
+        line-count (count lines)]
     {:definitions [] :parse-error? false :name namespace-name :cycle-id nil :external-requires [] :hotspots []
      :requires [] :id namespace-name :kind :namespace :required-by []
-     :files [{:path path :dialect (last (string/split path #"\.")) :line-count line-count
-              :longest-line (apply max 0 (map count (editing-state/text-lines text))) :content-key (str "made:" path)
-              :parse-error nil}]
+     :files [(merge {:path path :dialect (last (string/split path #"\.")) :content-key (str "made:" path) :parse-error nil}
+                    (source/line-measures lines))]
      :doc nil :flag-counts {}
      :metrics {:definitions 0 :dependents 0 :functions 0 :lines line-count :references 0 :complection 0
                :external-dependencies 0 :flags 0 :dependencies 0}
@@ -575,8 +611,8 @@
   "The replies an nREPL server would send evaluating `code` for request
   `id` in namespace `ns`, with printed output and a value for each form,
   or an error stopping at the form that failed, then done."
-  [id code ns]
-  (when ns (reset! repl-namespace ns))
+  [id code namespace-name]
+  (when namespace-name (reset! repl-namespace namespace-name))
   (let [shown-items 100
         forms (try (reader/read-string (str "[" code "\n]"))
                    (catch :default error error))]
@@ -643,8 +679,8 @@
 (defmethod answer! :view/repl-disconnect [_bundle {:keys [tab]} deliver!]
   (later! deliver! 60 {:type :host/repl-status :tab tab :status :disconnected :message "Disconnected."}))
 
-(defmethod answer! :view/repl-eval [_bundle {:keys [tab id code ns]} deliver!]
-  (deliver-replies! deliver! tab (harness-replies id code ns)))
+(defmethod answer! :view/repl-eval [_bundle {:keys [tab id code] namespace-name :ns} deliver!]
+  (deliver-replies! deliver! tab (harness-replies id code namespace-name)))
 
 (defmethod answer! :view/repl-load-file [_bundle {:keys [tab id code]} deliver!]
   (let [replies (harness-replies id code nil)
@@ -664,12 +700,104 @@
                                            [{:id id :value (str "Loaded " (count loaded) " files")}
                                             {:id id :status ["done"]}]))))
 
+;; A terminal stand-in, for shell tabs drawn as terminals when the query
+;; string asks for shells=terminal: it echoes the keys typed, answers a
+;; few commands, and draws a menu chosen with the arrow keys, as a
+;; full-screen program such as Claude Code does.
+
+(defonce ^:private terminals (atom {}))
+
+(def ^:private terminal-prompt
+  "\u001b[1;32mharness\u001b[0m:\u001b[1;34m~/orchard\u001b[0m$ ")
+
+(def ^:private menu-choices
+  ["Yes, I trust this folder" "No, exit"])
+
+(defn- write-terminal! [deliver! tab data]
+  (later! deliver! 10 {:type :host/pty-output :tab tab :data data}))
+
+(defn- menu-lines
+  "The menu's choices, the chosen one marked and colored."
+  [chosen]
+  (apply str (map-indexed (fn [index choice]
+                            (str "\u001b[2K"
+                                 (if (= index chosen)
+                                   (str "\u001b[36m\u276f " (inc index) ". " choice "\u001b[0m")
+                                   (str "  " (inc index) ". " choice))
+                                 "\r\n"))
+                          menu-choices)))
+
+(defn- run-in-terminal!
+  "Answers a command line typed into a terminal tab."
+  [deliver! tab line]
+  (let [command (string/trim line)]
+    (case command
+      "" (write-terminal! deliver! tab terminal-prompt)
+      "colors" (write-terminal! deliver! tab (str (apply str (for [code (range 30 38)] (str "\u001b[" code "m\u2588\u2588 ")))
+                                                  "\u001b[0m\r\n"
+                                                  (apply str (for [code (range 90 98)] (str "\u001b[" code "m\u2588\u2588 ")))
+                                                  "\u001b[0m\r\n" terminal-prompt))
+      ("menu" "claude") (do (swap! terminals assoc-in [tab :menu] 0)
+                            (when (= "claude" command)
+                              (later! deliver! 20 {:type :host/agent-launched :agent "Claude Code" :terminal "bash" :at (js/Date.now)}))
+                            (write-terminal! deliver! tab (str "\u001b[1;38;5;174mClaude Code\u001b[0m \u001b[2m(harness stand-in)\u001b[0m\r\n"
+                                                              "Do you trust the files in this folder?\r\n"
+                                                              (menu-lines 0))))
+      (write-terminal! deliver! tab (str "harness: " command ": command not found\r\n" terminal-prompt)))))
+
+(defn- type-into-terminal!
+  "Answers keys typed into a terminal tab: echoes them, ends a line with
+  Enter, and moves through the menu with the arrow keys."
+  [deliver! tab data]
+  (let [{:keys [line menu]} (get @terminals tab)]
+    (cond
+      (and menu (contains? #{"\u001b[A" "\u001b[B"} data))
+      (let [chosen (mod ((if (= "\u001b[A" data) dec inc) menu) (count menu-choices))]
+        (swap! terminals assoc-in [tab :menu] chosen)
+        (write-terminal! deliver! tab (str "\u001b[" (count menu-choices) "A\r" (menu-lines chosen))))
+
+      (and menu (= "\r" data))
+      (do (swap! terminals update tab dissoc :menu)
+          (write-terminal! deliver! tab (str "Chose: " (nth menu-choices menu) "\r\n" terminal-prompt)))
+
+      menu nil
+
+      (= "\r" data) (do (swap! terminals assoc-in [tab :line] "")
+                         (write-terminal! deliver! tab "\r\n")
+                         (run-in-terminal! deliver! tab line))
+      (= "\u0003" data) (do (swap! terminals assoc-in [tab :line] "")
+                             (write-terminal! deliver! tab (str "^C\r\n" terminal-prompt)))
+      (= "\u007f" data) (when (seq line)
+                           (swap! terminals assoc-in [tab :line] (subs line 0 (dec (count line))))
+                           (write-terminal! deliver! tab "\b \b"))
+      (string/starts-with? data "\u001b") nil
+      :else (do (swap! terminals update-in [tab :line] str data)
+                (write-terminal! deliver! tab data)))))
+
+(defmethod answer! :view/pty-input [_bundle {:keys [tab data]} deliver!]
+  (type-into-terminal! deliver! tab data))
+
+(defmethod answer! :view/pty-resize [_bundle {:keys [tab columns rows]} _deliver!]
+  (swap! terminals update tab assoc :columns columns :rows rows))
+
+(defmethod answer! :view/pty-ack [_bundle _message _deliver!]
+  nil)
+
 ;; A shell stand-in, answering commands the way a terminal's output
 ;; arrives, without running anything.
 
-(defmethod answer! :view/shell-open [_bundle {:keys [tab terminal]} deliver!]
-  (later! deliver! 150 {:type :host/shell-status :tab tab :status :ready :label (if terminal "zsh" "bash")
-                        :cwd "/home/harness/orchard" :message (str "Harness shell " (if terminal "attached" "opened") ".")}))
+(defmethod answer! :view/shell-open [_bundle {:keys [tab terminal start-agent?]} deliver!]
+  (if (and (nil? terminal) (= "terminal" (query-parameter "shells")))
+    (do (swap! terminals assoc tab {:line ""})
+        (later! deliver! 120 {:type :host/shell-status :tab tab :status :ready :terminal? true :label "bash"
+                              :cwd "/home/harness/orchard"})
+        (write-terminal! deliver! tab (str "\u001b[2mHarness terminal\u001b[0m\r\n" terminal-prompt))
+        (when start-agent?
+          (later! deliver! 200 {:type :host/pty-output :tab tab :data "claude"})
+          (js/setTimeout #(type-into-terminal! deliver! tab "\r") 220)
+          (swap! terminals assoc-in [tab :line] "claude")))
+    (later! deliver! 150 {:type :host/shell-status :tab tab :status :ready :label (if terminal "zsh" "bash")
+                          :cwd "/home/harness/orchard" :message (str "Harness shell " (if terminal "attached" "opened") ".")})))
 
 (defonce ^:private reading-command (atom nil))
 
@@ -713,6 +841,7 @@
                                         (deliver-window! deliver! id {:text text
                                                                       :base-url (string/replace address #"/[^/]*$" "")})))
                                (deliver-window! deliver! id {:error (str "No file at " source)})))))
+      :notebook (deliver-window! deliver! id {:error "VS Code reads notebooks, so the harness shows none."})
       (deliver-window! deliver! id {:url address}))))
 
 (defmethod answer! :view/window-close [_bundle _message _deliver!]
@@ -725,8 +854,14 @@
 (defmethod answer! :view/window-reveal [_bundle {:keys [source]} _deliver!]
   (show-toast! (str "The extension would open " source ".")))
 
+(defmethod answer! :view/reveal-tab [_bundle {:keys [path]} _deliver!]
+  (show-toast! (str "The extension would show " path " in its VS Code tab.")))
+
 (defmethod answer! :view/run-page-command [_bundle {:keys [title command shell path line column]} _deliver!]
   (show-toast! (str "The extension would run " title ", " (or command shell) ", for " path " at " line ":" column ".")))
+
+(defmethod answer! :view/run-command [_bundle {:keys [title command]} _deliver!]
+  (show-toast! (str "The extension would run " title ", " command ".")))
 
 (defmethod answer! :view/pick-page-command [_bundle {:keys [path line]} _deliver!]
   (show-toast! (str "The extension would offer every command to run for " path " at line " line ".")))
@@ -734,12 +869,18 @@
 (defmethod answer! :view/list-terminals [_bundle _message deliver!]
   (later! deliver! 60 {:type :host/terminals :terminals [{:id "terminal-1" :name "zsh"}] :calva? true}))
 
+(defonce ^:private sent-types
+  (atom []))
+
 (defn- harness-transport []
   (let [handlers (atom [])
         deliver! (fn [reply] (doseq [handler @handlers] (handler reply)))
-        bundle (load-bundle)]
+        bundle (load-bundle)
+        most-remembered 200]
     {:subscribe! (fn [handler] (swap! handlers conj handler))
-     :send! (fn [message] (.then bundle (fn [loaded] (answer! loaded message deliver!))))
+     :send! (fn [message]
+              (swap! sent-types #(vec (take-last most-remembered (conj % (:type message)))))
+              (.then bundle (fn [loaded] (answer! loaded message deliver!))))
      :deliver! deliver!
      :view-state nil}))
 
@@ -765,8 +906,30 @@
             (when-let [page-object (pages/page-of (:page-layer started) namespace-id)]
               (some-> (editing-view/line-screen-point page-object path line visual-column) clj->js))))
     (set! (.-codecloudFlying js/window) (fn [] (navigation/flying? (:controller started))))
+    (set! (.-codecloudView js/window)
+          (fn [] (clj->js (conj (navigation/target-position (:controller started)) (navigation/distance (:controller started))))))
     (set! (.-codecloudStateAt js/window)
           (fn [path-text] (pr-str (get-in @(:state started) (reader/read-string path-text)))))
+    (set! (.-codecloudFindBoxes js/window)
+          (fn []
+            ;; How many boxes mark the find's matches, and how many of them
+            ;; are drawn as strongly as the current match.
+            (let [shown (filter #(.-visible ^js %) @(:fills (:find-layer started)))
+                  current-strength 0.3]
+              #js [(count shown) (count (filter #(> (.. ^js % -material -opacity) current-strength) shown))])))
+    (set! (.-codecloudSettled js/window) (fn [] (placement/settled? started)))
+    (set! (.-codecloudSent js/window) (fn [] (pr-str @sent-types)))
+    (set! (.-codecloudAsked js/window) (fn [] (pr-str @asked-intents)))
+    (set! (.-codecloudDrawing js/window)
+          (fn []
+            ;; What the last frame drew: draw calls, triangles, the
+            ;; objects in the scene, and whether any page changed.
+            (let [^js render-info (.. ^js (:renderer started) -info -render)
+                  objects (volatile! 0)]
+              (.traverse ^js (:scene started) (fn [_object] (vswap! objects inc)))
+              #js [(.-calls render-info) (.-triangles render-info) @objects (pages/changed? (:page-layer started))])))
+    (set! (.-codecloudLit js/window)
+          (fn [] (pr-str (mapv (juxt :text :style) (:lights (:inspection @(:frame started)))))))
     (set! (.-codecloudTurn js/window)
           (fn [azimuth polar]
             (let [^js spherical (:spherical (:controller started))]

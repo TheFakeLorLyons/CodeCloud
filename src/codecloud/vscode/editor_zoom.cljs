@@ -6,6 +6,8 @@
             [codecloud.model.workspace :as workspace]
             [codecloud.presentation.zoom :as zoom]
             [codecloud.vscode.api :as api]
+            [codecloud.vscode.api.editors :as editors]
+            [codecloud.vscode.api.prompts :as prompts]
             [codecloud.vscode.clouds :as clouds]
             [codecloud.vscode.settings :as settings]))
 
@@ -29,7 +31,7 @@
   "Opens the cloud covering the active file at the line in view, or offers
   to create one; without an editor, the workspace's cloud."
   [host text-scale]
-  (let [editor (api/active-editor-view)]
+  (let [editor (editors/active-editor-view)]
     (clouds/after-first-search
      (:index host)
      (fn []
@@ -57,7 +59,7 @@
   cloud opened a file."
   []
   (let [hint-milliseconds 6000]
-    (api/status-message! (str "$(cloud) " (zoom-out-key) " zooms back out to the cloud") hint-milliseconds)))
+    (prompts/status-message! (str "$(cloud) " (zoom-out-key) " zooms back out to the cloud") hint-milliseconds)))
 
 (defn- percent [share]
   (str (js/Math.round (* 100 share)) "%"))
@@ -71,13 +73,13 @@
         threshold (settings/zoom-out-threshold)
         {:keys [action text-scale]} (zoom/zoom-out-press steps threshold)
         message-milliseconds 2500]
-    (if (and (= :shrink action) (api/active-editor-view))
+    (if (and (= :shrink action) (editors/active-editor-view))
       (do (set-steps! host (inc steps))
           (task/then (api/execute-command "editor.action.fontZoomOut")
                      (fn [_]
-                       (api/status-message! (str "$(zoom-out) Code at " (percent text-scale) ", cloud at "
-                                                 (percent (zoom/arrival-text-scale threshold)))
-                                            message-milliseconds))))
+                       (prompts/status-message! (str "$(zoom-out) Code at " (percent text-scale) ", cloud at "
+                                                     (percent (zoom/arrival-text-scale threshold)))
+                                                message-milliseconds))))
       (task/then (restore-font-zoom! host)
                  (fn [_] (enter-cloud! host text-scale))))))
 

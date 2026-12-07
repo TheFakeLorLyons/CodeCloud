@@ -1,0 +1,99 @@
+{"README.md"
+ {:language :markdown,
+  :files ["README.md"],
+  :parse-error? false,
+  :definitions [],
+  :requires [],
+  :external []},
+ "index.html"
+ {:language :html,
+  :files ["index.html"],
+  :parse-error? false,
+  :definitions [],
+  :requires
+  ["notes.html"
+   "scripts/backrooms.js"
+   "scripts/lights.js"
+   "scripts/page.js"
+   "styles/page.css"
+   "styles/print.css"],
+  :external []},
+ "notes.html"
+ {:language :html,
+  :files ["notes.html"],
+  :parse-error? false,
+  :definitions [],
+  :requires ["index.html" "styles/page.css"],
+  :external []},
+ "scripts/backrooms.js"
+ {:language :javascript,
+  :files ["scripts/backrooms.js"],
+  :parse-error? false,
+  :definitions
+  [["Xorshift32" :type 0]
+   ["Xorshift32.constructor" :function 0]
+   ["Xorshift32.next" :function 0]
+   ["Xorshift32.below" :function 0]
+   ["Xorshift32.choice" :function 0]
+   ["STEPS" :value 0]
+   ["START" :value 0]
+   ["THEMES" :value 0]
+   ["Maze" :type 0]
+   ["Maze.constructor" :function 0]
+   ["Maze.size" :function 0]
+   ["Maze.neighbor" :function 0]
+   ["Maze.through" :function 0]
+   ["Maze.open" :function 0]
+   ["Maze.distances" :function 0]
+   ["carve" :function 0]
+   ["Level" :type 0]
+   ["Level.generate" :function 0]
+   ["Level.constructor" :function 0]
+   ["Level.banner" :function 0]
+   ["Level.summary" :function 0]
+   ["Level.draw" :function 0]
+   ["WALKS" :value 0]
+   ["WATER_RESTORES" :value 0]
+   ["Escape" :type 0]
+   ["Escape.constructor" :function 0]
+   ["Escape.draw" :function 0]
+   ["Escape.take" :function 0]
+   ["Escape.stop" :function 0]],
+  :requires [],
+  :external []},
+ "scripts/lights.js"
+ {:language :javascript,
+  :files ["scripts/lights.js"],
+  :parse-error? false,
+  :definitions [],
+  :requires [],
+  :external []},
+ "scripts/page.js"
+ {:language :javascript,
+  :files ["scripts/page.js"],
+  :parse-error? false,
+  :definitions
+  [["BOUNDS" :value 0]
+   ["DEFAULTS" :value 0]
+   ["optionsFrom" :function 1]
+   ["BackroomsLevel" :type 0]
+   ["BackroomsLevel.connectedCallback" :function 0]
+   ["BackroomsLevel.disconnectedCallback" :function 0]
+   ["BackroomsLevel.show" :function 0]
+   ["BackroomsLevel.fail" :function 0]],
+  :requires [],
+  :external ["backrooms"]},
+ "styles/page.css"
+ {:language :css,
+  :files ["styles/page.css"],
+  :parse-error? false,
+  :definitions [],
+  :requires [],
+  :external []},
+ "styles/print.css"
+ {:language :css,
+  :files ["styles/print.css"],
+  :parse-error? false,
+  :definitions [],
+  :requires ["styles/page.css"],
+  :external []}}

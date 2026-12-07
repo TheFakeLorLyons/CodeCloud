@@ -64,6 +64,15 @@
 (defn- shown-after [filter-state]
   (visibility/visible-ids mixed-snapshot named-views filter-state))
 
+(deftest file-types-turn-on-and-off-as-languages-do
+  (let [with-readme (assoc-in mixed-snapshot [:namespaces "README.md"]
+                              {:language :markdown :files [{:path "README.md"}] :requires [] :required-by []})
+        shown (fn [filter-state] (visibility/visible-ids with-readme named-views filter-state))
+        everything (shown visibility/no-filter)
+        hidden (visibility/toggle-language visibility/no-filter with-readme named-views everything :markdown)]
+    (is (= (disj everything "README.md") (shown hidden)))
+    (is (= "Hiding Markdown." (visibility/describe hidden)))))
+
 (deftest pages-folders-and-languages-turn-on-and-off
   (let [everything (shown-after visibility/no-filter)
         toggled (fn [filter-state event & arguments]

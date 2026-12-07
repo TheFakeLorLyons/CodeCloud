@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A level of the Backrooms, drawn from a seed and played from the keyboard.">
+  <title>Noclip</title>
+  <link rel="icon" href="data:,">
+  <link rel="preload" href="styles/page.css" as="style">
+  <link rel="stylesheet" href="styles/page.css">
+  <link rel="stylesheet" href="styles/print.css" media="print">
+  <link rel="modulepreload" href="scripts/backrooms.js">
+  <script type="importmap">
+    { "imports": { "backrooms": "./scripts/backrooms.js" } }
+  </script>
+  <script src="scripts/lights.js" defer></script>
+  <!-- An older page loaded <script src="scripts/legacy.js"></script> here.
+       A comment holds no tags, so nothing above loads it. -->
+</head>
+<body>
+  <header>
+    <h1>Noclip</h1>
+    <p>Walk with <kbd>w</kbd> <kbd>a</kbd> <kbd>s</kbd> <kbd>d</kbd> and wait with <kbd>x</kbd>.
+      Find the exit before the hum &amp; the smiler find&nbsp;you.</p>
+  </header>
+
+  <main>
+    <form id="settings" method="get" action="index.html">
+      <label>Seed <input name="seed" type="number" min="0" max="4294967295" value="0" required></label>
+      <label>Width <input name="width" type="number" min=1 max=1000 value=8></label>
+      <label>Height <input name="height" type="number" min=1 max=1000 value=5></label>
+      <label>Level
+        <select name="level">
+          <option value="0" selected>The Lobby</option>
+          <option value="1">Habitable Zone</option>
+          <option value="2">Pipe Dreams</option>
+        </select>
+      </label>
+      <button>Noclip</button>
+    </form>
+
+    <backrooms-level id="level" data-level="0">
+      <h2 data-part="banner">Level 0</h2>
+      <pre data-part="map" aria-label="The level's map"></pre>
+      <p data-part="summary"></p>
+      <ol data-part="log" aria-live="polite"></ol>
+      <button type="button" data-part="stop">Stop walking</button>
+      <dialog data-part="ending">
+        <p></p>
+        <form method="dialog"><button>Close</button></form>
+      </dialog>
+    </backrooms-level>
+  </main>
+
+  <aside>
+    <table>
+      <caption>What the map shows</caption>
+      <thead><tr><th scope="col">Glyph</th><th scope="col">Meaning</th></tr></thead>
+      <tbody>
+        <tr><td><code>@</code></td><td>The wanderer</td></tr>
+        <tr><td><code>E</code></td><td>The exit</td></tr>
+        <tr><td><code>~</code></td><td>Almond water</td></tr>
+        <tr><td><code>S</code></td><td>A smiler</td></tr>
+        <tr><td><code>&lt;wall&gt;</code></td><td>The level's wall glyph: <code>#</code>, <code>%</code>, or <code>=</code></td></tr>
+      </tbody>
+    </table>
+    <details>
+      <summary>Field notes</summary>
+      <iframe src="notes.html" title="Field notes left by earlier wanderers" loading="lazy"></iframe>
+    </details>
+  </aside>
+
+  <footer>
+    <nav>
+      <a href="notes.html#smilers">On smilers</a>
+      <a href="#level">Back to the map</a>
+      <a href="https://en.wikipedia.org/wiki/The_Backrooms" rel="external">About the Backrooms</a>
+    </nav>
+  </footer>
+
+  <template id="turn-line">
+    <li class="turn"></li>
+  </template>
+
+  <noscript>The map needs JavaScript; the command-line examples print it without.</noscript>
+
+  <script type="module">
+    import { optionsFrom } from "./scripts/page.js";
+
+    const level = document.querySelector("backrooms-level");
+    try {
+      level.show(optionsFrom(location.search));
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      level.fail(error.message);
+    }
+  </script>
+</body>
+</html>

@@ -1,8 +1,7 @@
 (ns codecloud.render.hud.assistant-view
-  "The assistant pane at the right of the sky, with the model chosen, the
-  conversation, and a box to ask in. Answers read as Markdown, and the
-  places they name fly there when clicked, as does the file a tool read.
-  Enter asks, Shift+Enter starts a new line, and Escape leaves the box."
+  "The assistant pane: the model chosen, the conversation as Markdown whose
+  places fly there when clicked, and a box to ask in, where Enter asks and
+  Shift+Enter starts a new line."
   (:require [clojure.string :as string]
             [codecloud.presentation.assistant-state :as assistant-state]
             [codecloud.presentation.markdown :as markdown]

@@ -1,9 +1,7 @@
 (ns codecloud.render.typing
-  "Typing into the cloud. While a file is edited, a hidden text area holds
-  the keyboard: it turns keys, typed text, input methods, and the
-  clipboard into edits, keeps the selected text so copying works however
-  the host routes it, and sits at the caret so input methods open beside
-  it."
+  "Typing into the cloud. While a file is edited, a hidden text area at the
+  caret holds the keyboard, turning keys, text, input methods, and the
+  clipboard into edits."
   (:require [clojure.string :as string]
             [codecloud.presentation.editing-state :as editing-state]
             [codecloud.render.dom :as dom]))
@@ -12,6 +10,13 @@
   "True on macOS, where Cmd takes the place of Ctrl."
   []
   (string/includes? (or (.-platform js/navigator) "") "Mac"))
+
+(defn inspect-key?
+  "True when `event` comes with the inspect key held, Ctrl or Cmd without
+  Alt, the keys whose click on a name goes to its definition and on a file
+  or folder of the Views pane goes to it in the cloud."
+  [^js event]
+  (and (or (.-ctrlKey event) (.-metaKey event)) (not (.-altKey event))))
 
 (defn shortcut
   "Keys written as Windows and Linux write them, such as Ctrl+Alt+R, as
@@ -43,8 +48,8 @@
 
 (defn- key-edit
   "The event a key press makes while editing, or nil for keys left to the
-  browser and VS Code, such as copying and the command palette. Enter
-  with modifiers evaluates, and Tab formats Clojure."
+  browser and VS Code. Enter with modifiers evaluates, Tab formats Clojure,
+  and Ctrl+F and Ctrl+H open the find."
   [^js event on-mac?]
   (let [shift? (.-shiftKey event)
         command? (if on-mac? (.-metaKey event) (.-ctrlKey event))
@@ -65,16 +70,22 @@
       "Enter" (if-let [scope (evaluation-scope event)] [:evaluate scope] [:edit :break-line])
       "Tab" (when-not command? (if shift? [:edit :outdent] [:tab]))
       "Escape" [:end-editing]
-      (if (and shift? (.-altKey event) (not command?) (= "KeyF" (.-code event)))
-        [:format-code :file]
-        (when (and command? (not (.-altKey event)))
-          (case typed-key
-            "z" (if shift? [:edit :redo] [:edit :undo])
-            "y" (when-not on-mac? [:edit :redo])
-            "a" [:edit :select-all]
-            "s" [:save-file]
-            "/" [:edit :comment]
-            nil))))))
+      "F3" [:find-step (if shift? :previous :next)]
+      (cond
+        (and shift? (.-altKey event) (not command?) (= "KeyF" (.-code event))) [:format-code :file]
+        ;; Find and replace is Cmd+Option+F on macOS, where Cmd+H hides the app.
+        (and on-mac? command? (.-altKey event) (= "KeyF" (.-code event))) [:open-find {:replace? true}]
+        (and command? (not (.-altKey event)))
+        (case typed-key
+          "z" (if shift? [:edit :redo] [:edit :undo])
+          "y" (when-not on-mac? [:edit :redo])
+          "a" [:edit :select-all]
+          "s" [:save-file]
+          "/" [:edit :comment]
+          "f" [:open-find {:replace? false}]
+          "h" (when-not on-mac? [:open-find {:replace? true}])
+          "g" (when on-mac? [:find-step (if shift? :previous :next)])
+          nil)))))
 
 (defn- chord-start?
   "True for Ctrl+Alt+C, which begins Calva's chords. Where those keys

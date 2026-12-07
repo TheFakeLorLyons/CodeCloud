@@ -101,8 +101,9 @@
                    (is (= "Outline before reading." (get-in body ["result" "instructions"])))
                    (reset! session (get headers "mcp-session-id"))
                    (is (string? @session) "initialize names the session")
-                   (is (= ["Claude Code"] (map :name (roster/present-agents (last @changes) (js/Date.now))))
-                       "the hub hears of the agent")
+                   (is (= [["Claude Code" :connecting]]
+                          (map (fn [[_session-id session]] [(:name session) (roster/status session (js/Date.now))]) (last @changes)))
+                       "the hub hears of the agent, connecting until it listens or calls a tool")
                    (js/Promise.all
                     #js [(post-message (port) nil (mcp/request 2 "tools/list" {}))
                          (post-message (port) "no-such-session" (mcp/request 3 "tools/list" {}))
@@ -150,14 +151,14 @@
   first bytes arrive; :events collects what arrives later."
   [port headers]
   (js/Promise.
-   (fn [resolve reject]
+   (fn [fulfill reject]
      (let [events (atom "")
            ^js request (.request http #js {:host "127.0.0.1" :port port :method "GET" :path "/mcp"
                                            :headers (clj->js headers)})]
        (.on request "response"
             (fn [^js response]
               (.setEncoding response "utf8")
-              (.once response "data" (fn [_first] (resolve {:status (.-statusCode response) :request request :events events})))
+              (.once response "data" (fn [_first] (fulfill {:status (.-statusCode response) :request request :events events})))
               (.on response "data" #(swap! events str %))
               (.on response "error" (fn [_error] nil))))
        (.on request "error" (fn [error] (when-not (= "ECONNRESET" (.-code error)) (reject error))))
@@ -167,8 +168,8 @@
   "Resolves once `ready?` returns true, checking every few milliseconds."
   [ready?]
   (js/Promise.
-   (fn [resolve _reject]
-     (letfn [(check [] (if (ready?) (resolve true) (js/setTimeout check 5)))]
+   (fn [fulfill _reject]
+     (letfn [(check [] (if (ready?) (fulfill true) (js/setTimeout check 5)))]
        (check)))))
 
 (deftest an-event-stream-keeps-an-agent-present
@@ -176,9 +177,11 @@
     (let [server-holder (atom nil)
           session (atom nil)
           stream (atom nil)
+          changes (atom [])
+          changes-before (atom 0)
           port (fn [] (:port @server-holder))
           streams-open (fn [] (:streams (get (mcp-http/roster-of @server-holder) @session)))]
-      (-> (start-server! (atom []))
+      (-> (start-server! changes)
           (.then (fn [server]
                    (reset! server-holder server)
                    (post-message (port) nil initialize-message)))
@@ -201,6 +204,12 @@
                    (once #(zero? (streams-open)))))
           (.then (fn [_]
                    (is (zero? (streams-open)) "a closed stream stops counting")
+                   (is (= :reconnecting (roster/status (get (mcp-http/roster-of @server-holder) @session) (js/Date.now))))
+                   (reset! changes-before (count @changes))
+                   (once #(> (count @changes) @changes-before))))
+          (.then (fn [_]
+                   (is (= :gone (roster/status (get (last @changes) @session) (js/Date.now)))
+                       "once the grace runs out, the server hands the roster on by itself, the agent gone")
                    (mcp-http/set-token! @server-holder "a-new-token")
                    (post-message (port) @session (mcp/request 2 "ping" nil))))
           (.then (fn [{:keys [status]}]

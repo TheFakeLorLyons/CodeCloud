@@ -1,0 +1,16 @@
+/* The Backrooms' look in plain CSS: a palette, three levels, and the glyphs
+   of the map, each sheet imported into its own cascade layer. */
+@layer tokens, levels, glyphs;
+
+@import url("tokens.css") layer(tokens);
+@import "levels.css" layer(levels) supports(display: grid);
+@import url(glyphs.css) layer(glyphs) screen;
+
+/* A retired sheet, kept in a comment, loads nothing: @import "retired.css"; */
+
+.map {
+  display: grid;
+  grid-template-columns: repeat(var(--columns, 17), 1ch);
+  container: map / inline-size;
+  font-family: var(--map-font);
+}

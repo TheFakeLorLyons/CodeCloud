@@ -54,14 +54,30 @@
           (map (fn [[id [x y]]] [id (add center (add (scale-by x right-vector) (scale-by y up-vector)))]))
           slots)))
 
+(defn- shown-pages
+  "The shown pages as the layout reads them: their visuals, the snapshot,
+  the visuals it places, which merge paired pages, its nodes, and the
+  links between them."
+  [visuals snapshot visible-ids]
+  (let [placed (pairing/layout-visuals visuals)]
+    {:visuals visuals
+     :snapshot snapshot
+     :placed placed
+     :nodes (scene/layout-nodes placed)
+     :edges (pairing/placed-links (scene/layout-links snapshot visible-ids) visuals)}))
+
+(defn- simulation-shape
+  "What fixes a simulation of the shown pages besides their room: the
+  arrangement, the pages with their folders, and the links between them."
+  [arrangement-key nodes edges]
+  [arrangement-key (into #{} (map #(dissoc % :radius)) nodes) (set edges)])
+
 (defn- start-placement
   "A fresh placement for `arrangement-key` from the shown pages, starting
   where the pages stand so they travel to their new places."
-  [app arrangement-key visuals snapshot visible-ids previous-positions changed-arrangement?]
-  (let [placed (pairing/layout-visuals visuals)
-        edges (pairing/placed-links (scene/layout-links snapshot visible-ids) visuals)
-        {:keys [kind slots links options folder-plan order]} (arrangement/layout-request arrangement-key snapshot placed
-                                                                                         edges scene/layout-radius)]
+  [app arrangement-key {:keys [visuals snapshot placed nodes edges]} previous-positions changed-arrangement?]
+  (let [{:keys [kind slots links options folder-plan order]} (arrangement/layout-request arrangement-key snapshot placed
+                                                                                          edges scene/layout-radius)]
     (if (= :slots kind)
       {:arrangement arrangement-key
        :order order
@@ -70,22 +86,45 @@
         {:arrangement arrangement-key
          :folder-plan folder-plan
          :pair-roots (pairing/pair-roots visuals)
-         :simulation (layout/create-simulation (scene/layout-nodes placed)
+         :shape (simulation-shape arrangement-key nodes edges)
+         :simulation (layout/create-simulation nodes
                                                links
                                                previous-positions
                                                (cond-> options
                                                  changed-arrangement? (assoc :alpha restart-alpha)))}))))
 
+(defn- kept-placement
+  "`placement` keeping its simulation and every page where it stands,
+  with the room each page now claims. When a page outgrew its room, the
+  folders' anchors follow the new sizes too."
+  [placement arrangement-key {:keys [visuals snapshot placed nodes edges]}]
+  (let [simulation (:simulation placement)
+        kept (assoc placement :pair-roots (pairing/pair-roots visuals))]
+    (if (> (layout/growth simulation nodes) layout/noticed-growth)
+      (let [{:keys [options folder-plan]} (arrangement/layout-request arrangement-key snapshot placed edges
+                                                                      scene/layout-radius)]
+        (layout/reshape! simulation nodes (:anchors options))
+        (assoc kept :folder-plan folder-plan))
+      (do (layout/reshape! simulation nodes {})
+          kept))))
+
 (defn sync!
-  "Brings the placement in line with the shown pages, restarting for a new
-  arrangement, snapshot, or page set, or resizing changed pages."
-  [app {:keys [visuals previous-visuals snapshot visible-ids arrangement-key rebuild?]}]
+  "Brings the placement in line with the shown pages. `rebuild` :always
+  restarts it, as a new arrangement does; :new-snapshot restarts only when
+  pages, folders, or links changed. Otherwise pages keep their places."
+  [app {:keys [visuals previous-visuals snapshot visible-ids arrangement-key rebuild]}]
   (let [{:keys [placement]} @(:frame app)
         changed-arrangement? (not= arrangement-key (:arrangement placement))]
-    (if (or rebuild? changed-arrangement? (nil? placement))
-      (swap! (:frame app) assoc :placement
-             (start-placement app arrangement-key visuals snapshot visible-ids
-                              (layout-positions app) (and placement changed-arrangement?)))
+    (if (or rebuild changed-arrangement? (nil? placement))
+      (let [shown (shown-pages visuals snapshot visible-ids)
+            same-shape? (and (= :new-snapshot rebuild)
+                             (:simulation placement)
+                             (= (:shape placement) (simulation-shape arrangement-key (:nodes shown) (:edges shown))))]
+        (swap! (:frame app) assoc :placement
+               (if same-shape?
+                 (kept-placement placement arrangement-key shown)
+                 (start-placement app arrangement-key shown (layout-positions app)
+                                  (and placement changed-arrangement?)))))
       (let [previous-placed (pairing/layout-visuals previous-visuals)
             resized (filter (fn [[id visual]]
                               (not= (get-in visual [:geometry :radius]) (get-in previous-placed [id :geometry :radius])))
@@ -97,22 +136,8 @@
                 (layout/set-radius! simulation id (scene/layout-radius (:geometry visual))))
               (layout/reheat! simulation resize-alpha))
             (swap! (:frame app) assoc :placement
-                   (start-placement app arrangement-key visuals snapshot visible-ids (layout-positions app) false))))))))
-
-(defn presettle!
-  "Runs the first layout steps before anything is drawn, within a time
-  budget, so the cloud opens close to its final shape."
-  [app]
-  (when-let [simulation (get-in @(:frame app) [:placement :simulation])]
-    (let [budget-milliseconds 220
-          step-limit 400
-          started (js/performance.now)]
-      (loop [steps 0]
-        (when (and (layout/moving? simulation)
-                   (< (- (js/performance.now) started) budget-milliseconds)
-                   (< steps step-limit))
-          (layout/step! simulation)
-          (recur (inc steps)))))))
+                   (start-placement app arrangement-key (shown-pages visuals snapshot visible-ids)
+                                    (layout-positions app) false))))))))
 
 (defn settled?
   "True once the layout has come to rest."
@@ -172,6 +197,34 @@
 
 ;; Each frame
 
+(defn- refresh-targets!
+  "Works out every page's world target from the layout and the spacing."
+  [app]
+  (let [{:keys [placement] frame-spacing :spacing} @(:frame app)]
+    (swap! (:frame app) assoc
+           :targets (into {} (map (fn [[id raw-position]] [id (to-world app raw-position)])) (page-positions app))
+           :targets-for [placement frame-spacing])))
+
+(defn presettle!
+  "Runs a moving layout ahead toward rest within a time budget and works
+  out the targets it reaches, so the cloud opens close to its final shape
+  and a flight heads where its pages come to stand, a page just shown
+  among them."
+  [app]
+  (let [{:keys [placement]} @(:frame app)]
+    (when-let [simulation (:simulation placement)]
+      (let [budget-milliseconds 220
+            step-limit 400
+            started (js/performance.now)]
+        (loop [steps 0]
+          (when (and (layout/moving? simulation)
+                     (< (- (js/performance.now) started) budget-milliseconds)
+                     (< steps step-limit))
+            (layout/step! simulation)
+            (recur (inc steps))))))
+    (when placement
+      (refresh-targets! app))))
+
 (defn advance!
   "Steps the layout and the spacing, and works out every page's world
   target again when either moved or the placement changed."
@@ -179,16 +232,18 @@
   (let [{:keys [placement]} @(:frame app)
         simulation (:simulation placement)
         layout-moving? (and simulation (layout/moving? simulation))]
+    ;; The layout steps at the same pace however often frames come, so
+    ;; a large cloud drawing fewer frames settles as soon as a small one.
     (when layout-moving?
-      (let [steps-per-frame 2]
-        (dotimes [_ steps-per-frame] (layout/step! simulation))))
+      (let [steps-per-second 120
+            most-steps-per-frame 8
+            steps (max 1 (min most-steps-per-frame (js/Math.round (* steps-per-second elapsed))))]
+        (dotimes [_ steps] (layout/step! simulation))))
     (ease-spacing! app elapsed)
-    (let [{:keys [spacing targets-for]} @(:frame app)
+    (let [{:keys [targets-for] frame-spacing :spacing} @(:frame app)
           [placed-for spaced-for] targets-for]
-      (when (or layout-moving? (not (identical? placement placed-for)) (not (identical? spacing spaced-for)))
-        (swap! (:frame app) assoc
-               :targets (into {} (map (fn [[id raw-position]] [id (to-world app raw-position)])) (page-positions app))
-               :targets-for [placement spacing])))))
+      (when (or layout-moving? (not (identical? placement placed-for)) (not (identical? frame-spacing spaced-for)))
+        (refresh-targets! app)))))
 
 (defn targets
   "Map of page id to where the layout puts it this frame, in world units.

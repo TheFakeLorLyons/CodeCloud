@@ -2,15 +2,16 @@
   "What every part of a session shares, which is posting to its view,
   logging, running work in turn, and the multimethod its message handlers
   extend."
-  (:require ["path" :as path]
-            [codecloud.io.files :as files]
+  (:require [codecloud.io.files :as files]
             [codecloud.io.task :as task]
             [codecloud.protocol :as protocol]
-            [codecloud.vscode.api :as api]))
+            [codecloud.vscode.api.documents :as documents]
+            [codecloud.vscode.api.panels :as panels]
+            ["path" :as path]))
 
 (defn post! [{:keys [panel state]} message]
   (when-not (:disposed? @state)
-    (api/post-message! panel (protocol/encode message))))
+    (panels/post-message! panel (protocol/encode message))))
 
 (defn log! [{:keys [host cloud-file]} text]
   ((:log! host) (str (path/basename cloud-file) ": " text)))
@@ -41,7 +42,7 @@
   [{:keys [root-directory]}]
   (fn [relative-path]
     (let [absolute (files/absolute-path root-directory relative-path)]
-      (if-let [unsaved (get (api/unsaved-texts) absolute)]
+      (if-let [unsaved (get (documents/unsaved-texts) absolute)]
         (task/resolved unsaved)
         (files/read-text absolute)))))
 

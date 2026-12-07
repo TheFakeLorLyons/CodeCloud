@@ -1,10 +1,7 @@
 (ns codecloud.presentation.forms-state
-  "The Clojure forms of a file, read from the lexer's tokens, for the
-  evaluations Calva names. Positions are zero-based [line column] pairs.
-  A form is a map with its :kind, one of :list, :vector, :map, :set,
-  :function, and :atom, its :start, which takes in reader prefixes such
-  as a quote or #?, its :end just past its last character, whether it is
-  :closed?, and its :children or its :text."
+  "Clojure forms of a file, read from the lexer's tokens, for Calva's
+  evaluation scopes. A form has a :kind, a :start taking in reader prefixes,
+  an :end, :closed?, and :children or :text. Positions are zero-based."
   (:require [clojure.string :as string]
             [codecloud.presentation.highlight :as highlight]))
 

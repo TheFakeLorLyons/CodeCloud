@@ -1,12 +1,7 @@
 (ns codecloud.agents.tools
-  "What the hub tells agents about itself, and the seven tools it lists
-  from wavescope-mcp, described in CodeCloud's words and taking paths
-  relative to the workspace as well as absolute ones. The hub resolves
-  each path before passing a call on to wavescope, whose own argument
-  names and limits the schemas keep, and reshapes two of wavescope's
-  answers on the way back: the code around a line keeps only its fine
-  band unless every band is wanted, and a summary's lines come in order.
-  The cloud's own tools are codecloud.agents.cloud-tools'."
+  "The hub's own description and the tools it relays from wavescope-mcp,
+  worded for CodeCloud and taking workspace-relative paths. The cloud's own
+  tools live in codecloud.agents.cloud-tools."
   (:require [clojure.string :as string]
             [codecloud.agents.presence :as presence]))
 
@@ -159,10 +154,9 @@
     "annotations" read-only}])
 
 (def wavescope-bands
-  "How much of wavescope's view around a line agents get, smallest
-  first: :fine, the lines nearest it in full, or :all, adding the
-  signatures and sections further out and the strongest peaks nearby,
-  which help most in a large codebase."
+  "How much of wavescope's view around a line agents get: :fine, the nearest
+  lines in full, or :all, adding the outer signatures, sections, and nearby
+  peaks."
   [:fine :all])
 
 (def band-tools
@@ -203,12 +197,8 @@
     answer))
 
 (defn summary-by-line
-  "get_summary_at_scale's text with its lines in the order of the lines
-  they name. wavescope lists a summary's peaks strongest first and marks
-  the gaps between them in that order, so the peaks are sorted and the
-  gaps between them marked again over the same range. Text holding no
-  peaks, such as the summary of a range without any, comes back as it
-  is."
+  "get_summary_at_scale's text with its lines in line order, the gaps
+  between peaks marked again. Text without peaks comes back as it is."
   [text]
   (let [read-entry (fn [line]
                      (if-let [[_ position content] (re-matches #"\[(\d+)\] (.*)" line)]

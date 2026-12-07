@@ -94,12 +94,12 @@
   (is (= [[:blockquote [:p "quoted"]] [:hr]] (markdown/hiccup "> quoted\n\n***" options))))
 
 (deftest documents-keep-their-headings-and-pictures
-  (let [read (markdown/hiccup "# Title\n\nOne line\nand the next.\n\n![A plot](plots/one.png)\n\n#### Small"
+  (let [rendered (markdown/hiccup "# Title\n\nOne line\nand the next.\n\n![A plot](plots/one.png)\n\n#### Small"
                               {:document? true :image-source #(str "base/" %)})]
-    (is (= [:h1.md-heading "Title"] (first read)))
-    (is (= [:p "One line and the next."] (second read)) "a line break inside a paragraph reads as a space")
-    (is (= [:p [:img {:src "base/plots/one.png" :alt "A plot" :loading "lazy"}]] (nth read 2)))
-    (is (= [:h4.md-heading "Small"] (nth read 3))))
+    (is (= [:h1.md-heading "Title"] (first rendered)))
+    (is (= [:p "One line and the next."] (second rendered)) "a line break inside a paragraph reads as a space")
+    (is (= [:p [:img {:src "base/plots/one.png" :alt "A plot" :loading "lazy"}]] (nth rendered 2)))
+    (is (= [:h4.md-heading "Small"] (nth rendered 3))))
   (testing "without an image source an image mark is no image, as in the assistant's answers"
     (is (= [:p "!" [:span {:title "plots/one.png"} "A plot"]] (first (markdown/hiccup "![A plot](plots/one.png)" {})))))
   (testing "an image source that finds nothing leaves the picture's words"

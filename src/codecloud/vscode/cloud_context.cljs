@@ -1,20 +1,19 @@
 (ns codecloud.vscode.cloud-context
-  "What the agent hub's cloud tools read in VS Code, which is the open
-  cloud the person used last, with its snapshot, named views, and the
-  focus its view reports, or with no cloud open the workspace read in the
-  background, and the person's caret. The context is the one
-  codecloud.agents.cloud-tools/answer takes, with :read-text resolving a
-  path of the cloud to its text."
-  (:require ["path" :as path]
-            [clojure.string :as string]
+  "What the hub's cloud tools read in VS Code: the open cloud used last,
+  with its snapshot, views, and reported focus, or else the workspace read
+  in the background, and the caret."
+  (:require [clojure.string :as string]
             [codecloud.io.analyzer :as analyzer]
             [codecloud.io.files :as files]
             [codecloud.io.task :as task]
             [codecloud.model.config :as config]
             [codecloud.model.workspace :as workspace]
             [codecloud.vscode.api :as api]
+            [codecloud.vscode.api.documents :as documents]
+            [codecloud.vscode.api.folders :as folders]
             [codecloud.vscode.clouds :as clouds]
-            [codecloud.vscode.session.common :as session-common]))
+            [codecloud.vscode.session.common :as session-common]
+            ["path" :as path]))
 
 (defn create
   "The background reading of a host, before any."
@@ -33,7 +32,7 @@
     (if-let [snapshot (:working-snapshot @state)]
       (task/resolved snapshot)
       (js/Promise.
-       (fn [resolve reject]
+       (fn [fulfill reject]
          (let [watch-key (gensym "agent-snapshot")
                timer (js/setTimeout (fn []
                                       (remove-watch state watch-key)
@@ -44,7 +43,7 @@
                         (when-let [snapshot (:working-snapshot current)]
                           (js/clearTimeout timer)
                           (remove-watch state watch-key)
-                          (resolve snapshot))))))))))
+                          (fulfill snapshot))))))))))
 
 (defn- session-context [{:keys [carets]} {:keys [cloud-file root-directory state] :as open-session}]
   (task/then (read-snapshot open-session)
@@ -53,7 +52,7 @@
                  {:snapshot snapshot
                   :cloud-name (cloud-name cloud-file)
                   :root root-directory
-                  :workspace-roots (api/workspace-folder-paths)
+                  :workspace-roots (folders/workspace-folder-paths)
                   :named-views (or (:views configuration) {})
                   :focus focus
                   :open? true
@@ -62,7 +61,7 @@
                   :read-text (session-common/text-reader open-session)}))))
 
 (defn- unsaved-text-lookup [root]
-  (let [texts (into {} (map (fn [[file-path text]] [(clouds/comparison-path file-path) text])) (api/unsaved-texts))]
+  (let [texts (into {} (map (fn [[file-path text]] [(clouds/comparison-path file-path) text])) (documents/unsaved-texts))]
     (fn [relative-path]
       (get texts (clouds/comparison-path (files/absolute-path root relative-path))))))
 
@@ -79,7 +78,7 @@
       (let [reader (or (:analyzer current)
                        (analyzer/create-analyzer {:root-directory root
                                                   :git-executable @git-executable
-                                                  :grammar-directory (api/uri-path (api/child-uri extension-uri "dist"))}))
+                                                  :bundle-directory (api/uri-path (api/child-uri extension-uri "dist"))}))
             reading (-> (if cloud-file (files/read-text cloud-file) (task/resolved nil))
                         (task/then #(analyzer/read-configuration reader %))
                         (task/then (fn [{:keys [config]}]
@@ -96,7 +95,7 @@
   folder, or the workspace's first cloud, or the folder itself, read in
   the background; nil with no folder open."
   [{:keys [index carets] :as host}]
-  (if-let [workspace-root (first (api/workspace-folder-paths))]
+  (if-let [workspace-root (first (folders/workspace-folder-paths))]
     (let [cloud-file (or (clouds/cloud-file-for index (path/join workspace-root config/cloud-file-name))
                          (first @(:paths index)))
           root (if cloud-file (path/dirname cloud-file) workspace-root)]
@@ -105,7 +104,7 @@
                    {:snapshot snapshot
                     :cloud-name (if cloud-file (cloud-name cloud-file) (path/basename root))
                     :root root
-                    :workspace-roots (api/workspace-folder-paths)
+                    :workspace-roots (folders/workspace-folder-paths)
                     :named-views (or (:views configuration) {})
                     :focus nil
                     :open? false

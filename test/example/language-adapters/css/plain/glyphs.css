@@ -1,0 +1,38 @@
+/* What each cell of the map shows. A string such as "@import 'x.css';" is
+   only text, in a comment or in content. */
+
+.cell::before {
+  content: var(--floor-glyph);
+  color: var(--floor);
+}
+
+.cell--wall::before {
+  content: var(--wall-glyph);
+  color: var(--wall);
+}
+
+.cell--player::before {
+  content: "@";
+  color: var(--ink);
+  font-weight: bold;
+}
+
+.cell--smiler::before {
+  content: "S";
+  color: var(--smiler);
+  text-shadow: 0 0 0.4em currentColor;
+}
+
+.cell--exit::before {
+  content: "E";
+  color: var(--ink);
+}
+
+.cell--water::before {
+  content: "~";
+  color: var(--water);
+}
+
+:where(.cell--exit, .cell--water)[title]:hover::after {
+  content: " " attr(title);
+}

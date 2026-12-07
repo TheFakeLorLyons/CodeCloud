@@ -8,6 +8,7 @@
             [codecloud.languages.lexicons :as lexicons]
             [codecloud.languages.structure :as structure]
             [codecloud.model.config :as config]
+            [codecloud.model.resolution :as resolution]
             [codecloud.model.facts :as facts]
             [codecloud.model.graph-test :as graph-test]
             [codecloud.model.snapshot :as snapshot]
@@ -15,6 +16,21 @@
             [codecloud.presentation.layers :as layers]
             [codecloud.presentation.scene :as scene]
             [codecloud.presentation.wording :as wording]))
+
+(deftest a-language's-parts-agree
+  (testing "every resolver an adapter's imports name is one resolution knows"
+    (doseq [[language-id {:keys [resolvers]}] languages/adapters]
+      (is (seq resolvers) (str language-id " names its resolvers"))
+      (is (every? resolution/resolvers resolvers) (str language-id " names only known resolvers"))))
+  (testing "every analyzed language has a lexicon, and every lexicon a kind"
+    (doseq [{:keys [id]} (filter :analyzed? catalog/languages)]
+      (is (contains? lexicons/by-language id) (str id " has a lexicon")))
+    (is (every? catalog/by-id (keys lexicons/by-language)))))
+
+(deftest a-huge-or-minified-manifest-is-left-out
+  (let [long-name (apply str (repeat 3000 "a"))]
+    (is (nil? (languages/analyze-file "package.json" (str "{\"name\": \"" long-name "\"}") {})))
+    (is (= :package (get-in (languages/analyze-file "package.json" "{\"name\": \"maze\"}\n" {}) [:manifest :kind])))))
 
 (deftest analyzed-languages-are-those-with-adapters
   (is (= (set (keys languages/adapters))
@@ -42,7 +58,9 @@
     (is (nil? (catalog/interpreter-of "(ns not.a.shebang)")))
     (is (= :clojure (:id (catalog/language-for "scripts/deploy" "#!/usr/bin/env bb"))))
     (is (= :python (:id (catalog/language-for "bin/train" "#!/usr/bin/env python3")))))
-  (is (nil? (catalog/language-for "notes/todo.txt" "remember the milk")))
+  (is (= :plain (:id (catalog/language-for "notes/todo.txt" "remember the milk"))))
+  (is (= :markdown (:id (catalog/language-for "README.md" "# Orchard"))))
+  (is (nil? (catalog/language-for "notes/todo.adoc" "remember the milk")))
   (testing "a file without an extension stays a candidate until its first line is read"
     (is (catalog/extensionless? "bin/deploy"))
     (is (not (catalog/extensionless? "Rakefile")))
@@ -93,6 +111,13 @@
 
 (defn- polyglot-snapshot []
   (snapshot/build-snapshot (vals (polyglot-facts)) {:id :working-tree :label "Working tree" :time 0}))
+
+(deftest file-types-stand-apart-from-languages
+  (is (catalog/file-type? :markdown))
+  (is (not (catalog/file-type? :clojure)))
+  (is (catalog/editable? :edn) "a file type's text needs no adapter")
+  (is (not (catalog/editable? :java)) "a language without an adapter stays read-only")
+  (is (= "Mermaid" (:label (catalog/language :mermaid)))))
 
 (deftest reads-the-polyglot-fixture
   (let [{expected-languages :languages :keys [skipped unread manifests pairs]} (fixtures/expected "polyglot.edn")
@@ -199,7 +224,7 @@
       (is (= [0 1 1 0 0 0] (structure/bracket-depths (mapv #(token :bracket %) ["(" "[" "]" ")" ")" "{"])))))
     (testing "any pair of predicates can name the openers and closers, as shell's words do"
       (is (= [0 0 1 1 1 1 0]
-             (structure/depths (comp #{"do" "then"} :text) (comp #{"done" "fi"} :text)
+             (structure/nesting-depths (comp #{"do" "then"} :text) (comp #{"done" "fi"} :text)
                                (mapv #(token :special %) ["for" "do" "echo" "if" "then" "fi" "done"])))))))
 
 (deftest finds-definitions-and-complection

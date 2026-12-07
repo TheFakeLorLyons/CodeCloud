@@ -77,25 +77,28 @@
 
 (defn- agent-row
   "One agent's line for the coworkers tool, saying where it is, what it
-  does and intends, and what it read and changed last."
+  does and intends, and what it read and changed last, or that it
+  connected and has yet to start."
   [{:keys [now caller] :as context} names {agent-name :name :keys [id parent place doing intent reads changes present?]}]
   (let [last-read (peek reads)
-        last-change (peek changes)]
+        last-change (peek changes)
+        known (remove nil? [(when place (str "at " (common/cloud-relative context (:path place)) " line " (:line place)))
+                            (when (and intent (not= intent doing)) (str "intends " intent))
+                            doing
+                            (when last-read (str "read " (common/cloud-relative context (:path last-read))
+                                                 (when (:start last-read) (str ", " (common/line-span (:start last-read) (:end last-read))))
+                                                 ", " (ago now (:at last-read))))
+                            (when last-change (str "changed " (change-text context last-change) ", " (ago now (:at last-change))
+                                                   (when (:credited? last-change) ", by CodeCloud's guess")))])]
     (str "  " (if (= presence/unknown-agent-id id) "An agent CodeCloud could not name" agent-name)
          (cond
            (= caller id) ", this session"
            (and parent (= caller parent)) ", a subagent of this session"
            parent (str ", a subagent of " (get names parent "another agent")))
          (when (false? present?) ", no longer connected")
-         ": "
-         (string/join "; " (remove nil? [(when place (str "at " (common/cloud-relative context (:path place)) " line " (:line place)))
-                                         (when (and intent (not= intent doing)) (str "intends " intent))
-                                         doing
-                                         (when last-read (str "read " (common/cloud-relative context (:path last-read))
-                                                              (when (:start last-read) (str ", " (common/line-span (:start last-read) (:end last-read))))
-                                                              ", " (ago now (:at last-read))))
-                                         (when last-change (str "changed " (change-text context last-change) ", " (ago now (:at last-change))
-                                                                (when (:credited? last-change) ", by CodeCloud's guess")))]))
+         (if (seq known)
+           (str ": " (string/join "; " known))
+           ", connected and yet to start")
          ".")))
 
 (defn- coworkers-answer [{:keys [presence caller] :as context} _arguments]

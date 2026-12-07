@@ -92,35 +92,135 @@
       (is (some #{[:fly-to-window "window-1"]} flown-effects)))
     (is (nil? (:hidden? (first (:windows (after hidden [:open-window {:kind :web :source "localhost:3000"}])))))
         "opening its address again shows it too")
-    (is (= [{:kind :window :id "window-1"}] (:cells (:grid (after hidden [:pin {:kind :window :id "window-1"}]))))
+    (is (= [{:tabs [{:kind :window :id "window-1"}] :active 0 :zoom 1.0}]
+           (:cells (:grid (after hidden [:pin {:kind :window :id "window-1"}]))))
         "a hidden window still pins to the grid")))
 
-(deftest the-grid-pins-up-to-four
+(defn- cell [& items]
+  {:tabs (vec items) :active 0 :zoom 1.0})
+
+(defn- page [id]
+  {:kind :page :id id})
+
+(deftest the-grid-pins-into-cells-and-then-tabs
   (let [pinned (after ui-state/initial-state
-                      [:pin {:kind :page :id "app.core"}]
-                      [:pin {:kind :page :id "app.ui"}]
-                      [:pin {:kind :page :id "app.core"}])]
-    (is (= {:cells [{:kind :page :id "app.core"} {:kind :page :id "app.ui"}] :shown? true :splits windows-state/even-splits}
-           (:grid pinned))
-        "pinning shows the grid, and pinning a page twice keeps one cell")
+                      [:pin (page "app.core")]
+                      [:pin (page "app.ui")]
+                      [:pin (page "app.core")])]
+    (is (= [(cell (page "app.core")) (cell (page "app.ui"))] (get-in pinned [:grid :cells]))
+        "pinning shows the grid in a cell of its own, and pinning a page twice keeps one tab")
+    (is (true? (get-in pinned [:grid :shown?])))
+    (is (= 0 (get-in pinned [:grid :focused])) "a page pinned again comes forward in its cell")
     (is (= #{"app.core" "app.ui"} (windows-state/pinned-page-ids pinned)))
-    (is (windows-state/pinned? pinned {:kind :page :id "app.ui"}))
-    (let [full (after pinned [:pin {:kind :page :id "app.a"}] [:pin {:kind :page :id "app.b"}] [:pin {:kind :page :id "app.c"}])]
+    (is (windows-state/pinned? pinned (page "app.ui")))
+    (let [full (after ui-state/initial-state [:pin (page "app.core")] [:pin (page "app.ui")] [:pin (page "app.a")] [:pin (page "app.b")])
+          overflowing (after full [:pin (page "app.c")])]
       (is (= 4 (count (get-in full [:grid :cells]))))
-      (is (some #(re-find #"holds four" %) (map str (:notices full)))))
+      (is (= [(page "app.b") (page "app.c")] (get-in overflowing [:grid :cells 3 :tabs]))
+          "once the grid is full, a pin becomes a tab of the last cell")
+      (is (= 1 (get-in overflowing [:grid :cells 3 :active])) "and shows there")
+      (is (empty? (:notices overflowing)))
+      (testing "the cell last clicked takes the pins once the grid is full"
+        (let [focused (after full [:focus-grid-cell 1] [:pin (page "app.c")])]
+          (is (= [(page "app.ui") (page "app.c")] (get-in focused [:grid :cells 1 :tabs])))
+          (is (= #{"app.core" "app.c" "app.a" "app.b"} (windows-state/pinned-page-ids focused))
+              "a page on a tab not shown goes back to the cloud")
+          (is (windows-state/pinned? focused (page "app.ui")) "while it stays pinned"))))
+    (testing "a pin may ask for a cell, joining it as a tab"
+      (let [joined (after pinned [:pin (page "app.db") 0])]
+        (is (= [(page "app.core") (page "app.db")] (get-in joined [:grid :cells 0 :tabs])))
+        (is (= 2 (count (get-in joined [:grid :cells]))))))
     (testing "hiding the grid sends its pages back to the cloud and keeps its cells"
       (let [hidden (after pinned [:toggle-grid])]
         (is (false? (get-in hidden [:grid :shown?])))
         (is (empty? (windows-state/pinned-page-ids hidden)))
         (is (= 2 (count (get-in hidden [:grid :cells]))))))
     (testing "unpinning the last cell hides the grid"
-      (is (= {:cells [] :shown? false :splits windows-state/even-splits}
-             (:grid (after pinned [:unpin {:kind :page :id "app.core"}] [:unpin {:kind :page :id "app.ui"}])))))
+      (let [emptied (:grid (after pinned [:unpin (page "app.core")] [:unpin (page "app.ui")]))]
+        (is (= [] (:cells emptied)))
+        (is (false? (:shown? emptied)))))
     (testing "a page edited in the grid takes its own columns back when unpinned"
       (let [editing (assoc pinned :editing {:namespace-id "app.core" :path "src/app/core.clj" :columns 1 :rows 40})]
-        (is (nil? (get-in (after editing [:unpin {:kind :page :id "app.core"}]) [:editing :columns])))))
+        (is (nil? (get-in (after editing [:unpin (page "app.core")]) [:editing :columns])))))
     (testing "an empty grid explains how to fill it"
       (is (seq (:notices (after ui-state/initial-state [:toggle-grid])))))))
+
+(deftest a-file-and-its-preview-pin-side-by-side
+  (let [preview {:kind :window :id "window-1"}
+        opened (after ui-state/initial-state [:open-window {:kind :markdown :source "README.md"}])
+        {paired :state effects :effects} (ui-state/handle ui-state/initial-state
+                                                         [:pin-beside-preview "README.md" {:kind :markdown :source "README.md"}])]
+    (is (= [(cell (page "README.md")) (cell preview)] (get-in paired [:grid :cells]))
+        "an empty grid takes the file on the left and its preview, opened for it, on the right")
+    (is (= [{:id "window-1" :kind :markdown :source "README.md"}] (:windows paired)))
+    (is (empty? (filter #(= :fly-to-window (first %)) effects)) "without flying to the preview in the cloud")
+    (testing "the pair takes the first two cells, which sit side by side, and the others follow"
+      (is (= [(cell (page "README.md")) (cell preview) (cell (page "app.core"))]
+             (get-in (after opened [:pin (page "app.core")] [:pin-side-by-side (page "README.md") preview]) [:grid :cells]))))
+    (testing "a full grid takes the pair as the shown tabs of its first two cells"
+      (let [full (after opened [:pin (page "a")] [:pin (page "b")] [:pin (page "c")] [:pin (page "d")])
+            cells (get-in (after full [:pin-side-by-side (page "README.md") preview]) [:grid :cells])]
+        (is (= [[(page "a") (page "README.md")] [(page "b") preview]] (map :tabs (take 2 cells))))
+        (is (= [1 1] (map :active (take 2 cells))))))
+    (testing "a pair sharing a cell parts into two"
+      (let [shared (after opened [:pin (page "README.md")] [:pin preview 0])]
+        (is (= [(cell (page "README.md")) (cell preview)]
+               (get-in (after shared [:pin-side-by-side (page "README.md") preview]) [:grid :cells])))))))
+
+(deftest tabs-show-close-and-move-between-cells
+  (let [tabbed (after ui-state/initial-state
+                      [:pin (page "app.core")]
+                      [:pin (page "app.ui")]
+                      [:pin (page "app.db") 0]
+                      [:pin (page "app.util") 0])]
+    (is (= [(page "app.core") (page "app.db") (page "app.util")] (get-in tabbed [:grid :cells 0 :tabs])))
+    (is (= 2 (get-in tabbed [:grid :cells 0 :active])))
+    (testing "a tab chosen shows in its cell"
+      (let [{chosen :state effects :effects} (ui-state/handle tabbed [:select-grid-tab 0 0])]
+        (is (= 0 (get-in chosen [:grid :cells 0 :active])))
+        (is (= #{"app.core" "app.ui"} (windows-state/pinned-page-ids chosen)))
+        (is (= [:grid] (map #(get-in % [1 :key]) (sent effects :view/save-preference))) "and the grid remembers it")))
+    (testing "closing the tab shown shows the one after it, or before it at the end"
+      (is (= [(page "app.core") (page "app.db")] (get-in (after tabbed [:close-grid-tab 0 2]) [:grid :cells 0 :tabs])))
+      (is (= 1 (get-in (after tabbed [:close-grid-tab 0 2]) [:grid :cells 0 :active])))
+      (is (= 1 (get-in (after tabbed [:select-grid-tab 0 1] [:close-grid-tab 0 1]) [:grid :cells 0 :active])))
+      (is (= 1 (get-in (after tabbed [:close-grid-tab 0 0]) [:grid :cells 0 :active]))
+          "closing a tab before the one shown keeps that one shown"))
+    (testing "closing a cell's last tab takes the cell away"
+      (is (= [(get-in tabbed [:grid :cells 0])] (get-in (after tabbed [:close-grid-tab 1 0]) [:grid :cells]))))
+    (testing "a tab carried to another cell shows there"
+      (let [moved (after tabbed [:move-grid-tab 0 1 1])]
+        (is (= [(page "app.core") (page "app.util")] (get-in moved [:grid :cells 0 :tabs])))
+        (is (= [(page "app.ui") (page "app.db")] (get-in moved [:grid :cells 1 :tabs])))
+        (is (= 1 (get-in moved [:grid :cells 1 :active])))))
+    (testing "a cell's last tab carried away takes the cell along, and the target moves up"
+      (let [moved (after tabbed [:move-grid-tab 1 0 0])]
+        (is (= 1 (count (get-in moved [:grid :cells]))))
+        (is (= (page "app.ui") (windows-state/active-item (get-in moved [:grid :cells 0]))))))
+    (testing "a tab with company moves to a cell of its own while the grid has room"
+      (let [split (after tabbed [:move-grid-tab 0 0 :new])]
+        (is (= [(cell (page "app.db") (page "app.util")) (cell (page "app.ui")) (cell (page "app.core"))]
+               (map #(assoc % :active 0) (get-in split [:grid :cells]))))
+        (is (= 2 (get-in split [:grid :focused])))
+        (is (= (:grid split) (:grid (after split [:move-grid-tab 1 0 :new]))) "a cell's only tab stays")))
+    (testing "the cell last clicked follows a cell that trades places"
+      (is (= 1 (get-in (after tabbed [:focus-grid-cell 0] [:move-cell 0 1]) [:grid :focused]))))))
+
+(deftest each-cell-zooms-alone
+  (let [pinned (after ui-state/initial-state [:pin (page "app.core")] [:pin (page "app.ui")])
+        {zoomed :state effects :effects} (ui-state/handle pinned [:step-cell-zoom 1 3])]
+    (is (= [1.0 1.3] (map :zoom (get-in zoomed [:grid :cells]))))
+    (is (= [:grid] (map #(get-in % [1 :key]) (sent effects :view/save-preference))))
+    (is (= 1.2 (get-in (after zoomed [:step-cell-zoom 1 -1]) [:grid :cells 1 :zoom])) "steps go by tenths")
+    (is (= 3.0 (get-in (after zoomed [:step-cell-zoom 1 99]) [:grid :cells 1 :zoom])) "up to three times")
+    (is (= 0.5 (get-in (after zoomed [:set-cell-zoom 1 0.1]) [:grid :cells 1 :zoom])) "and down to half")
+    (is (= 1.0 (get-in (after zoomed [:set-cell-zoom 1 1]) [:grid :cells 1 :zoom])) "a zoom typed in sets it")
+    (let [{slid :state slid-effects :effects} (ui-state/handle zoomed [:slide-cell-zoom 1 2.25])]
+      (is (= 2.25 (get-in slid [:grid :cells 1 :zoom])) "the slider shows a zoom as it moves")
+      (is (empty? slid-effects) "and the host keeps it once the slider lets go"))
+    (is (= (:grid zoomed) (:grid (after zoomed [:step-cell-zoom 7 1]))) "a cell past the last stays put")
+    (is (= 0.7 (windows-state/stepped-zoom 1 -3)))
+    (is (= 1.1 (windows-state/stepped-zoom 1.04 1)) "a zoom off the tenths steps to one")))
 
 (deftest cells-fill-the-area-as-editor-groups-do
   (let [area {:left 0 :top 0 :width 250 :height 130}
@@ -139,32 +239,42 @@
 
 (deftest borders-move-and-cells-trade-places
   (let [area {:left 0 :top 0 :width 250 :height 130}
-        splits {:column 0.25 :row 0.75}]
+        splits {:column 0.25 :rows [0.4 0.75]}]
     (testing "moved borders share the area unevenly"
       (is (= (in-doubles [{:left 0 :top 0 :width 60 :height 130}
                           {:left 70 :top 0 :width 180 :height 90}
                           {:left 70 :top 100 :width 180 :height 30}])
              (in-doubles (windows-state/cell-rectangles 3 area 10 splits)))))
-    (testing "the gaps between cells are the borders that move"
+    (testing "each column divides its height alone"
+      (is (= (in-doubles [{:left 0 :top 0 :width 60 :height 48} {:left 70 :top 0 :width 180 :height 90}
+                          {:left 0 :top 58 :width 60 :height 72} {:left 70 :top 100 :width 180 :height 30}])
+             (in-doubles (windows-state/cell-rectangles 4 area 10 splits)))))
+    (testing "the gaps between cells are the borders that move, each between rows spanning its column"
       (is (= [] (windows-state/borders 1 area 10 splits)))
       (is (= (in-doubles [{:axis :column :left 60 :top 0 :width 10 :height 130}
-                          {:axis :row :left 70 :top 90 :width 180 :height 10}])
+                          {:axis :row :column-index 1 :left 70 :top 90 :width 180 :height 10}])
              (in-doubles (windows-state/borders 3 area 10 splits))))
-      (is (= (in-doubles {:axis :row :left 0 :top 90 :width 250 :height 10})
-             (in-doubles (second (windows-state/borders 4 area 10 splits))))))
+      (is (= (in-doubles [{:axis :column :left 60 :top 0 :width 10 :height 130}
+                          {:axis :row :column-index 0 :left 0 :top 48 :width 60 :height 10}
+                          {:axis :row :column-index 1 :left 70 :top 90 :width 180 :height 10}])
+             (in-doubles (windows-state/borders 4 area 10 splits)))))
     (testing "a border follows the pointer, kept a fifth from either side"
       (is (= 0.5 (windows-state/share-at :column area 10 [125 40])))
       (is (= 0.8 (windows-state/share-at :row area 10 [40 129])))
-      (is (= 0.2 (windows-state/share-at :column area 10 [3 40])))))
-  (let [pinned (after ui-state/initial-state [:pin {:kind :page :id "app.core"}] [:pin {:kind :page :id "app.util"}])
+      (is (= 0.2 (windows-state/share-at :column area 10 [3 40]))))
+    (testing "moving a border between rows moves only its column's"
+      (is (= {:column 0.25 :rows [0.4 0.3]} (windows-state/moved-splits splits {:axis :row :column-index 1} 0.3)))
+      (is (= {:column 0.6 :rows [0.4 0.75]} (windows-state/moved-splits splits {:axis :column} 0.6)))))
+  (let [pinned (after ui-state/initial-state [:pin (page "app.core")] [:pin (page "app.util")])
         {resized :state effects :effects} (ui-state/handle pinned [:set-grid-splits {:column 0.3}])
         traded (after resized [:move-cell 0 1])]
     (testing "a moved border stays, and the grid remembers it"
-      (is (= {:column 0.3 :row 0.5} (get-in resized [:grid :splits])))
+      (is (= {:column 0.3 :rows [0.5 0.5]} (get-in resized [:grid :splits])))
       (is (= [:grid] (map #(get-in % [1 :key]) (sent effects :view/save-preference))))
-      (is (= {:column 0.8 :row 0.5} (get-in (after pinned [:preview-grid-splits {:column 2}]) [:grid :splits]))))
+      (is (= {:column 0.8 :rows [0.5 0.5]} (get-in (after pinned [:preview-grid-splits {:column 2}]) [:grid :splits])))
+      (is (= {:column 0.5 :rows [0.5 0.7]} (get-in (after pinned [:set-grid-splits {:rows [0.5 0.7]}]) [:grid :splits]))))
     (testing "a cell dropped on another trades places with it"
-      (is (= ["app.util" "app.core"] (map :id (get-in traded [:grid :cells]))))
+      (is (= ["app.util" "app.core"] (map (comp :id windows-state/active-item) (get-in traded [:grid :cells]))))
       (is (= (:grid traded) (:grid (after traded [:move-cell 0 5]))) "a cell past the last stays put"))))
 
 (deftest windows-float-in-a-row-beside-the-cloud
@@ -182,12 +292,26 @@
         windows (windows-state/valid-windows remembered-windows)]
     (is (= [{:id "window-1" :kind :pdf :source "paper.pdf" :offset [1 2 3]} {:id "window-3" :kind :image :source "plot.png"}]
            windows))
-    (is (= {:cells [{:kind :window :id "window-1"} {:kind :page :id "app.core"}] :shown? true :splits {:column 0.5 :row 0.5}}
+    (is (= {:cells [(cell {:kind :window :id "window-1"}) (cell (page "app.core"))]
+            :shown? true :splits {:column 0.5 :rows [0.5 0.5]}}
            (windows-state/valid-grid {:cells [{:kind :window :id "window-1"} {:kind :window :id "window-9"}
                                               {:kind :page :id "app.core"} {:kind :page :id "app.core"}]
                                       :shown? true}
-                                     windows)))
-    (is (= {:column 0.2 :row 0.6} (:splits (windows-state/valid-grid {:cells [] :splits {:column 0.05 :row 0.6}} windows))))
+                                     windows))
+        "cells remembered before they held tabs come back as cells of one tab")
+    (is (= {:column 0.2 :rows [0.6 0.6]} (:splits (windows-state/valid-grid {:cells [] :splits {:column 0.05 :row 0.6}} windows)))
+        "one border between rows becomes a border in each column")
+    (is (= {:column 0.5 :rows [0.3 0.5]} (:splits (windows-state/valid-grid {:cells [] :splits {:rows [0.3 "x"]}} windows))))
+    (is (= [{:tabs [(page "app.core") {:kind :repl :id "tab-2" :session :shell}] :active 1 :zoom 3.0}
+            {:tabs [{:kind :window :id "window-1"}] :active 0 :zoom 1.0}]
+           (:cells (windows-state/valid-grid {:cells [{:tabs [(page "app.core") {:kind :window :id "window-9"}
+                                                              {:kind :repl :id "tab-2" :session :shell}]
+                                                       :active 7 :zoom 9}
+                                                      {:tabs [(page "app.core") {:kind :window :id "window-1"}] :active 1 :zoom "big"}
+                                                      {:tabs [] :active 0}
+                                                      {:tabs "nothing"}]}
+                                             windows)))
+        "a remembered cell keeps its valid tabs once, its shown tab and zoom in range, and an empty cell goes")
     (testing "the host's first settings ask for every window, and settings sent again ask for none already loaded"
       (let [{first-state :state first-effects :effects} (ui-state/handle ui-state/initial-state
                                                                          [:host {:type :host/init :windows remembered-windows}])

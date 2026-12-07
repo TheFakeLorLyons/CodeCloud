@@ -5,7 +5,8 @@
   (:require [clojure.string :as string]
             [codecloud.languages.scanner :as scanner]
             [codecloud.languages.structure :as structure
-             :refer [brace-nesting bracket-depths first-index form-span items matching-close measure-span rules]]))
+             :refer [brace-nesting bracket-depths first-index items matching-close measured-entries rules
+                     statement-forms]]))
 
 (defn- style-sheet-structure
   "{:definitions :top-level-forms :measured} of a style sheet's
@@ -43,14 +44,8 @@
                                   :else nil))))
                       statement-ranges)]
     {:definitions (mapv #(dissoc % :measure) entries)
-     :top-level-forms (mapv (fn [[start end]]
-                              (form-span text-lines (:line (nth tokens start)) (:line (nth tokens (dec end)))
-                                         (:text (nth tokens start)) nil))
-                            statement-ranges)
-     :measured (for [{:keys [measure line end-line] :as entry} entries
-                     :when measure]
-                 [entry (measure-span (:css rules) tokens (:start measure) (:end measure) (:nesting measure)
-                                      measuring line end-line)])}))
+     :top-level-forms (statement-forms tokens text-lines [] (fn [start _end] start) statement-ranges)
+     :measured (measured-entries (:css rules) tokens measuring entries)}))
 
 
 ;; Imports

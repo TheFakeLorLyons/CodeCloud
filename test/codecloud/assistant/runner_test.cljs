@@ -19,9 +19,8 @@
 
 (defn- question-run
   "Resolves to {:conversation :tool-calls :changes} after `question` ran
-  against `provider` with `api-key`, the tool answering with the
-  orchard's first line. `stop-after` stops the question once that many
-  changes were heard."
+  against `provider` with `api-key`, stopping after `stop-after` changes
+  when given."
   [provider api-key model question stop-after]
   (let [held (atom conversation/empty-conversation)
         changes (atom 0)

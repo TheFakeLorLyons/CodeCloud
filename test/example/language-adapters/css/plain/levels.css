@@ -1,0 +1,67 @@
+/* Each level's walls and floor, the flicker of its lights, and the dread
+   that gathers while the pointer rests on a smiler. */
+
+.level {
+  border: 2px solid var(--carpet);
+  background: var(--light);
+  color: var(--ink);
+  animation: flicker 6s steps(1) infinite;
+  transition: --dread 2s;
+  box-shadow: inset 0 0 calc(var(--dread) * 3rem) #000;
+
+  &.level--lobby {
+    --wall: var(--wallpaper);
+    --floor: var(--carpet);
+    --wall-glyph: "#";
+    --floor-glyph: ".";
+  }
+
+  &.level--habitable-zone {
+    --wall: #a9a596;
+    --floor: #5e5b50;
+    --wall-glyph: "%";
+    --floor-glyph: ",";
+  }
+
+  &.level--pipe-dreams {
+    --wall: #6f5a43;
+    --floor: #2f2722;
+    --wall-glyph: "=";
+    --floor-glyph: ":";
+  }
+
+  &:has(.cell--smiler:hover) {
+    --dread: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .level {
+    animation: none;
+  }
+}
+
+@keyframes flicker {
+  92% { filter: brightness(1); }
+  94% { filter: brightness(0.75); }
+  96% { filter: brightness(0.9); }
+}
+
+/* Cells shrink a step for every 10rem the map loses. */
+@container map (width < 30rem) {
+  .cell { font-size: 0.875rem; }
+}
+
+@container map (width < 20rem) {
+  .cell { font-size: 0.75rem; }
+}
+
+@container map (width < 10rem) {
+  .cell { font-size: 0.625rem; }
+}
+
+@supports not selector(:has(*)) {
+  .level {
+    outline: 2px dashed var(--carpet);
+  }
+}

@@ -1,0 +1,149 @@
+{"README.md"
+ {:language :markdown,
+  :files ["README.md"],
+  :parse-error? false,
+  :definitions [],
+  :requires [],
+  :external []},
+ "backrooms.cli"
+ {:language :clojure,
+  :files ["src/backrooms/cli.cljc"],
+  :parse-error? false,
+  :definitions
+  [["defaults" :value 0]
+   ["bounds" :value 0]
+   ["usage-error" :function 0]
+   ["whole-number" :function 0]
+   ["parse-options" :function 0]
+   ["print-lines" :function 3]
+   ["print-help" :function 0]
+   ["run" :function 2]],
+  :requires ["backrooms.host" "backrooms.notes"],
+  :external []},
+ "backrooms.escape"
+ {:language :clojure,
+  :files ["src/backrooms/escape.cljc"],
+  :parse-error? false,
+  :definitions [["-main" :function 0]],
+  :requires
+  ["backrooms.cli"
+   "backrooms.game"
+   "backrooms.host"
+   "backrooms.level"],
+  :external []},
+ "backrooms.game"
+ {:language :clojure,
+  :files ["src/backrooms/game.cljc"],
+  :parse-error? false,
+  :definitions
+  [["sides-by-letter" :value 0]
+   ["water-restores" :value 0]
+   ["begin" :function 1]
+   ["act" :multimethod 0]
+   ["drink" :function 0]
+   ["creep" :function 0]
+   ["ending" :function 0]
+   ["turn-line" :function 0]
+   ["take-turn" :function 0]
+   ["play" :function 1]
+   ["draw" :function 2]],
+  :requires ["backrooms.level" "backrooms.maze" "backrooms.smiler"],
+  :external ["clojure.string"]},
+ "backrooms.host"
+ {:language :clojure,
+  :files ["src/backrooms/host.clj" "src/backrooms/host.cljs"],
+  :parse-error? false,
+  :definitions [["read-input" :function 1] ["exit!" :function 1]],
+  :requires [],
+  :external ["fs"]},
+ "backrooms.level"
+ {:language :clojure,
+  :files ["src/backrooms/level.cljc"],
+  :parse-error? false,
+  :definitions
+  [["themes" :value 0]
+   ["glyphs" :value 0]
+   ["place-water" :function 0]
+   ["generate" :function 2]
+   ["banner" :function 2]
+   ["summary" :function 1]
+   ["glyph" :function 0]
+   ["draw" :function 2]],
+  :requires ["backrooms.maze" "backrooms.rng"],
+  :external ["clojure.string"]},
+ "backrooms.maze"
+ {:language :clojure,
+  :files ["src/backrooms/maze.cljc"],
+  :parse-error? false,
+  :definitions
+  [["start" :value 6]
+   ["sides" :value 0]
+   ["steps" :value 0]
+   ["Maze" :type 0]
+   ["empty-maze" :function 0]
+   ["size" :function 2]
+   ["position" :function 2]
+   ["neighbor" :function 0]
+   ["neighbors" :function 0]
+   ["open?" :function 2]
+   ["open" :function 0]
+   ["through" :function 1]
+   ["exits" :function 1]
+   ["distances" :function 4]
+   ["carve-corridors" :function 0]
+   ["open-rooms" :function 0]
+   ["carve" :function 1]],
+  :requires ["backrooms.rng"],
+  :external []},
+ "backrooms.noclip"
+ {:language :clojure,
+  :files ["src/backrooms/noclip.cljc"],
+  :parse-error? false,
+  :definitions [["-main" :function 0]],
+  :requires ["backrooms.cli" "backrooms.level"],
+  :external []},
+ "backrooms.notes"
+ {:language :clojure,
+  :files ["src/backrooms/notes.cljc"],
+  :parse-error? false,
+  :definitions
+  [["shelf" :value 0]
+   ["*width*" :value 0]
+   ["defnote" :macro 0]
+   ["almond-water" :definition 0]
+   ["smilers" :definition 0]
+   ["exits" :definition 0]
+   ["wrap" :function 0]
+   ["epilog" :function 1]],
+  :requires [],
+  :external ["clojure.string"]},
+ "backrooms.rng"
+ {:language :clojure,
+  :files ["src/backrooms/rng.cljc"],
+  :parse-error? false,
+  :definitions
+  [["golden" :value 0]
+   ["unsigned32" :function 0]
+   ["step" :function 0]
+   ["Random" :protocol 0]
+   ["next!" :protocol-method 0]
+   ["below!" :protocol-method 3]
+   ["choice!" :protocol-method 2]
+   ["Xorshift32" :type 0]
+   ["xorshift32" :function 1]],
+  :requires [],
+  :external []},
+ "backrooms.smiler"
+ {:language :clojure,
+  :files ["src/backrooms/smiler.cljc"],
+  :parse-error? false,
+  :definitions [["stalk" :function 1]],
+  :requires ["backrooms.maze"],
+  :external []},
+ "deps.edn"
+ {:language :edn,
+  :files ["deps.edn"],
+  :parse-error? false,
+  :definitions [],
+  :requires [],
+  :external []}}

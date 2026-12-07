@@ -6,6 +6,9 @@
             [codecloud.presentation.zoom :as zoom]
             [codecloud.render.navigation :as navigation]))
 
+(defn shifted [[x y z] ^js direction distance]
+  [(+ x (* distance (.-x direction))) (+ y (* distance (.-y direction))) (+ z (* distance (.-z direction)))])
+
 (defn viewport [app]
   (:viewport @(:frame app) {:width 1280 :height 800}))
 
@@ -115,12 +118,12 @@
   "Scale at which a `width` by `height` area, centered on the view, fills
   the screen without reaching under a side panel."
   [app width height]
-  (let [{viewport-width :width viewport-height :height} (viewport app)
+  (let [{viewport-width :width view-height :height} (viewport app)
         uncovered-width (open-width app)
         half-open-width (if (< uncovered-width viewport-width)
                           (max (* 0.25 viewport-width) (- uncovered-width (* 0.5 viewport-width)))
                           (* 0.5 viewport-width))]
-    (min (/ (* fill-share viewport-height) height)
+    (min (/ (* fill-share view-height) height)
          (/ (* fill-share 2 half-open-width) width))))
 
 (defn open-fitting-pixels-per-unit

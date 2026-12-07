@@ -126,9 +126,7 @@
 
 (deftest tabs-expand-where-columns-count-them
   (is (= 4 (editing-state/visual-column "\tx" 1 4)))
-  (is (= 1 (editing-state/column-at-visual "\tx" 4 4)))
-  (is (= "a   b" (editing-state/expand-tabs "a\tb" 0 4)))
-  (is (= "  b" (editing-state/expand-tabs "\tb" 2 4))))
+  (is (= 1 (editing-state/column-at-visual "\tx" 4 4))))
 
 (deftest lexing-again-reads-only-what-changed
   (let [lexicon (lexicons/lexicon-for :clojure)

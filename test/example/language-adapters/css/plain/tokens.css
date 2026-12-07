@@ -1,0 +1,17 @@
+/* The palette: yellowed wallpaper, damp carpet, and fluorescent light. */
+
+@property --dread {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+:root {
+  --wallpaper: #cbb85a;
+  --carpet: #7d6b3a;
+  --light: #fbf6d8;
+  --ink: #2f2a12;
+  --water: #4f7d8c;
+  --smiler: #f1f1f1;
+  --map-font: ui-monospace, "DejaVu Sans Mono", monospace;
+}

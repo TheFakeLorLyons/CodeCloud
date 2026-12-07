@@ -1,0 +1,26 @@
+Level 2: Pipe Dreams, seed 31337, 5 by 4
+===========
+=@:::~=::E=
+=====:=:===
+=S::=:=:::=
+=:===:===:=
+=:=:::=:::=
+=:=:===:=:=
+=~::::::=:=
+===========
+turn 1: x waits at 0,0; sanity 5; smiler 9 away
+turn 2: x waits at 0,0; sanity 4; smiler 8 away
+turn 3: x waits at 0,0; sanity 3; smiler 8 away
+turn 4: x waits at 0,0; sanity 2; smiler 7 away
+turn 5: x waits at 0,0; sanity 1; smiler 7 away
+turn 6: x waits at 0,0; sanity 0; smiler 6 away
+The hum drowns out your thoughts. Lost on turn 6.
+===========
+=@:::~=::E=
+=====:=:===
+=:::=:=:::=
+=:===:===:=
+=:=:::=:::=
+=:=:===:=:=
+=~:S::::=:=
+===========

@@ -1,9 +1,11 @@
 (ns codecloud.languages
   "Language adapters, turning a file's text into codecloud.model.facts.
-  Languages without one read as plain text."
+  Languages without one read as plain text. languages/README.md names
+  every part a language has and the tests that hold them together."
   (:require [clojure.string :as string]
             [codecloud.languages.c-family :as c-family]
             [codecloud.languages.catalog :as catalog]
+            [codecloud.languages.clojure :as clojure]
             [codecloud.languages.css :as css]
             [codecloud.languages.html :as html]
             [codecloud.languages.javascript :as javascript]
@@ -11,45 +13,23 @@
             [codecloud.languages.plain :as plain]
             [codecloud.languages.python :as python]
             [codecloud.languages.shell :as shell]
-            [codecloud.model.parse :as parse]
             [codecloud.model.source :as source]))
-
-(defn- clojure-imports
-  "Imports of a Clojure file that reach other languages, such as
-  JavaScript requires, Java classes, and the scripts its shell calls run."
-  [{:keys [requirements class-imports commands]}]
-  (into []
-        (concat
-         (for [{:keys [target js-module?]} requirements
-               :when js-module?]
-           {:specifier target :kind :interop :resolver :javascript :binds [] :replaces-requirement target
-            :drop-unresolved? true})
-         (for [class-name class-imports]
-           {:specifier class-name :kind :interop :resolver :java-class :binds [] :drop-unresolved? true})
-         (for [{:keys [text line]} commands
-               found (shell/command-imports text line)]
-           (assoc found :drop-unresolved? true)))))
-
-(defn- read-clojure [path text options]
-  (let [facts (parse/analyze-file path text options)]
-    (assoc facts
-           :language :clojure
-           :unit-id (or (:namespace facts) path)
-           :imports (clojure-imports facts))))
 
 (def adapters
   "Each language's reader, a function of the path, the text, and the
   options, which hold the cloud file's :flags and :complection, and
-  :parse-tree for the languages read through a syntax tree."
-  {:clojure {:read read-clojure}
-   :python {:read python/read-python}
-   :javascript {:read (partial javascript/read-script :javascript)}
-   :typescript {:read (partial javascript/read-script :typescript)}
-   :css {:read css/read-style-sheet}
-   :html {:read html/read-page}
-   :shell {:read shell/read-script}
-   :c {:read (partial c-family/read-file :c)}
-   :cpp {:read (partial c-family/read-file :cpp)}})
+  :parse-tree for the languages read through a syntax tree, with the
+  :resolvers its imports name, each one codecloud.model.resolution knows."
+  {:clojure {:read clojure/read-namespace
+             :resolvers #{:javascript :java-class :path :python-module :clojure-namespace}}
+   :python {:read python/read-python :resolvers #{:python}}
+   :javascript {:read (partial javascript/read-script :javascript) :resolvers #{:javascript}}
+   :typescript {:read (partial javascript/read-script :typescript) :resolvers #{:javascript}}
+   :css {:read css/read-style-sheet :resolvers #{:css}}
+   :html {:read html/read-page :resolvers #{:html :javascript}}
+   :shell {:read shell/read-script :resolvers #{:path :python-module :clojure-namespace}}
+   :c {:read (partial c-family/read-file :c) :resolvers #{:c-include :cpp-module}}
+   :cpp {:read (partial c-family/read-file :cpp) :resolvers #{:c-include :cpp-module}}})
 
 (defn with-companions
   "File facts with what the C family adapter settles across files, each
@@ -103,8 +83,9 @@
   (let [file-name (source/file-name path)
         language (catalog/language-for path (first-line text))]
     (cond
+      (skip-reason path text) nil
       (contains? manifests/file-names file-name) (manifests/read-manifest path file-name text)
-      (or (skip-reason path text) (and (nil? language) (catalog/extensionless? path))) nil
+      (and (nil? language) (catalog/extensionless? path)) nil
       :else (let [language-id (:id language :plain)
                   read-file (get-in adapters [language-id :read] (partial plain/read-plain language-id))]
               (guarded-read read-file language-id path text options)))))

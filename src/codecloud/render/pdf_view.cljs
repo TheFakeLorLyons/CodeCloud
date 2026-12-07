@@ -1,9 +1,7 @@
 (ns codecloud.render.pdf-view
-  "PDF pages drawn with pdf.js into a column of canvases, each drawn once
-  it scrolls near the view, and the column built again when the file
-  changes. pdf.js loads the first time a window shows a PDF, from the
-  copies of its module and worker the extension ships, which the page's
-  root element names."
+  "PDF pages drawn with pdf.js into a column of canvases, each drawn as it
+  scrolls near, rebuilt when the file changes. pdf.js loads on first use
+  from the copies the extension ships."
   (:require [codecloud.render.dom :as dom]))
 
 (defonce ^:private library (atom nil))
@@ -12,11 +10,11 @@
   "Resolves once the module script at `address` has run. A script the
   bundle adds may load where the page's policy lets the bundle load."
   [address]
-  (js/Promise. (fn [resolve reject]
+  (js/Promise. (fn [fulfill reject]
                  (let [^js script (js/document.createElement "script")]
                    (set! (.-type script) "module")
                    (set! (.-src script) address)
-                   (.addEventListener script "load" resolve)
+                   (.addEventListener script "load" fulfill)
                    (.addEventListener script "error" #(reject (js/Error. "pdf.js could not be loaded")))
                    (.appendChild (.-head js/document) script)))))
 

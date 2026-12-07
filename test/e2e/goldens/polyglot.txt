@@ -1,0 +1,30 @@
+Analyzed 35 files: 3 namespaces, 0 scripts, 32 modules, 439 lines, 0 cyclic dependencies, 2 cyclic imports, 0 parse errors.
+Languages: C++ 9, CSS 5, Python 5, Clojure 3, JavaScript 3, Shell 3, C 2, HTML 2, TypeScript 1.
+File types: EDN 1, Markdown 1.
+
+Most important pages
+  1.00  src/eeg/filters.py            functions 3      references 5
+  0.91  src/eeg/stream.py             functions 3      references 3
+  0.82  native/cpp/Board.cpp          functions 3      references 2
+  0.82  native/cpp/Board.hpp          functions 1      references 7
+  0.80  src/eeg/board.py              functions 2      references 3
+  0.80  web/js/plot.js                functions 1      references 7
+  0.64  native/src/filter.c           functions 2      references 1
+  0.64  native/cpp/ring.h             functions 1      references 2
+  0.63  native/modules/vectors.cppm   functions 1      references 3
+  0.63  native/modules/geometry.cppm  functions 1      references 2
+  0.61  web/js/util.ts                functions 1      references 2
+  0.59  native/include/filter.h       functions 1      references 2
+  0.58  native/cpp/main.cpp           functions 2      references 0
+  0.56  web/js/app.js                 functions 1      references 1
+  0.56  web/js/colors.js              functions 1      references 2
+
+Most complected pages
+  3.00    web/js/app.js                 worst: start
+  1.00    bin/run.sh                    worst: record
+  1.00    native/cpp/Board.cpp          worst: Board::stream
+  0.50    src/eeg/filters.py            worst: adaptive
+
+Cyclic imports
+  src/eeg/board.py -> src/eeg/stream.py -> src/eeg/board.py
+  web/js/colors.js -> web/js/plot.js -> web/js/colors.js

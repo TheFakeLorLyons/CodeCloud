@@ -3,6 +3,7 @@
             ["os" :as os]
             ["path" :as path]
             [cljs.test :refer [async deftest is]]
+            [codecloud.fixtures :as fixtures]
             [codecloud.io.file-server :as file-server]))
 
 (deftest requests-reach-only-files-under-the-secret
@@ -42,5 +43,33 @@
                        (.finally close!))))
           (.catch (fn [error] (is (nil? error))))
           (.finally (fn []
-                      (fs/rmSync root #js {:recursive true :force true})
+                      (fixtures/remove-folder! root)
+                      (done)))))))
+
+(deftest serves-published-documents-at-a-file's-address
+  (is (= "7" (file-server/published-name "/secret/docs/guide.md?preview=7")))
+  (is (= "w 2" (file-server/published-name "/secret/guide.md?reload=1&preview=w%202#top")))
+  (is (nil? (file-server/published-name "/secret/guide.md?reload=1")))
+  (async done
+    (let [root (fs/mkdtempSync (path/join (os/tmpdir) "codecloud-files-"))]
+      (fs/writeFileSync (path/join root "guide.md") "# Guide")
+      (-> (file-server/start! root)
+          (.then (fn [{:keys [url close! documents]}]
+                   (swap! documents assoc "7" "<p>Rendered guide</p>")
+                   (-> (js/Promise.all #js [(js/fetch (str url "guide.md?preview=7"))
+                                            (js/fetch (str url "guide.md?preview=8"))
+                                            (js/fetch (str (re-find #"http://127\.0\.0\.1:\d+/" url) "guide.md?preview=7"))])
+                       (.then (fn [responses]
+                                (let [[published unknown unsecret] (array-seq responses)]
+                                  (is (= "text/html; charset=utf-8" (.get (.-headers published) "content-type")))
+                                  (is (= 404 (.-status unsecret)) "a published document also needs the secret")
+                                  (js/Promise.all #js [(.text published) (.text unknown)]))))
+                       (.then (fn [texts]
+                                (let [[published unknown] (array-seq texts)]
+                                  (is (= "<p>Rendered guide</p>" published))
+                                  (is (= "# Guide" unknown) "an unknown name serves the file itself"))))
+                       (.finally close!))))
+          (.catch (fn [error] (is (nil? error))))
+          (.finally (fn []
+                      (fixtures/remove-folder! root)
                       (done)))))))

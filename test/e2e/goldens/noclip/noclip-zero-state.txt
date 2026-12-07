@@ -1,0 +1,9 @@
+Level 0: The Lobby, seed 2654435769, 4 by 3
+#########
+#@#....S#
+#.#.###.#
+#.#..E#.#
+#.#####.#
+#..~....#
+#########
+The exit is 11 steps away. Almond water: 1. The smiler is lurking.

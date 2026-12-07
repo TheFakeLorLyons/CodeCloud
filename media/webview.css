@@ -61,10 +61,12 @@
   --ui-font: "Recursive", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --title-font: "Nunito", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --code-font: var(--vscode-editor-font-family, "Cascadia Code"), "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+  --agent-ready: #2f8a4f;
   color-scheme: light;
 }
 
 :root[data-sky="night"] {
+  --agent-ready: #63d08c;
   --glass: color-mix(in srgb, var(--panel) 66%, transparent);
   --glass-strong: color-mix(in srgb, var(--panel) 86%, transparent);
   --halo: rgba(8, 12, 30, 0.75);
@@ -268,7 +270,8 @@ body {
   color: var(--ink-soft);
 }
 
-.filter-chip {
+.filter-chip,
+.following-chip {
   display: none;
   align-items: center;
   gap: 10px;
@@ -287,6 +290,28 @@ body {
 
 .filter-chip.is-open {
   display: inline-flex;
+}
+
+/* The agent followed, or awaited, on a line of its own, which may reach
+   past the title's width. */
+.following-chip.is-open {
+  display: flex;
+  width: max-content;
+  max-width: min(520px, calc(100vw - 36px));
+}
+
+.following-words {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.following-chip .following-connect {
+  display: none;
+}
+
+.following-chip.is-overdue .following-connect {
+  display: inline-block;
 }
 
 .text-button {
@@ -309,6 +334,65 @@ body {
 
 .is-hidden {
   display: none !important;
+}
+
+.jump-trail {
+  display: none;
+  align-items: center;
+  width: fit-content;
+  margin-top: 8px;
+  padding: 3px;
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  background: var(--glass-strong);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  text-shadow: none;
+  pointer-events: auto;
+}
+
+.jump-trail.is-open {
+  display: flex;
+}
+
+.trail-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 24ch;
+  padding: 3px 10px 3px 6px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--ink);
+  font-family: var(--code-font);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.trail-forward {
+  padding: 3px 6px 3px 10px;
+}
+
+.trail-step:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.trail-step svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--ink-soft);
+}
+
+.trail-back:not(.is-hidden) + .trail-forward {
+  margin-left: 3px;
+}
+
+.trail-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Toolbar */
@@ -617,6 +701,208 @@ body {
   font-size: 12.5px;
   font-weight: 550;
   text-shadow: 0 0 8px var(--halo);
+}
+
+/* Find in the file being edited: a bar at the top right of the view,
+   just under the toolbar, as an editor's find sits at its top right, with
+   the replace row under it while shown. The dock, the notices, and the
+   search for namespaces move down to make room for it. */
+
+.hud-find {
+  position: absolute;
+  top: 62px;
+  right: 16px;
+  z-index: 3;
+  display: none;
+  align-items: stretch;
+  gap: 4px;
+  width: min(440px, calc(100vw - 32px));
+  padding: 5px 6px 5px 4px;
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  background: var(--glass-strong);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  box-shadow: var(--lift);
+  pointer-events: auto;
+}
+
+.hud-find.is-open {
+  display: flex;
+}
+
+.hud-find.is-open ~ .hud-dock,
+.hud-find.is-open ~ .hud-notices,
+.hud-find.is-open ~ .hud-search {
+  top: 120px;
+}
+
+.hud-find.is-open.has-replace ~ .hud-dock,
+.hud-find.is-open.has-replace ~ .hud-notices,
+.hud-find.is-open.has-replace ~ .hud-search {
+  top: 154px;
+}
+
+.hud-find .icon-button {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-color: transparent;
+  border-radius: 8px;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  color: var(--ink-soft);
+}
+
+.hud-find .icon-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--ink);
+}
+
+.hud-find .icon-button:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.hud-find .icon-button svg {
+  width: 17px;
+  height: 17px;
+}
+
+.hud-find .find-expand {
+  width: 22px;
+  height: auto;
+  align-self: stretch;
+}
+
+.find-expand svg {
+  transition: transform 160ms ease;
+}
+
+.find-expand[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.find-rows {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.find-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.find-replace-row {
+  display: none;
+}
+
+.hud-find.has-replace .find-replace-row {
+  display: flex;
+}
+
+.find-field {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+  height: 30px;
+  margin-right: 4px;
+  padding: 0 3px 0 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
+}
+
+.find-field:focus-within {
+  border-color: var(--accent);
+}
+
+.hud-find.finds-nothing .find-row:first-child .find-field {
+  border-color: var(--cycle);
+}
+
+.find-field input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: var(--code-font);
+  font-size: 13px;
+  font-variation-settings: normal;
+  outline: none;
+}
+
+.find-field input::placeholder {
+  color: var(--ink-soft);
+  font-family: var(--ui-font);
+  opacity: 0.8;
+}
+
+/* The bar keeps its own focus ring on the field, so the inputs show
+   none of their own. */
+.hud .find-field input:focus-visible {
+  outline: none;
+}
+
+.find-option {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.find-option:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--ink);
+}
+
+.find-option.is-on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--ink);
+}
+
+.find-word-face {
+  padding: 0 1px 1px;
+  border-bottom: 1.5px solid currentColor;
+}
+
+.find-regex-face {
+  font-family: var(--code-font);
+  font-size: 12.5px;
+}
+
+.find-count {
+  flex: none;
+  min-width: 8.5ch;
+  padding: 0 4px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.hud-find.finds-nothing .find-count {
+  color: var(--cycle);
 }
 
 /* Inspector */
@@ -1443,6 +1729,9 @@ body {
   position: absolute;
   top: 58px;
   left: 50%;
+  /* Above the side dock, whose panes reach under the notices in a view
+     narrower than about 1,300 pixels. */
+  z-index: 3;
   transform: translateX(-50%);
   width: min(560px, calc(100vw - 32px));
   pointer-events: auto;
@@ -1516,6 +1805,40 @@ body {
 }
 
 /* Pointer overlays */
+
+.hud-editor-hover {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: none;
+  max-width: 460px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  background: var(--glass-strong);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--lift);
+  font-size: 12.5px;
+  pointer-events: none;
+}
+
+.hud-editor-hover.is-shown {
+  display: block;
+}
+
+.hud-editor-hover pre {
+  margin: 4px 0;
+  white-space: pre-wrap;
+  font-family: var(--code-font, monospace);
+}
+
+.hud-editor-hover hr {
+  border: 0;
+  border-top: 1px solid var(--hairline);
+}
 
 .hud-tooltip {
   position: absolute;
@@ -1592,6 +1915,104 @@ body {
 .tooltip-problem-source {
   color: var(--ink-soft);
   font-size: 12px;
+}
+
+.hud-preview {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: none;
+  flex-direction: column;
+  max-width: min(calc(100vw - 16px), calc(980px * var(--preview-zoom, 1)));
+  /* Over the dock and every pane, since it follows the pointer. */
+  z-index: 7;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  background: var(--glass-strong);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  box-shadow: var(--lift);
+  overflow: hidden;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.hud-preview.is-open {
+  display: flex;
+}
+
+.preview-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 7px 14px 6px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: calc(12.5px * var(--preview-zoom, 1));
+}
+
+.preview-name {
+  font-family: var(--code-font);
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.preview-place {
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.preview-code {
+  flex: none;
+  padding: 6px 0 8px;
+  font-family: var(--code-font);
+  font-size: calc(12.5px * var(--preview-zoom, 1));
+  line-height: var(--preview-row, 18.75px);
+  white-space: pre;
+}
+
+.preview-window {
+  position: relative;
+  overflow: hidden;
+}
+
+.preview-line {
+  display: flex;
+  height: var(--preview-row, 18.75px);
+}
+
+.preview-thumb {
+  position: absolute;
+  right: 3px;
+  width: 3px;
+  min-height: 6px;
+  border-radius: 2px;
+  background: var(--ink-soft);
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+}
+
+.preview-thumb.is-shown {
+  opacity: 0.45;
+}
+
+.preview-number {
+  flex: none;
+  min-width: var(--preview-number-width, 4ch);
+  padding: 0 12px 0 10px;
+  text-align: right;
+  color: var(--ink-soft);
+  opacity: 0.6;
+}
+
+.preview-text {
+  padding-right: 16px;
+}
+
+.preview-note {
+  padding: 5px 14px 7px;
+  border-top: 1px solid var(--hairline);
+  color: var(--ink-soft);
+  font-size: calc(12px * var(--preview-zoom, 1));
 }
 
 .hud-dive {
@@ -1700,6 +2121,33 @@ body {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 12px;
+}
+
+.views-switches {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 12px;
+}
+
+.views-switches + .views-switches {
+  margin-top: 16px;
+}
+
+.views-switches h3 {
+  margin: 0 0 2px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+/* A file or folder under the pointer while the inspect key is held, which
+   a click takes to its place in the cloud, lit as a name in code lights. */
+.hud-views .visibility-row.is-reachable .visibility-name,
+.hud-views .tree-row.is-reachable .visibility-name {
+  color: var(--inspect-gold);
+  text-shadow: 0 0 1px var(--inspect-glow), 0 0 7px color-mix(in srgb, var(--inspect-glow) 75%, transparent);
+  cursor: pointer;
 }
 
 .view-option {
@@ -2436,9 +2884,89 @@ body {
   display: block;
 }
 
-.hud-repl:not(.has-tabs) .repl-log,
-.hud-repl:not(.has-tabs) .repl-entry {
+.hud-repl:not(.has-tabs) .repl-body,
+.hud-repl.is-elsewhere .repl-body {
   display: none;
+}
+
+/* Where the tab the pane shows stands, unless the grid shows it. */
+
+.repl-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.repl-elsewhere {
+  display: none;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 18px 14px;
+  color: var(--ink-soft);
+  font: italic 500 12.5px/18px var(--ui-font);
+}
+
+.repl-elsewhere p {
+  margin: 0;
+}
+
+.hud-repl.is-elsewhere.has-tabs .repl-elsewhere {
+  display: flex;
+}
+
+.repl-tab-grid {
+  display: inline-grid;
+  margin-left: 4px;
+  color: var(--accent);
+}
+
+.repl-tab-grid svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* A session's view, in the pane or in a grid cell, magnified there by
+   the cell's zoom. */
+
+.session-view {
+  --session-zoom: 1;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.session-view .repl-log {
+  font-size: calc(12px * var(--session-zoom));
+}
+
+.session-view .repl-entry,
+.hud .session-view .repl-input {
+  font-size: calc(12px * var(--session-zoom));
+  line-height: calc(18px * var(--session-zoom));
+}
+
+.hud .session-view .repl-input {
+  height: calc(18px * var(--session-zoom));
+}
+
+.session-view.is-terminal {
+  padding: 6px 4px 4px 10px;
+  background: var(--vscode-terminal-background, var(--vscode-panel-background, #181818));
+}
+
+.hud-repl .session-view.is-terminal {
+  border-radius: 0 0 17px 5px;
+}
+
+.terminal-host {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .repl-resize {
@@ -2902,8 +3430,76 @@ body {
   padding-left: 22px;
 }
 
-.coworker.is-gone .coworker-initials {
-  opacity: 0.6;
+.coworker.is-disconnected {
+  opacity: 0.55;
+}
+
+/* How each agent stands: a mark of its own shape, colored, beside words
+   in the text's own color. */
+
+.coworkers-count {
+  margin: 0 0 4px;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.coworker-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.coworker-status svg {
+  flex: none;
+}
+
+.coworker-status.is-ready svg {
+  color: var(--agent-ready);
+}
+
+.coworker-status.is-working svg {
+  color: var(--accent);
+}
+
+.coworker-status.is-idle svg,
+.coworker-status.is-disconnected svg {
+  color: var(--ink-soft);
+}
+
+.coworker-status.is-reconnecting svg {
+  color: var(--cycle-warning);
+}
+
+.status-arc {
+  transform-origin: 8px 8px;
+  animation: status-turn 1.1s linear infinite;
+}
+
+@keyframes status-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-arc {
+    animation: none;
+  }
+}
+
+.coworkers-starts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.coworkers-start svg {
+  width: 16px;
+  height: 16px;
 }
 
 .coworker-text {
@@ -3046,42 +3642,11 @@ body {
   height: 18px;
 }
 
-/* Which agent the camera follows */
+/* The Coworkers pane's wait for the next agent */
 
-.hud-following {
-  position: absolute;
-  top: 16px;
-  left: 50%;
-  display: none;
-  align-items: center;
-  gap: 10px;
-  max-width: min(520px, calc(100vw - 32px));
-  padding: 5px 6px 5px 14px;
-  border: 1px solid var(--hairline);
-  border-radius: 16px;
-  background: var(--glass-strong);
-  -webkit-backdrop-filter: blur(14px) saturate(1.15);
-  backdrop-filter: blur(14px) saturate(1.15);
-  box-shadow: var(--lift);
-  font-size: 13px;
-  font-weight: 600;
-  pointer-events: auto;
-  translate: -50% 0;
-}
-
-.hud-following.is-open {
-  display: flex;
-}
-
-.following-words {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.hud-following .action-button {
-  padding: 4px 12px;
-  font-size: 12px;
+.coworkers-await svg {
+  width: 16px;
+  height: 16px;
 }
 
 /* The assistant pane */
@@ -3921,10 +4486,17 @@ body {
   min-width: 0;
 }
 
-.windows-menu-entry .windows-menu-item span {
+.windows-menu-entry .windows-menu-item span,
+.windows-menu-tabs .windows-menu-item span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The tab VS Code shows in front is marked by weight, as its own tab bar
+   marks it by contrast. */
+.windows-menu-tabs .windows-menu-item.is-active {
+  font-weight: 650;
 }
 
 .windows-menu-close {
@@ -4187,27 +4759,233 @@ body {
 .grid-cell-header {
   display: flex;
   flex: none;
-  align-items: center;
-  gap: 6px;
+  align-items: stretch;
+  gap: 2px;
   height: 32px;
-  padding: 0 6px 0 12px;
+  padding: 0 4px 0 0;
   background: var(--glass-strong);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
-  font-size: 13px;
-  font-weight: 650;
+  font-size: 12.5px;
+  font-weight: 600;
   pointer-events: auto;
-  cursor: grab;
   touch-action: none;
+  /* A narrow cell lets its zoom's slider go; see .zoom-control. */
+  container-type: inline-size;
+}
+
+.grid-cell-header > .grid-cell-button,
+.grid-cell-header > .grid-cell-text,
+.grid-cell-header > .zoom-control {
+  align-self: center;
+}
+
+.grid-cell.is-focused {
+  outline-color: color-mix(in srgb, var(--accent) 60%, var(--panel-edge));
+}
+
+/* A cell's tabs, each a page, a window, or a REPL or shell. */
+
+.grid-tabs {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.grid-tab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  max-width: 220px;
+  border-right: 1px solid var(--hairline);
+  color: var(--ink-soft);
+}
+
+.grid-tab.is-active {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.grid-tab.is-carried {
+  opacity: 0.55;
+}
+
+.grid-tab-select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.grid-tab-select svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  opacity: 0.8;
+}
+
+.grid-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grid-tab-close {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-right: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-soft);
+  opacity: 0;
+}
+
+.grid-tab:hover .grid-tab-close,
+.grid-tab.is-active .grid-tab-close,
+.grid-tab-close:focus-visible {
+  opacity: 1;
+}
+
+.grid-tab-close:hover {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--ink);
+}
+
+.grid-tab-close svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* The blank stretch of a header carries the cell onto another. */
+
+.grid-cell-spacer {
+  flex: 1 1 0;
+  min-width: 12px;
+  cursor: grab;
+}
+
+.grid-cell.is-carried .grid-cell-spacer {
+  cursor: grabbing;
+}
+
+.grid-cell-text {
+  flex: none;
+  padding: 2px 9px;
+  font-size: 12px;
+}
+
+/* The zoom of a cell of the grid: a step smaller, the slider, a step
+   larger, and the percent typed in. */
+
+.zoom-control {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.zoom-step {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-soft);
+}
+
+.zoom-step svg {
+  width: 16px;
+  height: 16px;
+}
+
+.zoom-step:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--ink);
+}
+
+.zoom-step:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.zoom-slider {
+  flex: 1;
+  min-width: 56px;
+  margin: 0 2px;
+  accent-color: var(--accent);
+}
+
+.zoom-typed {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 24px;
+  margin-left: 2px;
+  padding: 0 6px 0 4px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  color: var(--ink-soft);
+  font: 600 12px/1 var(--ui-font);
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-typed:focus-within {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.zoom-input {
+  width: 3.2ch;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: right;
+  outline: none;
+}
+
+.grid-cell-header > .zoom-control {
+  width: clamp(112px, 38%, 230px);
+  margin-left: 2px;
+  padding-left: 4px;
+  border-left: 1px solid var(--hairline);
+}
+
+/* A narrow cell keeps the steps and the percent and lets the slider go. */
+@container (max-width: 340px) {
+  .grid-cell-header > .zoom-control {
+    width: auto;
+  }
+
+  .grid-cell-header .zoom-slider {
+    display: none;
+  }
 }
 
 .grid-cell.is-carried {
   opacity: 0.55;
 }
 
-.grid-cell.is-carried .grid-cell-header {
-  cursor: grabbing;
-}
 
 .grid-cell.is-drop-target {
   outline: 2px solid var(--accent);
@@ -4253,14 +5031,6 @@ body {
   opacity: 0.85;
 }
 
-.grid-cell-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .grid-cell-button {
   display: inline-grid;
   flex: none;
@@ -4284,6 +5054,20 @@ body {
   color: var(--ink);
 }
 
+.grid-cell-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 .grid-cell-body {
   flex: 1;
+  min-height: 0;
+}
+
+/* A REPL or shell in a cell takes the pointer and the wheel itself. */
+
+.grid-cell[data-kind="repl"] .grid-cell-body {
+  display: flex;
+  background: var(--glass-strong);
+  pointer-events: auto;
 }

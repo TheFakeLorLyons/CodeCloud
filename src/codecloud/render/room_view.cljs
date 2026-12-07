@@ -56,11 +56,11 @@
   (uniforms/set-vector! shader-uniforms "hazeColor" haze))
 
 (defn update-room!
-  [{:keys [^js material shown-space]} ^js camera {:keys [time motion space viewport-height pixel-ratio]}]
+  [{:keys [^js material shown-space]} ^js camera {:keys [motion space viewport-height pixel-ratio] clock :time}]
   (let [^js shader-uniforms (.-uniforms material)
         half-angle-tangent (js/Math.tan (/ (* navigation/field-of-view js/Math.PI) 360))]
     (uniforms/look-along! shader-uniforms camera)
-    (uniforms/set-float! shader-uniforms "time" time)
+    (uniforms/set-float! shader-uniforms "time" clock)
     (uniforms/set-float! shader-uniforms "motion" motion)
     ;; How wide one drawn pixel is, as an angle, so patterns finer than a
     ;; pixel even out to their average.

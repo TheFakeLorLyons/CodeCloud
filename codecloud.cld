@@ -6,7 +6,8 @@
                  "src/codecloud/protocol.cljc"]
          :view ["src/codecloud/presentation/" "src/codecloud/render/"]
          :host ["src/codecloud/io/" "src/codecloud/vscode/" "src/codecloud/cli.cljs"]
-         :tests ["test/"]}
+         :tests ["test/"]
+         :my_default {:ignore ["/.github/" "/.vscode/" "/grammars/" "/media/" "/script/" "/syntaxes/" "/test/e2e/" "/test/codecloud/"]}}
  :flags {:todo ["TODO" "FIXME" "HACK"]}
  :weights {:functions 1.0
            :references 1.0

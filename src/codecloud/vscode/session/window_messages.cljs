@@ -1,12 +1,8 @@
 (ns codecloud.vscode.session.window-messages
-  "What each window in the view shows, and keeping it current. A web page
-  loads from its address, an HTML file from a small server for the
-  workspace folder, and Markdown, PDFs, and images from the webview's own
-  view of the folder. Markdown follows its editor as it is typed in; the
-  rest follow their files on disk. A web page on this computer waits for
-  its server to answer, so a window can open as the server starts."
-  (:require ["path" :as path]
-            [clojure.string :as string]
+  "What each window shows, kept current. Web pages load from their address;
+  HTML, Markdown, and notebooks from a local file server so relative links
+  work; PDFs and images through the webview."
+  (:require [clojure.string :as string]
             [codecloud.io.file-server :as file-server]
             [codecloud.io.files :as files]
             [codecloud.io.ports :as ports]
@@ -14,13 +10,21 @@
             [codecloud.presentation.windows-state :as windows-state]
             [codecloud.protocol :as protocol]
             [codecloud.vscode.api :as api]
-            [codecloud.vscode.session.common :as common]))
+            [codecloud.vscode.api.documents :as documents]
+            [codecloud.vscode.api.folders :as folders]
+            [codecloud.vscode.api.panels :as panels]
+            [codecloud.vscode.api.prompts :as prompts]
+            [codecloud.vscode.api.theme :as theme]
+            [codecloud.vscode.capabilities :as capabilities]
+            [codecloud.vscode.previews :as previews]
+            [codecloud.vscode.session.common :as common]
+            ["path" :as path]))
 
 (defn content-folder
   "The folder a cloud's windows may show files from, the workspace folder
   holding the cloud, or else the cloud's own folder."
   [{:keys [root-directory]}]
-  (or (api/workspace-folder-path-of root-directory) root-directory))
+  (or (folders/workspace-folder-path-of root-directory) root-directory))
 
 (defn- inside? [folder file-path]
   (let [relative (path/relative folder file-path)]
@@ -55,30 +59,68 @@
         (swap! state assoc :file-server started)
         started)))
 
+(defn- served-address
+  "Where the file server `url` serves `file-path` from."
+  [session url file-path]
+  (str url (string/join "/" (map js/encodeURIComponent
+                                 (string/split (path/relative (content-folder session) file-path) #"[/\\]")))))
+
+(defn- send-address!
+  "Sends `address` as a window's page, as it reaches VS Code's window,
+  with any further `fields`."
+  [session window-id address fields]
+  (-> (panels/external-uri address)
+      (task/then (fn [external] (post-window! session window-id (assoc fields :url external))))
+      (task/recover (fn [error] (post-window! session window-id {:error (task/error-text error)})))))
+
+(defn- publish!
+  "Serves `body-html` as window `window-id`'s page at `file-path`'s own
+  address, and sends the window that address with the body and look, so a
+  page already open takes them in place."
+  [{:keys [host] :as session} window-id file-path body-html]
+  (task/then (file-server session)
+             (fn [{:keys [url] served-pages :documents}]
+               (let [look (previews/theme-class (theme/theme-kind))]
+                 (swap! served-pages assoc (str window-id)
+                        (previews/page body-html {:extension-uri (:extension-uri host) :body-class look}))
+                 (send-address! session window-id (str (served-address session url file-path) "?preview=" (js/encodeURIComponent window-id))
+                                {:html body-html :body-class look})))))
+
 (defn- send-markdown!
-  "Sends the Markdown's text, unsaved changes included, with the address
-  its images are relative to."
+  "Sends the Markdown's text, unsaved changes included, as VS Code renders
+  it, or the text alone with the address its images are relative to when
+  VS Code cannot render it."
   [{:keys [panel] :as session} window-id file-path]
   (-> ((common/text-reader session) (source-path session file-path))
       (task/then (fn [text]
-                   (post-window! session window-id
-                                 (if (some? text)
-                                   {:text text :base-url (api/webview-uri panel (api/file-uri (path/dirname file-path)))}
-                                   {:error (str "No file at " (source-path session file-path))}))))
+                   (if (some? text)
+                     (task/then (capabilities/markdown-html text)
+                                (fn [html]
+                                  (if html
+                                    (publish! session window-id file-path html)
+                                    (post-window! session window-id
+                                                  {:text text
+                                                   :base-url (panels/webview-uri panel (api/file-uri (path/dirname file-path)))}))))
+                     (post-window! session window-id {:error (str "No file at " (source-path session file-path))}))))
       (task/recover (fn [error] (post-window! session window-id {:error (task/error-text error)})))))
 
-(defn- send-address!
-  "Sends `address` as a window's page, as it reaches VS Code's window."
-  [session window-id address]
-  (-> (api/external-uri address)
-      (task/then (fn [external] (post-window! session window-id {:url external})))
+(defn- send-notebook!
+  "Sends the notebook as VS Code reads it, unsaved changes and outputs
+  included."
+  [session window-id file-path]
+  (-> (previews/notebook-html file-path)
+      (task/then #(publish! session window-id file-path %))
       (task/recover (fn [error] (post-window! session window-id {:error (task/error-text error)})))))
+
+(defn- withdraw!
+  "Stops serving window `window-id`'s page."
+  [{:keys [state]} window-id]
+  (some-> (:file-server @state) (task/then (fn [{served-pages :documents}] (swap! served-pages dissoc (str window-id))))))
 
 (defn- wait-for-server!
-  "Calls `ready!` once the server that web address `address` names on
-  this computer answers, at once for an address elsewhere. Meanwhile the
-  window says what it waits for, and after five minutes it says nothing
-  answered. A window closed or loaded again stops the wait."
+  "Calls `ready!` once the server `address` names on this computer answers,
+  at once for other hosts. Meanwhile the window says what it waits for, and
+  after five minutes that nothing answered."
   [{:keys [state] :as session} window-id address ready!]
   (if-let [[host port] (ports/local-port address)]
     (let [load-number (get-in (swap! state update-in [:windows window-id :loads] (fnil inc 0)) [:windows window-id :loads])
@@ -101,20 +143,23 @@
         (attempt attempts)))
     (ready!)))
 
+(defn- send-file-window!
+  "Sends a file window what it shows."
+  [{:keys [panel] :as session} {:keys [id kind]} file-path]
+  (case kind
+    :markdown (send-markdown! session id file-path)
+    :notebook (send-notebook! session id file-path)
+    :html (task/then (file-server session)
+                     (fn [{:keys [url]}] (send-address! session id (served-address session url file-path) {})))
+    (post-window! session id {:url (panels/webview-uri panel (api/file-uri file-path))})))
+
 (defn- load-file-window!
   "Sends a file window its content and follows the file, or its folder
   for an HTML page, whose scripts and styles change too."
-  [{:keys [panel] :as session} {:keys [id kind source]}]
+  [session {:keys [id kind source] :as window}]
   (let [file-path (path/resolve (:root-directory session) source)
         settle-milliseconds 150
-        resend! (fn []
-                  (case kind
-                    :markdown (send-markdown! session id file-path)
-                    :html (-> (file-server session)
-                              (task/then (fn [{:keys [url]}]
-                                           (send-address! session id (str url (string/join "/" (map js/encodeURIComponent
-                                                                                                     (string/split (path/relative (content-folder session) file-path) #"[/\\]"))))))))
-                    (post-window! session id {:url (api/webview-uri panel (api/file-uri file-path))})))]
+        resend! #(send-file-window! session window file-path)]
     (cond
       (not (inside? (content-folder session) file-path))
       (post-window! session id {:error (str source " lies outside the workspace folder, which windows show files from.")})
@@ -124,22 +169,23 @@
       :else (let [refresh! (fn [_changed] (common/debounce! session [:window id] settle-milliseconds resend!))]
               (resend!)
               (follow! session id (if (= :html kind)
-                                    (api/watch! (path/dirname file-path) "**/*" refresh!)
-                                    (api/watch! (path/dirname file-path) (path/basename file-path) refresh!)))))))
+                                    (folders/watch! (path/dirname file-path) "**/*" refresh!)
+                                    (folders/watch! (path/dirname file-path) (path/basename file-path) refresh!)))))))
 
 (defmethod common/handle-message :view/window-open [{:keys [state] :as session} {:keys [id kind source] :as window}]
   (swap! state assoc-in [:windows id :window] window)
   (if (= :web kind)
     (do (follow! session id nil)
-        (wait-for-server! session id source #(send-address! session id source)))
+        (wait-for-server! session id source #(send-address! session id source {})))
     (load-file-window! session window)))
 
 (defmethod common/handle-message :view/window-close [{:keys [state] :as session} {:keys [id]}]
   (follow! session id nil)
+  (withdraw! session id)
   (swap! state update :windows dissoc id))
 
 (defmethod common/handle-message :view/window-pick-file [{:keys [root-directory] :as session} _message]
-  (task/then (api/pick-file root-directory "Pages, documents, and images" (clj->js windows-state/file-extensions))
+  (task/then (prompts/pick-file root-directory "Pages, documents, and images" (clj->js windows-state/file-extensions))
              (fn [file-path]
                (cond
                  (nil? file-path) nil
@@ -151,28 +197,39 @@
 
 (defmethod common/handle-message :view/window-reveal [{:keys [root-directory]} {:keys [kind source]}]
   (if (= :web kind)
-    (api/open-external! source)
-    (api/open-with-default-editor! (path/resolve root-directory source))))
+    (panels/open-external! source)
+    (panels/open-with-default-editor! (path/resolve root-directory source))))
 
-(defn follow-documents!
-  "Sends Markdown windows their file's text as it is typed in VS Code's
-  editor. Returns a disposable."
-  [{:keys [state] :as session}]
+(defn- resend-windows!
+  "Sends each window of a kind in `kinds` showing a file `changed?` holds
+  its content again, settling quick changes into one."
+  [{:keys [state root-directory] :as session} kinds changed?]
   (let [settle-milliseconds 150]
-    (api/on-document-change! (fn [document text-changed?]
-                               (when text-changed?
-                                 (let [file-path (api/document-path document)]
-                                   (doseq [[window-id {{:keys [kind source]} :window}] (:windows @state)
-                                           :when (and (= :markdown kind)
-                                                      (= (path/resolve (:root-directory session) source) file-path))]
-                                     (common/debounce! session [:window window-id] settle-milliseconds
-                                                       #(send-markdown! session window-id file-path)))))))))
+    (doseq [[window-id {{:keys [kind source] :as window} :window}] (:windows @state)
+            :let [file-path (path/resolve root-directory source)]
+            :when (and (contains? kinds kind) (changed? file-path))]
+      (common/debounce! session [:window window-id] settle-milliseconds #(send-file-window! session window file-path)))))
+
+(defn follow-editors!
+  "Sends Markdown and notebook windows their files as VS Code's editors
+  change them, before they are saved. Returns disposables."
+  [session]
+  [(documents/on-document-change! (fn [document text-changed?]
+                                    (when text-changed?
+                                      (resend-windows! session #{:markdown} #{(documents/document-path document)}))))
+   (documents/on-notebook-change! (fn [file-path] (resend-windows! session #{:notebook} #{file-path})))])
+
+(defn resend-previews!
+  "Sends Markdown and notebook windows their pages again, as after the
+  theme changes."
+  [session]
+  (resend-windows! session #{:markdown :notebook} any?))
 
 (defn open-window!
   "Opens a window in the session's view and brings the cloud forward."
   [{:keys [panel] :as session} window]
   (common/post! session (protocol/message :host/open-window window))
-  (api/reveal-panel! panel))
+  (panels/reveal-panel! panel))
 
 (defn file-window
   "The window that shows `file-path` in the session's view, or nil when no

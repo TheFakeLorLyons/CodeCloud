@@ -76,11 +76,11 @@
 (defn retarget-along-view!
   "Moves the point the camera turns around to `distance` straight ahead,
   leaving the camera where it is and looking the same way."
-  [{:keys [^js camera ^js target ^js spherical] :as controller} distance]
+  [{:keys [^js camera ^js target ^js spherical] :as controller} wanted-distance]
   (cancel-flight! controller)
   (let [^js forward (.getWorldDirection camera (three/Vector3.))]
-    (.copy target (.addScaledVector (.clone (.-position camera)) forward distance))
-    (set! (.-radius spherical) distance)))
+    (.copy target (.addScaledVector (.clone (.-position camera)) forward wanted-distance))
+    (set! (.-radius spherical) wanted-distance)))
 
 (defn- ease-in-out [fraction]
   (if (< fraction 0.5)

@@ -1,7 +1,9 @@
 ;; What CodeCloud should find in test-resources/polyglot, stated by hand.
-{:languages {"bin/deploy" :shell
+{:languages {"README.md" :markdown
+             "bin/deploy" :shell
              "bin/env.sh" :shell
              "bin/run.sh" :shell
+             "deps.edn" :edn
              "native/cpp/Board.cpp" :cpp
              "native/cpp/Board.hpp" :cpp
              "native/cpp/Board_test.cpp" :cpp
@@ -40,7 +42,7 @@
  ;; Files whose names CodeCloud never reads as pages. The pyproject.toml
  ;; is read as a manifest, which marks a Python project's folder, and the
  ;; CMakeLists.txt names the folder C's headers are included from.
- :unread #{"README.md" "deps.edn"}
+ :unread #{}
  :manifests #{"pyproject.toml" "native/CMakeLists.txt"}
  ;; Headers and the source files they sit beside: in the same folder, or
  ;; across folders as the only header and source sharing a stem. A

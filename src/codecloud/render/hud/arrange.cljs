@@ -2,8 +2,9 @@
   "The arrange panel, setting placement, headers, color layers, code
   colors, and spacing, and putting moved pages back."
   (:require [codecloud.presentation.arrangement :as arrangement]
+            [codecloud.presentation.arranging :as arranging]
+            [codecloud.presentation.layer-coloring :as layer-coloring]
             [codecloud.presentation.pairing :as pairing]
-            [codecloud.presentation.ui-state :as ui-state]
             [codecloud.render.dom :as dom]
             [codecloud.render.hud.dock :as dock]
             [codecloud.render.hud.swatches :as swatches]
@@ -12,8 +13,8 @@
 (defn- spread->slider
   "Slider position for a spacing, logarithmic so halving and doubling
   take equal travel."
-  [spread]
-  (js/Math.log spread))
+  [cloud-spread]
+  (js/Math.log cloud-spread))
 
 (defn- slider->spread [position]
   (js/Math.exp position))
@@ -78,7 +79,7 @@
     (when-let [^js tint-toggle (dom/find-in root ".cloud-tint-toggle")]
       (set! (.-checked tint-toggle) (:tint-clouds? state)))
     (when-let [defaults-button (dom/find-in root ".default-layers")]
-      (dom/toggle-class! defaults-button "is-hidden" (ui-state/colored-by-default? state)))))
+      (dom/toggle-class! defaults-button "is-hidden" (layer-coloring/colored-by-default? state)))))
 
 (defn- code-section
   "The switch giving code the editor theme's colors."
@@ -100,7 +101,7 @@
     (dom/toggle-class! note "is-hidden" (not (and (:editor-colors? settings) editor-colors-read? (nil? editor-colors))))))
 
 (defn- spacing-section [dispatch]
-  (let [{spread-least :least spread-most :most} ui-state/spread-limits
+  (let [{spread-least :least spread-most :most} arranging/spread-limits
         slider-step 0.01]
     [:section.arrange-section
      [:h3 [:label {:for "codecloud-spacing"} "Spacing"]]
@@ -146,13 +147,13 @@
 (defn- show-spread!
   "Moves the slider to `spread` unless already there, and offers the
   usual spacing when it differs."
-  [^js root ^js slider spread]
-  (let [position (spread->slider spread)
+  [^js root ^js slider cloud-spread]
+  (let [position (spread->slider cloud-spread)
         tolerance 0.001]
     (when (> (js/Math.abs (- (js/parseFloat (.-value slider)) position)) tolerance)
       (set! (.-value slider) position))
-    (.setAttribute slider "aria-valuetext" (str (.toFixed (* 100 spread) 0) " percent of the usual spacing"))
-    (dom/toggle-class! (dom/find-in root ".usual-spacing") "is-hidden" (< (js/Math.abs (- spread 1)) tolerance))))
+    (.setAttribute slider "aria-valuetext" (str (.toFixed (* 100 cloud-spread) 0) " percent of the usual spacing"))
+    (dom/toggle-class! (dom/find-in root ".usual-spacing") "is-hidden" (< (js/Math.abs (- cloud-spread 1)) tolerance))))
 
 (def panel
   {:id :arrange
@@ -164,7 +165,7 @@
                                                     (.stopPropagation event))))
               {:root root :dispatch dispatch :shown (atom nil) :slider (atom nil) :headers (atom nil)}))
    :update (fn [{:keys [root dispatch shown slider headers]} {:keys [arrange-open? arrangement header-mode
-                                                                     spread layer-registry layer-contexts snapshot]
+                                                                     layer-registry layer-contexts snapshot] cloud-spread :spread
                                                               :as state}]
              (dom/toggle-class! root "is-open" arrange-open?)
              (when arrange-open?
@@ -176,5 +177,5 @@
                    (reset! slider (attach-slider! root dispatch))))
                (show-layers! root state)
                (show-code-colors! root state)
-               (set! (.-disabled (dom/find-in root ".reset-arrangement-button")) (ui-state/arranged-by-default? state))
-               (show-spread! root @slider spread)))})
+               (set! (.-disabled (dom/find-in root ".reset-arrangement-button")) (arranging/arranged-by-default? state))
+               (show-spread! root @slider cloud-spread)))})

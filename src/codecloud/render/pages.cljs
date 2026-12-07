@@ -6,6 +6,7 @@
             [codecloud.languages.catalog :as catalog]
             [codecloud.presentation.code-colors :as code-colors]
             [codecloud.presentation.color :as color]
+            [codecloud.presentation.editor-features :as editor-features]
             [codecloud.presentation.highlight :as highlight]
             [codecloud.presentation.opacity :as opacity]
             [codecloud.presentation.page :as page]
@@ -26,6 +27,9 @@
     (.add scene root)
     {:root root
      :pages (atom {})
+     :changed? (atom true)
+     :building? (atom false)
+     :version (atom 0)
      :highlighted (lru/create)
      :shared {:syntax-colors #js {:value (into-array (repeatedly (count highlight/minimap-kinds) #(three/Vector3.)))}
               :ink-color #js {:value (three/Vector3.)}
@@ -36,14 +40,17 @@
 (defn panel-lines
   "Every line a page shows as {:tokens :number :bracket-depth :family},
   with an unnumbered comment naming each file of a page of several."
-  ([files] (panel-lines files (fn [{:keys [text language]}]
-                                (text/tokenize-source (or language :clojure) (or text "")))))
+  ([files] (panel-lines files (fn [{:keys [text language syntax-tokens semantic-tokens]}]
+                                (cond-> (text/tokenize-source (or language :plain) (or text ""))
+                                  syntax-tokens (editor-features/with-syntax-kinds syntax-tokens)
+                                  semantic-tokens (editor-features/with-semantic-kinds semantic-tokens)))))
   ([files tokens-of]
    (let [several? (> (count files) 1)]
      (into []
            (mapcat (fn [{:keys [path language] :as file}]
-                     (let [comment-start (or (:line-comment (catalog/language (or language :clojure))) "//")
-                           family (catalog/language-family (or language :clojure))
+                     (let [language-id (or language :plain)
+                           comment-start (or (:line-comment (catalog/language language-id)) "//")
+                           family (catalog/language-family language-id)
                            token-lines (tokens-of file)]
                        (concat (when several? [{:tokens [[:comment (str comment-start " " path)]]
                                                 :number nil :bracket-depth 0 :family family}])
@@ -56,28 +63,59 @@
 
 (defn- highlighted-lines
   "Highlighted panel lines of a source, those it carries, as a page being
-  edited does, or else those cached by its key."
+  edited does, or else those cached by its key, and apart once the host's
+  tokens color it."
   [{:keys [highlighted]} {:keys [source-key files lines]}]
-  (let [capacity 48]
+  (let [capacity 48
+        host-colored? (some #(or (:syntax-tokens %) (:semantic-tokens %)) files)
+        cache-key (if host-colored?
+                    [source-key (mapv (juxt #(count (:syntax-tokens %)) #(count (:semantic-tokens %))) files)]
+                    source-key)]
     (or lines
-        (lru/recall highlighted source-key)
-        (lru/remember! highlighted source-key (panel-lines files) capacity))))
+        (lru/recall highlighted cache-key)
+        (lru/remember! highlighted cache-key (panel-lines files) capacity))))
+
+(defn- with-drawn-rows
+  "The page holding, as :drawn-rows, the lines it draws for `source`, one
+  for each of its rows: its highlighted lines cut where its geometry wraps
+  them, cut again only when the lines or the wrapping change."
+  [page-object layer source]
+  (if-not source
+    page-object
+    (let [lines (highlighted-lines layer source)
+          page-geometry (get-in page-object [:visual :geometry])
+          {cached-lines :lines cached-shape :shape-key} (:drawn-rows page-object)]
+      (if (and (identical? lines cached-lines) (= (:shape-key page-geometry) cached-shape))
+        page-object
+        (assoc page-object :drawn-rows {:lines lines
+                                        :shape-key (:shape-key page-geometry)
+                                        :rows (highlight/row-lines page-geometry lines)})))))
+
+(defn- minimap-key
+  "What a page's minimap is drawn from: its source's key and its shape."
+  [page-object source]
+  [(:source-key source) (get-in page-object [:visual :geometry :shape-key])])
+
+(defn- minimap-due?
+  "True when the page's minimap is missing or drawn from another source or
+  shape than `source` gives. While edited text shows, the minimap waits,
+  since typing would rebuild it at every key."
+  [page-object source]
+  (let [text-showing 0.5]
+    (not (or (= (minimap-key page-object source) (:minimap-key page-object))
+             (and (:lines source) (:minimap page-object) (> (:text-share page-object) text-showing))))))
 
 (defn- with-minimap
-  "The page with a minimap of its source, rebuilt when the source or shape
-  changes. While edited text shows, the minimap waits, since typing would
-  rebuild it at every key."
-  [page-object source layer]
-  (let [{:keys [line-count code-characters]} (get-in page-object [:visual :geometry])
-        minimap-key [(:source-key source) line-count code-characters]
-        text-showing 0.5]
-    (if (or (= minimap-key (:minimap-key page-object))
-            (and (:lines source) (:minimap page-object) (> (:text-share page-object) text-showing)))
-      page-object
-      (do (some-> (:minimap page-object) minimap/release!)
-          (assoc page-object
-                 :minimap (minimap/table (highlighted-lines layer source) line-count code-characters)
-                 :minimap-key minimap-key)))))
+  "The page with a minimap of its source, a row of the table for each row
+  it draws, rebuilt when minimap-due?."
+  [page-object source]
+  (if (minimap-due? page-object source)
+    (let [{:keys [row-count code-characters]} (get-in page-object [:visual :geometry])]
+      (some-> (:minimap page-object) minimap/release!)
+      (assoc page-object
+             :minimap (minimap/table (get-in page-object [:drawn-rows :rows]) row-count code-characters)
+             :minimap-key (minimap-key page-object source)))
+    page-object))
 
 ;; Building pages
 
@@ -168,11 +206,20 @@
 
 ;; Measuring pages each frame
 
-(defn- approach [current target rate elapsed]
-  (+ current (* (- target current) (- 1 (js/Math.exp (- (* rate elapsed)))))))
+(defn- approach
+  "`current` eased toward `target`, landing on it once too close to see, so
+  a page at rest stops changing."
+  [current target rate elapsed]
+  (let [unseen-gap 1e-6
+        gap (- target current)]
+    (if (< (js/Math.abs gap) unseen-gap)
+      target
+      (+ current (* gap (- 1 (js/Math.exp (- (* rate elapsed)))))))))
 
 (defn- approach-vector [current target rate elapsed]
-  (mapv (fn [current-part target-part] (approach current-part target-part rate elapsed)) current target))
+  (if (= current target)
+    current
+    (mapv (fn [current-part target-part] (approach current-part target-part rate elapsed)) current target)))
 
 (defn- add-vectors [[first-x first-y first-z] [second-x second-y second-z]]
   [(+ first-x second-x) (+ first-y second-y) (+ first-z second-z)])
@@ -229,10 +276,9 @@
    (+ (* local-x (.-z right)) (* local-y (.-z up)))])
 
 (defn- measure-page
-  "The first pass of a frame, easing the page's fade and position, placing
-  it, and measuring it on screen. A page reshaped by an edit keeps its
-  top left corner until the reshaping ends, and a page in the grid
-  stands where its cell puts it."
+  "A frame's first pass: eases the page's fade and position, places it, and
+  measures it on screen. A page reshaped by an edit keeps its top left
+  corner, and a page in the grid stands where its cell puts it."
   [page-object {:keys [^js camera ^js forward ^js right ^js up positions offset-of carried-id elapsed motion viewport
                        field-of-view display-mode pinned grid-area]}]
   (let [{:keys [id leaving? visual]} page-object
@@ -296,13 +342,13 @@
 (defn- with-text
   "The page with its text tiles and name band, drawn while the frame has
   time, eased in once ready and dropped once faded out."
-  [page-object source wants-text? layer {:keys [device-pixel-ratio elapsed] :as frame}]
+  [page-object source wants-text? {:keys [device-pixel-ratio elapsed] :as frame}]
   (let [text-rate 6
         faded 0.01
         drawn (if (and wants-text? source (page-text/time-left? frame))
                 (let [level (page-text/tile-level (:pixels-per-unit page-object) device-pixel-ratio)]
                   (-> page-object
-                      (page-text/sync-tiles (highlighted-lines layer source) level frame)
+                      (page-text/sync-tiles (get-in page-object [:drawn-rows :rows]) level frame)
                       (page-text/sync-title level frame)))
                 page-object)
         text-share (approach (:text-share drawn) (if (and wants-text? (:text-ready? drawn)) 1 0) text-rate elapsed)]
@@ -312,20 +358,21 @@
 
 (defn- set-geometry-uniforms!
   "Shader values that follow the layout of the page's code."
-  [^js uniforms {:keys [column-width gutter-characters character-width rows columns line-count code-characters]}]
+  [^js uniforms {:keys [column-width gutter-characters character-width rows columns row-count code-characters]}]
   (set! (.-value (.-columnWidth uniforms)) column-width)
   (set! (.-value (.-gutterWidth uniforms)) (* gutter-characters character-width))
   (set! (.-value (.-characterWidth uniforms)) character-width)
   (set! (.-value (.-rows uniforms)) rows)
   (set! (.-value (.-columns uniforms)) columns)
-  (set! (.-value (.-lineCount uniforms)) line-count)
+  ;; The shader counts rows, a wrapped line taking several.
+  (set! (.-value (.-lineCount uniforms)) row-count)
   (set! (.-value (.-codeCharacters uniforms)) code-characters))
 
 (defn- set-look-uniforms!
   "Sets the shader values that change each frame, the size, colors,
   opacity, minimap, hover, a cycle's pulse, and the names-only pill."
   [^js uniforms {:keys [id visual minimap text-share]} {:keys [width height]} {:keys [panel accent opacity pill]}
-   {:keys [time motion hovered-id]}]
+   {:keys [motion hovered-id] clock :time}]
   (let [pulse-rate 2.4]
     (.set (.-value (.-size uniforms)) width height)
     (.set (.-value (.-panelColor uniforms)) (nth panel 0) (nth panel 1) (nth panel 2))
@@ -338,7 +385,7 @@
     (set! (.-value (.-minimapOpacity uniforms)) (- 1 text-share))
     (set! (.-value (.-highlight uniforms)) (if (= id hovered-id) 1.0 0.0))
     (set! (.-value (.-pulse uniforms)) (if (:cyclic? visual)
-                                         (* motion (+ 0.5 (* 0.5 (js/Math.sin (* pulse-rate time)))))
+                                         (* motion (+ 0.5 (* 0.5 (js/Math.sin (* pulse-rate clock)))))
                                          0.0))
     (set! (.-value (.-pill uniforms)) (if pill 1.0 0.0))
     (set! (.-value (.-cornerRadius uniforms)) (if pill (* 0.5 (:height pill)) 1.2))
@@ -348,10 +395,31 @@
     (set! (.-value (.-borderWidth uniforms)) (cond pill 0.12 (:parse-error? visual) 0.45 :else 0.32))
     (set! (.-value (.-borderPixels uniforms)) (if (:parse-error? visual) 3.0 1.5))))
 
+(defn- visibly-different?
+  "True when a page drawn as `drawn` looks different from `before`: moved or
+  resized by a tenth of a pixel at `pixels-per-unit`, or faded or recolored
+  visibly. Each is [position opacity text-share accent width height]."
+  [before drawn pixels-per-unit]
+  (or (nil? before)
+      (let [least-pixels 0.1
+            least-shade 0.002
+            [position opacity text-share accent width height] drawn
+            [before-position before-opacity before-text-share before-accent before-width before-height] before
+            gap (fn [this that] (js/Math.abs (- this that)))
+            largest-gap (fn [these those]
+                          (reduce-kv (fn [largest index this] (max largest (gap this (nth those index)))) 0 these))]
+        (or (> (* pixels-per-unit (max (largest-gap position before-position)
+                                       (gap width before-width)
+                                       (gap height before-height)))
+               least-pixels)
+            (> (max (gap opacity before-opacity) (gap text-share before-text-share)) least-shade)
+            (> (largest-gap accent before-accent) least-shade)))))
+
 (defn- apply-page!
-  "The second pass of a frame, which decides what the page shows at its
-  size, builds that while time allows, and draws it."
-  [page-object {:keys [ink display-mode source-of wanted-sources] :as frame} layer]
+  "A frame's second pass: decides what the page shows at its size, builds
+  that while time allows, and draws it. A page asks for its source text only
+  to build from it, so built minimaps keep no text."
+  [page-object {:keys [ink display-mode source-of source-key-of wanted-sources pages-changed waiting-builds] :as frame} layer]
   (let [{:keys [id visual pixels-per-unit on-screen? colors]} page-object
         geometry (:geometry visual)
         names? (= :names display-mode)
@@ -369,26 +437,45 @@
         wants-text? (and (not names?) on-screen?
                          (>= pixels-per-unit least-text-pixels-per-line)
                          (> opacity least-text-opacity))
-        source (when (or wants-minimap? wants-text?) (source-of id))
+        minimap-stale? (fn [] (not= (:minimap-key page-object) (minimap-key page-object {:source-key (source-key-of id)})))
+        needs-source? (or wants-text? (and wants-minimap? (minimap-stale?)))
+        source (when needs-source? (source-of id))
+        rowed (with-drawn-rows page-object layer source)
         shown (-> (if (and wants-minimap? source (page-text/time-left? frame))
-                    (with-minimap page-object source layer)
-                    page-object)
-                  (with-text source wants-text? layer frame)
+                    (page-text/building frame #(with-minimap rowed source))
+                    rowed)
+                  (with-text source wants-text? frame)
                   (cond-> names? (page-text/sync-name frame)))
         pill (when (and names? (:name shown)) (pill-size geometry (get-in shown [:name :aspect])))
         accent (palette/mix-rgb (get-in colors [:day :accent]) (get-in colors [:night :accent]) ink)
-        panel (palette/mix-rgb (get-in colors [:day :panel]) (get-in colors [:night :panel]) ink)
         ^js body (:body shown)
         ^js uniforms (.-uniforms ^js (.-material body))
-        size (shape shown display-mode)]
-    (when (and (or wants-minimap? wants-text?) (nil? source))
+        size (shape shown display-mode)
+        drawn [(:position page-object) opacity (:text-share shown) accent (:width size) (:height size)]]
+    (when (and needs-source? (nil? source))
       (vswap! wanted-sources conj [id page-pixels]))
-    (.set (.-scale body) (:width size) (:height size) 1)
+    ;; A page still moving, fading, or drawing its text keeps the frames
+    ;; coming. Minimaps waiting to be drawn come at a calmer pace, since
+    ;; a large cloud opening has many.
+    (let [text-due? (and source wants-text? (not (:text-ready? shown)))]
+      (when (or text-due? (and source wants-minimap? (minimap-due? shown source)))
+        (vswap! waiting-builds inc))
+      (when (or text-due? (visibly-different? (:drawn page-object) drawn pixels-per-unit))
+        (vreset! pages-changed true)))
     (set! (.-visible body) (> opacity least-visible))
-    (set-geometry-uniforms! uniforms geometry)
-    (set-look-uniforms! uniforms shown size {:panel panel :accent accent :opacity opacity :pill pill} frame)
-    (page-text/set-text-opacity! shown opacity pill)
-    (assoc shown :opacity opacity :accent accent :see-through? see-through?)))
+    ;; A body off screen is never drawn, so it takes its size and look
+    ;; once it shows, which spares a large cloud most of this work.
+    (when on-screen?
+      (.set (.-scale body) (:width size) (:height size) 1)
+      (when-not (identical? geometry (:uniform-geometry page-object))
+        (set-geometry-uniforms! uniforms geometry))
+      (set-look-uniforms! uniforms shown size
+                          {:panel (palette/mix-rgb (get-in colors [:day :panel]) (get-in colors [:night :panel]) ink)
+                           :accent accent :opacity opacity :pill pill}
+                          frame)
+      (page-text/set-text-opacity! shown opacity pill))
+    (assoc shown :opacity opacity :accent accent :see-through? see-through? :drawn drawn
+           :uniform-geometry (if on-screen? geometry (:uniform-geometry page-object)))))
 
 (def ^:private minimap-rgb
   "Day and night RGB of each minimap token kind, plain text among them,
@@ -420,17 +507,22 @@
       (.set ^js (.-value ink-color) red green blue))))
 
 (defn update-pages!
-  "Measures and draws every page for this frame. Returns the ids of pages
-  that want source text, largest on screen first."
-  [{:keys [pages shared] :as layer} frame]
+  "Measures and draws every page this frame, spending `:build-budget`
+  milliseconds on text and tables. Returns the ids of pages wanting source
+  text, largest first, or none while much text waits to draw."
+  [{:keys [pages shared changed? building? version] :as layer} frame]
   (let [wanted-sources (volatile! [])
-        budget-milliseconds 7
+        pages-changed (volatile! false)
+        waiting-builds (volatile! 0)
+        most-waiting-builds 48
         gone 0.01
         least-holding 0.001
         measured (persistent!
                   (reduce-kv (fn [by-id id page-object]
                                (if (and (:leaving? page-object) (< (:appearance page-object) gone))
-                                 (do (dispose-page! page-object) by-id)
+                                 (do (dispose-page! page-object)
+                                     (vreset! pages-changed true)
+                                     by-id)
                                  (assoc! by-id id (measure-page page-object frame))))
                              (transient {})
                              @pages))
@@ -439,26 +531,51 @@
                      (when (> holding least-holding)
                        (assoc page-object :holding holding))))
         frame (assoc frame
-                     :deadline (+ (js/performance.now) budget-milliseconds)
+                     :build-spent (volatile! 0)
                      :wanted-sources wanted-sources
+                     :pages-changed pages-changed
+                     :waiting-builds waiting-builds
                      :examined examined)
-        largest-on-screen-first (sort-by (fn [[_id {:keys [half-height-pixels on-screen?]}]]
-                                           (- (if on-screen? half-height-pixels 0)))
-                                         measured)]
+        ;; Only the order of pages on screen decides which builds first.
+        {on-screen true off-screen false} (group-by (comp boolean :on-screen? val) measured)
+        largest-on-screen-first (concat (sort-by (comp :half-height-pixels val) > on-screen) off-screen)]
     (update-shared-colors! shared (:code-colors frame) (:ink frame))
     (reset! pages (persistent!
                    (reduce (fn [by-id [id page-object]] (assoc! by-id id (apply-page! page-object frame layer)))
                            (transient {})
                            largest-on-screen-first)))
-    (into [] (comp (map first) (distinct)) (sort-by (comp - second) @wanted-sources))))
+    (reset! changed? @pages-changed)
+    (reset! building? (pos? @waiting-builds))
+    (when @pages-changed
+      (swap! version inc))
+    (if (> @waiting-builds most-waiting-builds)
+      []
+      (into [] (comp (map first) (distinct)) (sort-by (comp - second) @wanted-sources)))))
+
+(defn changed?
+  "True when the last frame moved, faded, or removed any page, or drew its
+  text."
+  [layer]
+  @(:changed? layer))
+
+(defn building?
+  "True when, at the last frame, a page still waited to draw its text or
+  its minimap."
+  [layer]
+  @(:building? layer))
+
+(defn version
+  "A number that grows each frame any page changes, so what follows the
+  pages can tell whether it needs drawing again."
+  [layer]
+  @(:version layer))
 
 ;; Questions about pages
 
 (defn within-cell
-  "Screen point [x y] of a page in the grid moved across, if need be, to
-  stand at least `left-room` pixels from its cell's left edge and
-  `right-room` from its right, so a mark drawn there stays in the cell.
-  The point of a page in the cloud stays where it is."
+  "Screen point [x y] of a page in the grid moved, when needed, at least
+  `left-room` pixels inside its cell's left edge and `right-room` inside its
+  right. A page in the cloud keeps its point."
   [{:keys [clip]} [x y] left-room right-room]
   (if clip
     [(min (max x (+ (:left clip) left-room)) (- (+ (:left clip) (:width clip)) right-room)) y]

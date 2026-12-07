@@ -3,4 +3,6 @@
         borkdude/edamame {:mvn/version "1.6.44"}}
  :aliases
  {:build {:extra-paths ["script" "test"]
-          :main-opts ["-m" "codecloud.build"]}}}
+          :main-opts ["-m" "codecloud.build"]}
+  :test-jvm {:extra-paths ["test"]
+             :main-opts ["-m" "codecloud.jvm-test-runner"]}}}

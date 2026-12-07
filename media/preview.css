@@ -1,0 +1,79 @@
+/* The page a Markdown or notebook window shows when VS Code renders it,
+   before the styles extensions contribute to Markdown previews. */
+
+body {
+  margin: 0;
+  padding: 28px 40px 56px;
+  font-family: "Nunito", system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.6;
+  background: #fbfaf7;
+  color: #24292f;
+}
+
+body.is-dark {
+  background: #1d2129;
+  color: #e6e8ec;
+}
+
+#codecloud-preview {
+  max-width: 780px;
+  margin: 0 auto;
+}
+
+a {
+  color: #2f6fd6;
+}
+
+body.is-dark a {
+  color: #7fb0ff;
+}
+
+pre,
+code {
+  font-family: "Recursive", ui-monospace, monospace;
+  font-size: 13px;
+}
+
+pre {
+  overflow-x: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(127, 127, 127, 0.12);
+}
+
+img {
+  max-width: 100%;
+}
+
+table {
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 4px 10px;
+  border: 1px solid rgba(127, 127, 127, 0.35);
+}
+
+blockquote {
+  margin: 0;
+  padding-left: 14px;
+  border-left: 3px solid rgba(127, 127, 127, 0.45);
+}
+
+.notebook-cell {
+  margin: 18px 0;
+}
+
+.notebook-cell.is-code > pre {
+  border-left: 3px solid #2f6fd6;
+}
+
+.notebook-output {
+  margin: 6px 0 0 14px;
+}
+
+.notebook-output pre.is-error {
+  color: #c0392b;
+}

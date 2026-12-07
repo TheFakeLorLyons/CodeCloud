@@ -1,8 +1,6 @@
 (ns codecloud.model.new-file
-  "What a file made from the cloud starts as. Its name is checked as it is
-  typed, and a Clojure source file starts with an ns form naming the
-  namespace its place implies, read from where the cloud's namespaces
-  keep their files."
+  "What a file made from the cloud starts as: its name checked as typed, and
+  a Clojure file's ns form naming the namespace its place implies."
   (:require [clojure.string :as string]
             [codecloud.model.source :as source]))
 

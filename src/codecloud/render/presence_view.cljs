@@ -1,12 +1,8 @@
 (ns codecloud.render.presence-view
-  "Where agents work, drawn in the cloud every frame of the working tree.
-  Each agent's badge sits beside the line it works at and flies there
-  when it moves, bands over the lines agents read fade over minutes, the
-  lines they changed glow with a mark in the gutter, a chip counts the
-  lines changed on each page, and the pins agents set take the camera to
-  their line when clicked."
-  (:require ["three" :as three]
-            [clojure.string :as string]
+  "Where agents work, drawn every frame of the working tree: badges at the
+  lines agents work at, fading bands over lines they read, glowing changed
+  lines, change counts per page, and pins that fly to their line."
+  (:require [clojure.string :as string]
             [codecloud.presentation.color :as color]
             [codecloud.presentation.page :as page]
             [codecloud.presentation.presence-state :as presence-state]
@@ -33,7 +29,7 @@
 
 ;; What the layer knows of pages
 
-(defn- page-of-path
+(defn- paths-to-pages
   "Map from file path to page id for the shown snapshot, worked out once
   for each snapshot."
   [{:keys [index]} snapshot]
@@ -158,21 +154,30 @@
   (let [most-marks 600
         shown (take most-marks drawn)]
     (doseq [[index {:keys [page-object x y z width height opacity] [red green blue] :rgb}] (map-indexed vector shown)]
-      (let [^js mesh (planes/pooled-mesh! (:meshes layer) index)
-            ^js group (:group page-object)
-            ^js material (.-material mesh)]
-        (when-not (identical? group (.-parent mesh))
-          (when-let [^js parent (.-parent mesh)] (.remove parent mesh))
-          (.add group mesh))
+      (let [^js mesh (planes/pooled-mesh! (:meshes layer) index)]
+        (planes/adopt! (:group page-object) mesh)
         (.set (.-position mesh) x y z)
         (.set (.-scale mesh) (max 0.001 width) (max 0.001 height) 1)
-        (.setRGB (.-color material) red green blue three/SRGBColorSpace)
-        (set! (.-opacity material) opacity)
-        (set! (.-visible mesh) (> opacity 0.003))))
+        (planes/set-color! mesh [red green blue] opacity)))
     (doseq [^js mesh (drop (count shown) @(:meshes layer))]
       (set! (.-visible mesh) false))))
 
 ;; Badges
+
+(defn- set-title!
+  "Names `element` `title` on hover and for screen readers."
+  [^js element title]
+  (when (not= title (.getAttribute element "title"))
+    (.setAttribute element "title" title)
+    (.setAttribute element "aria-label" title)))
+
+(defn- show-on-page!
+  "Shows `element` at the screen point [x y], fading with `page-object`."
+  [^js element [x y] page-object]
+  (let [style (.-style element)]
+    (set! (.-transform style) (dom/translation x y))
+    (set! (.-opacity style) (str (:opacity page-object 1)))
+    (set! (.-display style) "")))
 
 (defn- badge-element [{:keys [dispatch]} agent-id]
   (dom/element [:button.agent-badge {:type "button"
@@ -247,23 +252,17 @@
                          [agent [(first point) (+ (second point) (* below stack-pixels))] page-object]))
                      placed)
         placed-ids (into #{} (map (comp :id first)) placed)]
-    (doseq [[{:keys [id hue initials doing present?] :as agent} [x y] page-object] stacked]
-      (let [^js element (badge-at! layer id)
-            style (.-style element)
-            title (badge-title agent)]
+    (doseq [[{:keys [id hue initials doing present?] :as agent} point page-object] stacked]
+      (let [^js element (badge-at! layer id)]
         (dom/set-text! (dom/find-in element ".agent-initials") initials)
         (dom/set-text! (dom/find-in element ".agent-doing") (or doing ""))
-        (when (not= title (.getAttribute element "title"))
-          (.setAttribute element "title" title)
-          (.setAttribute element "aria-label" title))
-        (.setProperty style "--agent" (color-hex layer hue theme-key))
+        (set-title! element (badge-title agent))
+        (.setProperty (.-style element) "--agent" (color-hex layer hue theme-key))
         (dom/toggle-class! element "is-compact" (or (some? (:clip page-object))
                                                      (< (:pixels-per-unit page-object 0) readable-pixels)))
         (dom/toggle-class! element "is-gone" (false? present?))
         (dom/toggle-class! element "is-followed" (= following id))
-        (set! (.-transform style) (str "translate(" (js/Math.round x) "px, " (js/Math.round y) "px)"))
-        (set! (.-opacity style) (str (:opacity page-object 1)))
-        (set! (.-display style) "")))
+        (show-on-page! element point page-object)))
     (doseq [[agent-id {:keys [^js element]}] @badges
             :when (and element (not (contains? placed-ids agent-id)))]
       (set! (.. element -style -display) "none"))
@@ -307,16 +306,11 @@
                           point (when (showing? page-object) (chip-point page-object))]
                     :when (and point (not (pages/hidden-at? page-object point)))]
                 [total page-object point])]
-    (doseq [[index [total page-object [x y]]] (map-indexed vector shown)]
-      (let [^js chip (dom/pooled-element! (:root layer) (:chips layer) index [:span.change-chip])
-            style (.-style chip)
-            title (chip-title total)]
+    (doseq [[index [total page-object point]] (map-indexed vector shown)]
+      (let [^js chip (dom/pooled-element! (:root layer) (:chips layer) index [:span.change-chip])]
         (dom/set-text! chip (chip-text total))
-        (when (not= title (.getAttribute chip "title"))
-          (.setAttribute chip "title" title))
-        (set! (.-transform style) (str "translate(" (js/Math.round x) "px, " (js/Math.round y) "px)"))
-        (set! (.-opacity style) (str (:opacity page-object 1)))
-        (set! (.-display style) "")))
+        (set-title! chip (chip-title total))
+        (show-on-page! chip point page-object)))
     (doseq [^js chip (drop (count shown) @(:chips layer))]
       (set! (.. chip -style -display) "none"))))
 
@@ -350,17 +344,13 @@
             title (str (or agent-name "An agent") " pointed here: " note " Click to fly to line " line ".")]
         (if-not point
           (set! (.. element -style -display) "none")
-          (let [style (.-style element)]
+          (do
             (dom/set-text! (dom/find-in element ".agent-pin-note") note)
-            (when (not= title (.getAttribute element "title"))
-              (.setAttribute element "title" title)
-              (.setAttribute element "aria-label" title))
-            (.setProperty style "--agent" (color-hex layer (or hue 220) theme-key))
+            (set-title! element title)
+            (.setProperty (.-style element) "--agent" (color-hex layer (or hue 220) theme-key))
             (dom/toggle-class! element "is-compact" (or (some? (:clip page-object))
                                                          (< (:pixels-per-unit page-object 0) readable-pixels)))
-            (set! (.-transform style) (str "translate(" (js/Math.round (first point)) "px, " (js/Math.round (second point)) "px)"))
-            (set! (.-opacity style) (str (:opacity page-object 1)))
-            (set! (.-display style) "")))))
+            (show-on-page! element point page-object)))))
     (doseq [[pin-id ^js element] @pins
             :when (not (contains? live-ids pin-id))]
       (.remove element)
@@ -373,7 +363,7 @@
   (let [now (js/Date.now)
         working? (= :working-tree (:id snapshot))
         shown (if working? presence-state {:agents [] :pins []})
-        page-of-path (if working? (page-of-path layer snapshot) {})]
+        page-of-path (if working? (paths-to-pages layer snapshot) {})]
     (draw-marks! layer (marks layer shown page-of-path page-layer now theme-key))
     (draw-badges! layer shown page-of-path page-layer now theme-key)
     (draw-chips! layer shown page-of-path page-layer now)

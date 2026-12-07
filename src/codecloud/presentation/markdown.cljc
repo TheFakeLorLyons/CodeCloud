@@ -1,8 +1,7 @@
 (ns codecloud.presentation.markdown
-  "Markdown as the assistant writes it, read into hiccup. Every piece of
-  text stays text, so nothing an answer says becomes markup of its own,
-  and links lead only to web pages over HTTP or HTTPS. A fence left
-  open, as in a reply still streaming, runs to the end."
+  "Markdown as the assistant writes it, read into hiccup. Text stays text,
+  links lead only to HTTP or HTTPS pages, and an open fence, as in a
+  streaming reply, runs to the end."
   (:require [clojure.string :as string]))
 
 ;; Blocks
@@ -432,9 +431,8 @@
                      rows)]])))
 
 (defn hiccup
-  "Hiccup for Markdown `text`. With :place-for and :place-link in
-  `options`, references such as src/core.clj:12 become links; without
-  them they stay text. A :document? keeps headings at their levels, and
-  :image-source turns image marks into images."
+  "Hiccup for Markdown `text`. With :place-for and :place-link in `options`,
+  references such as src/core.clj:12 become links; :document? keeps heading
+  levels, and :image-source shows images."
   [text options]
   (mapv #(block-hiccup % options) (read-blocks text)))

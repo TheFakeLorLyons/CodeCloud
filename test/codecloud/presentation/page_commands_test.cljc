@@ -78,3 +78,28 @@
     (testing "a page or command that is gone runs nothing"
       (is (empty? (sent (:effects (ui-state/handle loaded [:run-page-command 4 "notes.intro"])) :view/run-page-command)))
       (is (empty? (:effects (ui-state/handle loaded [:pick-page-command "notes.gone"])))))))
+
+(def ^:private featured
+  [{:title "Calva: Load/Evaluate Current File and its Requires/Dependencies" :command "calva.loadFile" :places #{:clojure}}
+   {:title "Quarto: Preview" :command "quarto.preview" :places #{:quarto}}
+   {:title "Calva: Start a Project REPL and Connect (aka Jack-In)" :command "calva.jackIn" :places #{:sky}}])
+
+(deftest featured-commands-run-where-they-belong
+  (let [loaded (:state (ui-state/handle-all ui-state/initial-state
+                                            [[:host {:type :host/init :settings {:featured-commands featured}}]
+                                             [:host {:type :host/snapshot :snapshot snapshot}]]))
+        load-command (first (page-commands/featured-for loaded :clojure))
+        jack-in-command (first (page-commands/featured-for loaded :sky))]
+    (testing "each place offers only its own"
+      (is (= ["calva.loadFile"] (map :command (page-commands/featured-for loaded :clojure))))
+      (is (= ["calva.jackIn"] (map :command (page-commands/featured-for loaded :sky))))
+      (is (empty? (page-commands/featured-for loaded :python))))
+    (testing "a page's command runs with its file at the start"
+      (let [{:keys [state effects]} (ui-state/handle loaded [:run-featured-command load-command "notes.intro"])]
+        (is (= [{:title (:title load-command) :command "calva.loadFile" :path "src/notes/intro.clj" :line 1 :column 1}]
+               (map #(dissoc % :type :protocol/version) (sent effects :view/run-page-command))))
+        (is (nil? (:menu state)))))
+    (testing "the sky's command runs for no file"
+      (let [{:keys [effects]} (ui-state/handle loaded [:run-featured-command jack-in-command nil])]
+        (is (= [{:title (:title jack-in-command) :command "calva.jackIn"}]
+               (map #(dissoc % :type :protocol/version) (sent effects :view/run-command))))))))

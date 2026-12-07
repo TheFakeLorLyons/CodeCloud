@@ -107,8 +107,8 @@
   [node]
   (and (some? (:cycle-id node)) (= :warning (:cycle-severity node))))
 
-(defn- color-spec [{:keys [cyclic? cycle-warning? parse-error?]} blend]
-  {:blend blend :cyclic? cyclic? :cycle-warning? cycle-warning? :parse-error? parse-error?})
+(defn- color-spec [{:keys [cycle-warning? parse-error?] in-cycle? :cyclic?} blend]
+  {:blend blend :cyclic? in-cycle? :cycle-warning? cycle-warning? :parse-error? parse-error?})
 
 (defn- ranks [snapshot visible-ids arrangement-key]
   (when-let [metric (:metric (arrangement/arrangement arrangement-key))]
@@ -153,10 +153,10 @@
           (:namespaces snapshot))))
 
 (defn page-visuals
-  "`bases` with the look of the moment, a :color-spec for the palette, the
+  "`bases-by-id` with the look of the moment, a :color-spec for the palette, the
   :folder-hue its cloud leans toward, :emphasis, :lifted?, and :dirty?
   when a file of the page has unsaved changes."
-  [snapshot ui-state bases]
+  [snapshot ui-state bases-by-id]
   (let [context (emphasis-context snapshot ui-state)
         {:keys [page-colors folder-hues focused-id lifted-folder dirty-paths]} ui-state]
     (persistent!
@@ -168,7 +168,7 @@
                                             :emphasis (emphasis-for id directory context)
                                             :dirty? (boolean (some #(contains? dirty-paths (:path %)) files)))))
                 (transient {})
-                bases))))
+                bases-by-id))))
 
 (defn shaped-by-buffers
   "`visuals` with each page sized for its buffers' text, so lines typed
@@ -183,7 +183,7 @@
                     (let [edited? (= id (:namespace-id editing))
                           sized-files (mapv (fn [{:keys [path] :as file}]
                                               (if-let [{:keys [lines]} (get buffers path)]
-                                                (merge file (page/line-length-metrics lines))
+                                                (merge (dissoc file :wrapped-lines) (source/line-measures lines))
                                                 file))
                                             files)]
                       (assoc! result id (assoc visual
@@ -269,13 +269,13 @@
     (into []
           (comp (filter (fn [{:keys [from to]}]
                           (and (contains? visible-ids from) (contains? visible-ids to))))
-                (map (fn [{:keys [from to cyclic? cross-language? kind] :as edge}]
+                (map (fn [{:keys [from to cross-language? kind] in-cycle? :cyclic? :as edge}]
                        (let [role (cond (nil? anchor-id) nil
                                         (= from anchor-id) :requires
                                         (= to anchor-id) :required-by
                                         :else nil)
                              heavy? (boolean (and by-language? cross-language?))
-                             base-emphasis (cond cyclic? 1.0
+                             base-emphasis (cond in-cycle? 1.0
                                                  heavy? wall-share
                                                  (contains? quiet-edge-kinds kind) (* wall-share 0.5)
                                                  :else (* wall-share 0.8))]

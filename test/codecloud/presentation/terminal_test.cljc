@@ -8,8 +8,8 @@
 (defn- read-all
   "The lines `chunks` complete, then the line left over."
   [chunks]
-  (let [{:keys [state lines]} (reduce (fn [{:keys [state lines]} chunk]
-                                        (let [fed (terminal/feed state chunk)]
+  (let [{:keys [state lines]} (reduce (fn [{:keys [state lines]} output]
+                                        (let [fed (terminal/feed state output)]
                                           {:state (:state fed) :lines (str lines (:lines fed))}))
                                       {:state terminal/empty-state :lines ""}
                                       chunks)]

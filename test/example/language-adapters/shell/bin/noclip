@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Prints a level: bin/noclip --seed 7 --width 8 --height 5 --level 0
+# With play first, plays it instead: bin/noclip play --seed 7 --moves ddssa
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+if [[ ${1:-} == play ]]; then
+  shift
+  exec bash "$here/escape.sh" "$@"
+fi
+
+source "$here/../lib/rng.sh"
+source "$here/../lib/maze.sh"
+source "$here/../lib/level.sh"
+. "$here/../lib/notes.sh"
+. "$here/../lib/options.sh"
+
+options_parse noclip "$@"
+level_generate "$OPTION_SEED" "$OPTION_WIDTH" "$OPTION_HEIGHT" "$OPTION_LEVEL"
+level_banner
+level_draw "$START" "$LEVEL_SMILER"
+level_summary

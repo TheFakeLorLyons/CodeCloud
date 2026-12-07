@@ -95,6 +95,9 @@
 (defn toggle-class! [^js node class-name present?]
   (.toggle (.-classList node) class-name (boolean present?)))
 
+(defn translation [x y]
+  (str "translate(" (js/Math.round x) "px, " (js/Math.round y) "px)"))
+
 (defn find-in
   "First descendant of `parent` matching a CSS selector."
   [^js parent selector]
@@ -102,19 +105,18 @@
 
 (defn follow-drag!
   "Calls `move!` with how far the pointer pressed in `event` has moved,
-  across and down, then `done!` once it lets go. The element pressed holds
-  the pointer meanwhile, so the frames of windows it crosses cannot take
-  it."
+  across and down, then `done!` once it lets go. The pressed element
+  captures the pointer meanwhile, so windows it crosses cannot take it."
   [^js event move! done!]
-  (let [^js element (.-currentTarget event)
+  (let [^js target (.-currentTarget event)
         start-x (.-clientX event)
         start-y (.-clientY event)
         on-move (fn [^js move-event] (move! (- (.-clientX move-event) start-x) (- (.-clientY move-event) start-y)))
         stop! (fn stop! [_]
-                (.removeEventListener element "pointermove" on-move)
-                (.removeEventListener element "lostpointercapture" stop!)
+                (.removeEventListener target "pointermove" on-move)
+                (.removeEventListener target "lostpointercapture" stop!)
                 (done!))]
     (.preventDefault event)
-    (.setPointerCapture element (.-pointerId event))
-    (.addEventListener element "pointermove" on-move)
-    (.addEventListener element "lostpointercapture" stop!)))
+    (.setPointerCapture target (.-pointerId event))
+    (.addEventListener target "pointermove" on-move)
+    (.addEventListener target "lostpointercapture" stop!)))

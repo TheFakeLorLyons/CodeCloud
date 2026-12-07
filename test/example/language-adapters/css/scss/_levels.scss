@@ -1,0 +1,55 @@
+@use "sass:map";
+@use "abstracts" as a;
+
+@property --dread {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+%panel {
+  border: 2px solid a.$carpet;
+}
+
+.level {
+  @extend %panel;
+  background: a.$light;
+  color: a.$ink;
+  animation: flicker 6s steps(1) infinite;
+  transition: --dread 2s;
+  box-shadow: inset 0 0 calc(var(--dread) * 3rem) #000;
+
+  @each $name, $theme in a.$themes {
+    &.level--#{$name} {
+      --wall: #{map.get($theme, wall)};
+      --floor: #{map.get($theme, floor)};
+      --wall-glyph: "#{map.get($theme, wall-glyph)}";
+      --floor-glyph: "#{map.get($theme, floor-glyph)}";
+    }
+  }
+
+  &:has(.cell--smiler:hover) {
+    --dread: 1;
+  }
+
+  @include a.calm {
+    animation: none;
+  }
+}
+
+@keyframes flicker {
+  @each $percent, $brightness in (92%: 1, 94%: 0.75, 96%: 0.9) {
+    #{$percent} {
+      filter: brightness($brightness);
+    }
+  }
+}
+
+// Cells shrink a step for every 10rem the map loses.
+@for $step from 1 through 3 {
+  @container map (width < #{40 - 10 * $step}rem) {
+    .cell {
+      font-size: a.cell-size($step);
+    }
+  }
+}

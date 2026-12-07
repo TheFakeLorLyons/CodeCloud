@@ -1,9 +1,7 @@
 (ns codecloud.model.ignored
-  "What a cloud leaves out that the viewer may still choose to see, the
-  folders and files that git, CodeCloud, or the cloud file ignore and the
-  files of a kind CodeCloud does not read. A path chosen to be seen is a file's, or a
-  folder's ending in a slash, which brings in everything inside it. Paths
-  are relative to the cloud's folder, with forward slashes."
+  "What a cloud leaves out that the viewer may still choose to see: what
+  git, CodeCloud, or the cloud file ignore, and files CodeCloud does not
+  read. Paths are relative, folders ending in a slash."
   (:require [clojure.string :as string]))
 
 (def binary-extensions
@@ -92,13 +90,9 @@
   (vec (sort-by (juxt (comp not :folder?) :path) entries)))
 
 (defn entries
-  "What the cloud leaves out of its folder, as entries {:path :folder?
-  :reason}, folders first. The `git-ignored` paths, folders ending in a
-  slash, come as :git, the `files` that `cloud-ignored?` removes come as
-  :cloud, under the outermost folder `cloud-folder-ignored?` ignores when
-  there is one, and the files left that `read?` turns away come as :type.
-  Entries inside a folder listed come with that folder instead, and the
-  repository's own .git folder and files holding no text never show."
+  "What the cloud leaves out of its folder as {:path :folder? :reason},
+  folders first, the reason :git, :cloud, or :type. Entries inside a listed
+  folder come with it, and .git and files without text never show."
   [{:keys [git-ignored files cloud-ignored? cloud-folder-ignored? read?]}]
   (let [git-entries (keep (fn [path]
                             (cond
@@ -137,6 +131,6 @@
 
 (defn limited
   "{:entries :more}, at most `most` of `entries` and how many more there were."
-  [entries most]
-  {:entries (vec (take most entries))
-   :more (max 0 (- (count entries) most))})
+  [listed most]
+  {:entries (vec (take most listed))
+   :more (max 0 (- (count listed) most))})

@@ -1,0 +1,97 @@
+{"README.md"
+ {:language :markdown,
+  :files ["README.md"],
+  :parse-error? false,
+  :definitions [],
+  :requires [],
+  :external []},
+ "bin/escape.sh"
+ {:language :shell,
+  :files ["bin/escape.sh"],
+  :parse-error? false,
+  :definitions [],
+  :requires
+  ["lib/game.sh"
+   "lib/level.sh"
+   "lib/maze.sh"
+   "lib/notes.sh"
+   "lib/options.sh"
+   "lib/rng.sh"],
+  :external []},
+ "bin/noclip"
+ {:language :shell,
+  :files ["bin/noclip"],
+  :parse-error? false,
+  :definitions [],
+  :requires
+  ["bin/escape.sh"
+   "lib/level.sh"
+   "lib/maze.sh"
+   "lib/notes.sh"
+   "lib/options.sh"
+   "lib/rng.sh"],
+  :external []},
+ "lib/game.sh"
+ {:language :shell,
+  :files ["lib/game.sh"],
+  :parse-error? false,
+  :definitions
+  [["escape_begin" :function 0]
+   ["escape_stalk" :function 0]
+   ["escape_ending" :function 0]
+   ["escape_play" :function 0]],
+  :requires [],
+  :external []},
+ "lib/level.sh"
+ {:language :shell,
+  :files ["lib/level.sh"],
+  :parse-error? false,
+  :definitions
+  [["level_theme" :function 0]
+   ["level_generate" :function 0]
+   ["level_banner" :function 0]
+   ["level_summary" :function 0]
+   ["_level_put" :function 0]
+   ["level_draw" :function 0]],
+  :requires [],
+  :external ["/"]},
+ "lib/maze.sh"
+ {:language :shell,
+  :files ["lib/maze.sh"],
+  :parse-error? false,
+  :definitions
+  [["maze_size" :function 0]
+   ["maze_neighbor" :function 0]
+   ["maze_open" :function 0]
+   ["maze_through" :function 0]
+   ["maze_distances" :function 0]
+   ["maze_carve" :function 0]],
+  :requires [],
+  :external []},
+ "lib/notes.sh"
+ {:language :shell,
+  :files ["lib/notes.sh"],
+  :parse-error? false,
+  :definitions [["notes_epilog" :function 0]],
+  :requires [],
+  :external []},
+ "lib/options.sh"
+ {:language :shell,
+  :files ["lib/options.sh"],
+  :parse-error? false,
+  :definitions
+  [["options_usage" :function 0]
+   ["options_fail" :function 0]
+   ["options_whole_number" :function 0]],
+  :requires [],
+  :external []},
+ "lib/rng.sh"
+ {:language :shell,
+  :files ["lib/rng.sh"],
+  :parse-error? false,
+  :definitions
+  [["rng_seed" :function 0]
+   ["rng_next" :function 0]
+   ["rng_below" :function 0]],
+  :requires [],
+  :external []}}

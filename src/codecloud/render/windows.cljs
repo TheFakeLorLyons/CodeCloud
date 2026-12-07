@@ -1,10 +1,7 @@
 (ns codecloud.render.windows
-  "Windows beside the cloud. Each is a live element in a layer below the
-  canvas, placed in 3D by three.js's CSS3DRenderer and turned to face the
-  camera as pages are, and seen through a hole the canvas leaves where it
-  stands, so pages in front of it still cover it. A window takes the
-  pointer once clicked and gives it back when the pointer leaves it. In
-  a grid cell, a window stands flat over the cell's body."
+  "Windows beside the cloud: live elements below the canvas, placed in 3D by
+  CSS3DRenderer and seen through holes the canvas leaves, so pages in front
+  still cover them. In a grid cell a window lies flat over the body."
   (:require ["three" :as three]
             ["three/examples/jsm/renderers/CSS3DRenderer.js" :refer [CSS3DObject CSS3DRenderer]]
             [codecloud.presentation.markdown :as markdown]
@@ -44,11 +41,9 @@
     (pass-pointer! layer true)))
 
 (defn- follow-pointer-away!
-  "Gives the pointer back to the cloud once it moves over anything of the
-  page outside the active window. Moves inside a window's frame stay in
-  the frame's own document, so the page hears only moves outside it. The
-  canvas hears moves only until a window takes the pointer, so the move
-  that hands the pointer over leaves the window active."
+  "Gives the pointer back to the cloud once it moves over anything outside
+  the active window. The canvas hears moves only until a window takes the
+  pointer, so the move that hands it over leaves the window active."
   [{:keys [windows active drag ^js canvas] :as layer}]
   (.addEventListener js/document "pointermove"
                      (fn [^js event]
@@ -172,6 +167,21 @@
     (set! (.-frustumCulled mesh) false)
     mesh))
 
+(defn- follow-cell-zoom!
+  "Lets the wheel turned with Ctrl held over window `window-id` zoom the
+  grid cell showing it, as over any cell. A web page's frame keeps the
+  wheel to itself."
+  [{:keys [app]} window-id ^js element]
+  (.addEventListener element "wheel"
+                     (fn [^js event]
+                       (when (or (.-ctrlKey event) (.-metaKey event))
+                         (when-let [shown-app @app]
+                           (when-let [{:keys [index]} (grid/cell-of-window shown-app window-id)]
+                             (.preventDefault event)
+                             (.stopPropagation event)
+                             (grid/wheel-zoom! (:grid shown-app) index event)))))
+                     #js {:passive false}))
+
 (defn- add-window! [{:keys [windows css-scene ^js scene dispatch] :as layer} {:keys [id] :as window}]
   (let [^js element (window-element dispatch window)
         ^js window-object (CSS3DObject. element)
@@ -180,6 +190,7 @@
     ;; text should select as a browser's does.
     (set! (.. element -style -userSelect) "")
     (follow-bar-drags! layer id (dom/find-in element ".window-bar"))
+    (follow-cell-zoom! layer id element)
     (.add ^js css-scene window-object)
     (.add scene hole)
     (swap! windows assoc id (assoc window :element element :object window-object :hole hole))))
@@ -227,20 +238,43 @@
         (dom/replace-children! body built)
         built)))
 
+(defn- show-preview!
+  "Shows the page the host published for a window, loading it once and
+  then handing it new content in place, as VS Code's preview takes it. A
+  change that arrives while the page loads follows once it has."
+  [^js body title {:keys [url html body-class]}]
+  (let [^js frame (frame-in body title)
+        latest #js {:type "codecloud-preview" :html html :bodyClass body-class}
+        post-latest! #(some-> (.-contentWindow frame) (.postMessage (.-previewLatest frame) (.-origin (js/URL. url))))]
+    (set! (.-previewLatest frame) latest)
+    (if (= url (.-previewAddress frame))
+      (post-latest!)
+      (do (set! (.-previewAddress frame) url)
+          (set! (.-onload frame) (fn [] (when-not (identical? latest (.-previewLatest frame)) (post-latest!))))
+          (set! (.-src frame) url)))))
+
+(defn- show-markdown!
+  "Shows Markdown the host could not have VS Code render, read by
+  CodeCloud itself."
+  [^js body text base-url]
+  (let [scroll (.-scrollTop body)]
+    (dom/replace-children! body (into [:article.window-markdown]
+                                      (markdown/hiccup (or text "") {:document? true
+                                                                     :image-source (image-source base-url)})))
+    (set! (.-scrollTop body) scroll)))
+
 (defn- show-content!
-  "Shows what the host sent for a window: a page to load, Markdown to read,
-  a PDF, an image, what the window waits for, or why there is nothing."
-  [{:keys [^js element kind] :as window} {:keys [url text base-url error waiting]}]
+  "Shows what the host sent for a window: a page to load, a page VS Code
+  rendered, Markdown to read, a PDF, an image, what the window waits for,
+  or why there is nothing."
+  [{:keys [^js element kind] :as window} {:keys [url text base-url error waiting] :as content}]
   (let [^js body (dom/find-in element ".window-body")
         title (windows-state/window-title window)]
     (cond
       (or error waiting) (dom/replace-children! body [:p.window-message (or error waiting)])
       (contains? #{:web :html} kind) (set! (.-src ^js (frame-in body title)) url)
-      (= :markdown kind) (let [scroll (.-scrollTop body)]
-                           (dom/replace-children! body (into [:article.window-markdown]
-                                                             (markdown/hiccup (or text "") {:document? true
-                                                                                            :image-source (image-source base-url)})))
-                           (set! (.-scrollTop body) scroll))
+      (and (contains? #{:markdown :notebook} kind) url) (show-preview! body title content)
+      (= :markdown kind) (show-markdown! body text base-url)
       (= :pdf kind) (pdf-view/show! body url)
       (= :image kind) (show-image! body url title))))
 
@@ -285,7 +319,7 @@
               [[##Inf ##Inf ##Inf] [##-Inf ##-Inf ##-Inf]]
               extents))))
 
-(defn- homes
+(defn- window-homes
   "Where each window floats until moved, worked out again twice a second
   as the cloud settles, and at once when windows come or go."
   [{:keys [homes]} app windows now]
@@ -318,25 +352,26 @@
     (.set (.-scale hole) (* width units-per-pixel) (* height units-per-pixel) 1)))
 
 (defn- place-in-cell!
-  "Lays a window flat over a grid cell's body, a little ahead of the
-  camera so nothing in the cloud comes before it. The canvas leaves the
-  body clear, so the window needs no hole."
-  [app {:keys [^js object ^js hole ^js element]} {:keys [left top width height]}]
-  (let [{viewport-width :width viewport-height :height} (camera/viewport app)
+  "Lays a window flat over a grid cell's body, just ahead of the camera,
+  magnified by `zoom`: its page lays out smaller and draws larger. The
+  canvas leaves the body clear, so the window needs no hole."
+  [app {:keys [^js object ^js hole ^js element]} {:keys [left top width height]} zoom]
+  (let [zoom (or zoom 1)
+        {viewport-width :width viewport-height :height} (camera/viewport app)
         {:keys [^js right ^js up ^js forward]} (camera/basis app)
         ^js eye (.-position ^js (:camera app))
         depth 2
         span (/ 1 (zoom/pixels-per-unit depth navigation/field-of-view viewport-height))
         across (* span (- (+ left (* 0.5 width)) (* 0.5 viewport-width)))
         rise (* span (- (* 0.5 viewport-height) (+ top (* 0.5 height))))]
-    (set! (.. element -style -width) (str width "px"))
-    (set! (.. element -style -height) (str height "px"))
+    (set! (.. element -style -width) (str (/ width zoom) "px"))
+    (set! (.. element -style -height) (str (/ height zoom) "px"))
     (.set (.-position object)
           (+ (.-x eye) (* depth (.-x forward)) (* across (.-x right)) (* rise (.-x up)))
           (+ (.-y eye) (* depth (.-y forward)) (* across (.-y right)) (* rise (.-y up)))
           (+ (.-z eye) (* depth (.-z forward)) (* across (.-z right)) (* rise (.-z up))))
     (.copy (.-quaternion object) (.-quaternion ^js (:camera app)))
-    (.setScalar (.-scale object) span)
+    (.setScalar (.-scale object) (* span zoom))
     (set! (.-visible hole) false)))
 
 (defn world-size
@@ -344,9 +379,6 @@
   [app kind]
   (let [units-per-pixel (/ 1 (camera/reading-pixels app))]
     (mapv #(* units-per-pixel %) (get windows-state/window-sizes kind))))
-
-(defn- shifted [[x y z] ^js direction distance]
-  [(+ x (* distance (.-x direction))) (+ y (* distance (.-y direction))) (+ z (* distance (.-z direction)))])
 
 (defn- fly-now!
   "Flies to a window until it fills the part of the view no pane covers,
@@ -359,7 +391,7 @@
              pixels-per-unit (min (camera/reading-pixels app) (camera/open-fitting-pixels-per-unit app width height))
              distance (camera/distance-for-pixels-per-unit app pixels-per-unit)
              {:keys [right]} (camera/basis app)]
-         (navigation/fly-to! (:controller app) (shifted position right (camera/panel-shift app distance)) distance 1.0)
+         (navigation/fly-to! (:controller app) (camera/shifted position right (camera/panel-shift app distance)) distance 1.0)
          true)))))
 
 (defn fly-to!
@@ -370,12 +402,11 @@
 
 (defn update-windows!
   "Keeps every window's element, content, and place in line with the state
-  this frame, and starts a flight that waited for a window's place. A
-  window hidden from the cloud keeps its home, so it returns where it
-  was, and still shows in a grid cell."
+  this frame, and starts a flight that waited for a window's place. A window
+  hidden from the cloud keeps its home and still shows in a grid cell."
   [{:keys [windows drag pending-flight] :as layer} app state now]
   (sync-windows! layer state)
-  (let [home-of (homes layer app (:windows state) now)
+  (let [home-of (window-homes layer app (:windows state) now)
         units-per-pixel (/ 1 (camera/reading-pixels app))
         ^js camera (:camera app)]
     (doseq [[window-id {:keys [offset element] :as entry}] @windows]
@@ -388,7 +419,7 @@
         (dom/toggle-class! element "is-hidden" hidden?)
         (swap! windows update window-id assoc :position position :pinned? (some? cell))
         (cond
-          cell (place-in-cell! app entry (:body cell))
+          cell (place-in-cell! app entry (:body cell) (:zoom cell))
           position (place-in-cloud! entry position camera units-per-pixel)
           :else (set! (.-visible ^js (:hole entry)) false))))
     (when-let [window-id @pending-flight]

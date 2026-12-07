@@ -1,12 +1,12 @@
 (ns codecloud.io.tree-sitter
-  "Syntax trees of C and C++ from tree-sitter's WebAssembly grammars,
-  given back as plain data, the captures of a query as one map per match.
-  The runtime and the grammars load once per process, when a cloud first
-  holds such files."
+  "C and C++ syntax trees from tree-sitter's WebAssembly grammars, as plain
+  data, a query's captures as one map per match. The runtime and grammars
+  load once, when a cloud first holds such files."
   (:require ["path" :as path]
             ["web-tree-sitter" :as tree-sitter]
             [clojure.string :as string]
-            [codecloud.io.task :as task]))
+            [codecloud.io.task :as task]
+            [codecloud.languages.catalog :as catalog]))
 
 (def ^:private grammar-files
   "The WebAssembly grammar of each language, by file name."
@@ -77,3 +77,12 @@
                         (task/recover (fn [error] {:error (task/error-text error)})))]
         (swap! loading assoc directory started)
         started)))
+
+(defn parser-for
+  "Resolves to {:parse function} when any of `paths` is read through a
+  syntax tree, {:error message} when the grammars fail to load, and {}
+  when no file needs them or there is no `directory`."
+  [directory paths]
+  (if (and directory (some #(:syntax-tree? (catalog/language-by-name %)) paths))
+    (load-parser directory)
+    (task/resolved {})))

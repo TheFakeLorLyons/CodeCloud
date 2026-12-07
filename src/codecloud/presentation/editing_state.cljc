@@ -1,10 +1,9 @@
 (ns codecloud.presentation.editing-state
-  "Editing one file's text from the cloud. A buffer holds the file's
-  :lines, the :caret and the selection's :anchor as zero-based [line
-  column] positions, and its undo history. Every change is pure, and the
-  replacement it makes comes from comparing the lines before and after,
-  so the host can apply it to the document."
+  "Editing one file's text from the cloud. A buffer holds :lines, the :caret
+  and selection :anchor as zero-based [line column], and its undo history.
+  Changes are pure, each yielding the replacement the host applies."
   (:require [clojure.string :as string]
+            [codecloud.languages.catalog :as catalog]
             [codecloud.model.source :as source]
             [codecloud.presentation.clojure-format :as clojure-format]
             [codecloud.presentation.highlight :as highlight]))
@@ -76,23 +75,6 @@
                (<= (+ here there) (* 2 visual))))
       (recur (inc index))
       index)))
-
-(defn expand-tabs
-  "`text` starting at screen column `start` with each tab turned into the
-  spaces that reach its stop, so text draws where columns count it."
-  [text start tab-size]
-  (if (string/includes? text "\t")
-    (loop [index 0
-           visual start
-           expanded (transient [])]
-      (if (< index (count text))
-        (let [character (character-at text index)]
-          (if (= "\t" character)
-            (let [stop (* tab-size (inc (quot visual tab-size)))]
-              (recur (inc index) stop (reduce conj! expanded (repeat (- stop visual) " "))))
-            (recur (inc index) (inc visual) (conj! expanded character))))
-        (apply str (persistent! expanded))))
-    text))
 
 ;; Positions
 
@@ -195,11 +177,24 @@
   (let [[start end] (ordered current)]
     (changed current start end (source/normalize-text text) kind)))
 
+(defn rewritten
+  "The buffer holding `new-lines` as one change of `kind`, which undo
+  takes back whole, with the caret at `caret`."
+  [current new-lines caret kind]
+  (assoc current
+         :lines new-lines
+         :caret caret
+         :anchor caret
+         :goal nil
+         :undo (remembered current kind)
+         :redo ()
+         :last-change {:kind kind :caret caret}))
+
 (defn undo
   "The buffer as it was before its last change, or unchanged."
-  [{:keys [undo redo] :as current}]
-  (if-let [previous (first undo)]
-    (merge current previous {:undo (rest undo)
+  [{:keys [redo] undo-stack :undo :as current}]
+  (if-let [previous (first undo-stack)]
+    (merge current previous {:undo (rest undo-stack)
                              :redo (conj redo (snapshot-of current))
                              :goal nil
                              :last-change nil})
@@ -207,10 +202,10 @@
 
 (defn redo
   "The buffer with its last undone change made again, or unchanged."
-  [{:keys [undo redo] :as current}]
-  (if-let [following (first redo)]
-    (merge current following {:undo (conj undo (snapshot-of current))
-                              :redo (rest redo)
+  [{redo-stack :redo undo-stack :undo :as current}]
+  (if-let [following (first redo-stack)]
+    (merge current following {:undo (conj undo-stack (snapshot-of current))
+                              :redo (rest redo-stack)
                               :goal nil
                               :last-change nil})
     current))
@@ -295,7 +290,7 @@
 
 ;; Words
 
-(defn- lisp? [language] (= :clojure language))
+(defn- lisp? [language] (:lisp? (catalog/language language)))
 
 (defn- character-class
   "What a character counts as when moving by words, one of :space, :word,
@@ -307,6 +302,12 @@
     (lisp? language) (if (re-matches #"[,()\[\]{}\"';@^~#`\\]" character) :punctuation :word)
     (or (re-matches #"[A-Za-z0-9_$]" character) (> (code-unit character 0) 127)) :word
     :else :punctuation))
+
+(defn word-character?
+  "True for a character that belongs to a word as `language` reads words,
+  Lisp names holding most punctuation."
+  [character language]
+  (= :word (character-class character language)))
 
 (defn- word-end
   "Column after the next word or run of punctuation right of `column`,
@@ -745,18 +746,18 @@
   on the same text."
   [{:keys [lines caret anchor] :as current} rewrite kind]
   (let [indexes (selected-lines current)
-        rewritten (reduce (fn [all index]
+        rewritten-lines (reduce (fn [all index]
                             (if-let [new-text (rewrite (nth all index))] (assoc all index new-text) all))
                           lines
                           indexes)
         shifted (fn [[line column]]
                   (if (some #{line} indexes)
-                    [line (max 0 (+ column (- (count (nth rewritten line)) (count (nth lines line)))))]
+                    [line (max 0 (+ column (- (count (nth rewritten-lines line)) (count (nth lines line)))))]
                     [line column]))]
-    (if (= rewritten lines)
+    (if (= rewritten-lines lines)
       current
       (assoc current
-             :lines rewritten
+             :lines rewritten-lines
              :caret (shifted caret)
              :anchor (shifted anchor)
              :goal nil
@@ -772,8 +773,8 @@
     (if (= start-line end-line)
       (let [[line column] caret
             visual (visual-column (nth lines line) column tab-size)
-            spaces (if (= "\t" unit) "\t" (apply str (repeat (- (count unit) (mod visual (count unit))) " ")))]
-        (insert current spaces :indent))
+            indent-text (if (= "\t" unit) "\t" (apply str (repeat (- (count unit) (mod visual (count unit))) " ")))]
+        (insert current indent-text :indent))
       (edited-lines current #(when (seq %) (str unit %)) :indent))))
 
 (defn outdent

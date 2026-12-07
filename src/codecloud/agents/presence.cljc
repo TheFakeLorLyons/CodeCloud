@@ -1,10 +1,7 @@
 (ns codecloud.agents.presence
-  "Where agents work, as CodeCloud sees it, from what each agent read
-  through the hub, what it said it works on, the pins it set for the
-  person, and the changes to files credited to it. An agent is a session
-  of the hub, or a subagent that names itself when it announces its work.
-  Paths are absolute and times are milliseconds, passed in so the
-  bookkeeping stays pure."
+  "Where agents work, from what each read through the hub, announced,
+  pinned, and changed, an agent being a hub session or a subagent it
+  announces. Paths are absolute; times are milliseconds passed in."
   (:require [clojure.string :as string]))
 
 (def empty-presence
@@ -24,6 +21,16 @@
 (def unknown-agent-id
   "The agent a change goes to when no agent touched its file lately."
   "an-agent")
+
+(def shown-after-leaving
+  "How long an agent that left still shows as disconnected, in
+  milliseconds, before only its marks remain."
+  10000)
+
+(def working-window
+  "How long after it last read, announced, pinned, or changed something
+  an agent counts as at work, in milliseconds."
+  60000)
 
 (def ^:private hues
   "The hues agents take in the order they arrive, in degrees, away from
@@ -48,23 +55,65 @@
 
 (defn- with-agent
   "The presence with `agent`, {:id :name :client :parent}, active at
-  `now`, added with the next hue when it is new."
-  [presence {:keys [id] :as agent} now]
-  (let [known (select-keys agent [:id :name :client :parent])]
+  `now`, added with the next hue when it is new. A new subagent counts
+  among those its agent created."
+  [presence {:keys [id parent] :as agent-entry} now]
+  (let [known (select-keys agent-entry [:id :name :client :parent])]
     (if (get-in presence [:agents id])
       (update-in presence [:agents id] merge known {:last-at now})
-      (assoc-in presence [:agents id]
-                (merge {:hue (nth hues (mod (count (:agents presence)) (count hues)))
-                        :initials (if (= unknown-agent-id id) "?" (initials (:name agent)))
-                        :since now
-                        :last-at now
-                        :place nil
-                        :doing nil
-                        :intent nil
-                        :reads []
-                        :changes []
-                        :touches {}}
-                       known)))))
+      (cond-> (assoc-in presence [:agents id]
+                        (merge {:hue (nth hues (mod (count (:agents presence)) (count hues)))
+                                :initials (if (= unknown-agent-id id) "?" (initials (:name agent-entry)))
+                                :since now
+                                :last-at now
+                                :place nil
+                                :doing nil
+                                :intent nil
+                                :reads []
+                                :changes []
+                                :touches {}
+                                :subagents-created 0}
+                               known))
+        (and parent (get-in presence [:agents parent])) (update-in [:agents parent :subagents-created] (fnil inc 0))))))
+
+(defn- active
+  "The presence with agent `id` at work at `now`."
+  [presence id now]
+  (assoc-in presence [:agents id :active-at] now))
+
+(defn arrived
+  "The presence with `agent`, {:id :name :client}, connected at `now`,
+  listed before it reads anything so it can be followed from the start."
+  [presence agent-entry now]
+  (-> (with-agent presence agent-entry now)
+      (update-in [:agents (:id agent-entry)] dissoc :left-at)))
+
+(defn departed
+  "The presence with agent `agent-id`, whose connection ended at `now`,
+  shown as disconnected for a moment."
+  [presence agent-id now]
+  (if (get-in presence [:agents agent-id])
+    (assoc-in presence [:agents agent-id :left-at] now)
+    presence))
+
+(defn succeeded
+  "The presence with agent `old-id`, whose client connected again as
+  `new-id`, carried over to the new id with its marks, its subagents,
+  and its pins, as the same agent come back."
+  [presence old-id new-id]
+  (if (get-in presence [:agents old-id])
+    (let [renamed (fn [id] (if (= old-id id) new-id id))]
+      (-> presence
+          (update :agents (fn [agents]
+                            (into {}
+                                  (map (fn [[id entry]]
+                                         [(renamed id) (cond-> entry
+                                                         (= old-id id) (-> (assoc :id new-id) (dissoc :left-at))
+                                                         (= old-id (:parent entry)) (assoc :parent new-id))]))
+                                  (dissoc agents new-id))))
+          (update-in [:agents new-id] merge (select-keys (get-in presence [:agents new-id]) [:name :client]))
+          (update :pins (fn [pins] (mapv #(update % :agent-id renamed) pins)))))
+    presence))
 
 (defn- kept
   "The latest of `entries` younger than `lifetime`, as many as an agent
@@ -77,13 +126,13 @@
   "The presence after `agent` read lines `start` to `end`, one-based, of
   `path`. Its badge moves to `line`, else the first line read; a
   whole-file read has no lines."
-  [presence agent {:keys [path start end line doing]} now]
-  (let [id (:id agent)
-        with-doing (-> (with-agent presence agent now)
+  [presence agent-entry {:keys [path start end line doing]} now]
+  (let [id (:id agent-entry)
+        with-doing (-> (with-agent presence agent-entry now)
                        (assoc-in [:agents id :doing] doing))]
     (if-not path
-      with-doing
-      (-> with-doing
+      (active with-doing id now)
+      (-> (active with-doing id now)
           (update-in [:agents id :reads] #(kept (conj % {:path path :start start :end end :at now}) now read-lifetime))
           (assoc-in [:agents id :place] (cond-> {:path path :line (or line start 1)}
                                           ;; A file read whole names no line.
@@ -93,9 +142,10 @@
 (defn announced
   "The presence after `agent` said at `now` that it works on `intent`, at
   line `line` of the file at `path` when it named one."
-  [presence agent {:keys [path line intent]} now]
-  (let [id (:id agent)]
-    (cond-> (-> (with-agent presence agent now)
+  [presence agent-entry {:keys [path line intent]} now]
+  (let [id (:id agent-entry)]
+    (cond-> (-> (with-agent presence agent-entry now)
+                (active id now)
                 (update-in [:agents id] assoc :intent intent :doing intent))
       path (-> (assoc-in [:agents id :place] {:path path :line (or line 1)})
                (assoc-in [:agents id :touches path] now)))))
@@ -104,13 +154,14 @@
   "The presence after `agent` pinned `note` to line `line` of the file at
   `path` at `now`, for the person to click. The oldest pins go past a
   limit."
-  [presence agent {:keys [path line note]} now]
+  [presence agent-entry {:keys [path line note]} now]
   (let [most-pins 30
         number (inc (:pins-made presence))]
-    (-> (with-agent presence agent now)
+    (-> (with-agent presence agent-entry now)
+        (active (:id agent-entry) now)
         (assoc :pins-made number)
         (update :pins #(vec (take-last most-pins (conj % {:id (str "pin-" number)
-                                                          :agent-id (:id agent)
+                                                          :agent-id (:id agent-entry)
                                                           :path path
                                                           :line line
                                                           :note note
@@ -139,11 +190,12 @@
   unnamed agent. Unknown lines cover the whole file."
   [presence {:keys [path start end added removed]} now]
   (let [credit (credited presence path now)
-        agent (if credit
+        agent-entry (if credit
                 (select-keys (get-in presence [:agents credit]) [:id :name :client :parent])
                 {:id unknown-agent-id :name "An agent"})
-        id (:id agent)]
-    (-> (with-agent presence agent now)
+        id (:id agent-entry)]
+    (-> (with-agent presence agent-entry now)
+        (active id now)
         (update-in [:agents id :changes] #(kept (conj % {:path path :start start :end end :added added :removed removed
                                                          :at now :credited? (some? credit)})
                                                 now change-lifetime))
@@ -151,41 +203,64 @@
                    :place {:path path :line (or start 1)}
                    :doing (str "changing " (file-name path))))))
 
+(defn- recently-left? [{:keys [left-at]} now]
+  (boolean (and left-at (< (- now left-at) shown-after-leaving))))
+
 (defn expired
-  "The presence at `now` without reads and changes past their lifetimes,
-  and without the agents that left, whose sessions are not among
-  `present-sessions` and who have nothing left to show and no pins."
+  "The presence at `now` without expired reads and changes, and without
+  agents gone from `present-sessions` a while ago that have nothing left to
+  show."
   [presence present-sessions now]
   (let [pinned-agents (into #{} (map :agent-id) (:pins presence))]
     (update presence :agents
             (fn [agents]
               (into {}
-                    (keep (fn [[id agent]]
-                            (let [trimmed (-> agent
+                    (keep (fn [[id agent-entry]]
+                            (let [trimmed (-> agent-entry
                                               (update :reads kept now read-lifetime)
-                                              (update :changes kept now change-lifetime))]
-                              (when (or (contains? present-sessions (or (:parent agent) id))
+                                              (update :changes kept now change-lifetime))
+                                  family-head (get agents (or (:parent agent-entry) id))]
+                              (when (or (contains? present-sessions (or (:parent agent-entry) id))
+                                        (recently-left? family-head now)
                                         (seq (:reads trimmed))
                                         (seq (:changes trimmed))
                                         (contains? pinned-agents id))
                                 [id trimmed]))))
                     agents)))))
 
+(defn- connection
+  "How agent `agent` stands at `now`, as its session's status in
+  `statuses` says, or its agent's for a subagent: :connected,
+  :reconnecting, :disconnected for a moment after it left, or :departed."
+  [agents statuses now agent-entry]
+  (let [head (if (:parent agent-entry) (get agents (:parent agent-entry) agent-entry) agent-entry)]
+    (or (get-in statuses [(:id head) :status])
+        (if (recently-left? head now) :disconnected :departed))))
+
 (defn summary
-  "The agents and pins at `now` for the view and the coworkers tool,
-  without bookkeeping and with only reads and changes still showing,
-  latest active first."
+  "The agents and pins at `now` for the view and the coworkers tool, latest
+  active first. With `statuses`, {session-id {:status :calls}}, each agent
+  also carries :connection, :present?, :calls, and subagent counts."
   ([presence now] (summary presence now nil))
-  ([presence now present-sessions]
-   {:agents (->> (vals (:agents presence))
-                 (sort-by (juxt (comp - :last-at) :id))
-                 (mapv (fn [agent]
-                         (cond-> (-> agent
-                                     (dissoc :touches)
-                                     (update :reads kept now read-lifetime)
-                                     (update :changes kept now change-lifetime))
-                           present-sessions (assoc :present? (contains? present-sessions (or (:parent agent) (:id agent))))))))
-    :pins (:pins presence)}))
+  ([presence now statuses]
+   (let [agents (:agents presence)
+         at-work (frequencies (keep (fn [{:keys [parent active-at]}]
+                                      (when (and parent active-at (< (- now active-at) working-window)) parent))
+                                    (vals agents)))]
+     {:agents (->> (vals agents)
+                   (sort-by (juxt (comp - :last-at) :id))
+                   (mapv (fn [agent-entry]
+                           (let [stands (connection agents statuses now agent-entry)]
+                             (cond-> (-> agent-entry
+                                         (dissoc :touches)
+                                         (update :reads kept now read-lifetime)
+                                         (update :changes kept now change-lifetime))
+                               statuses (assoc :connection stands
+                                               :present? (contains? #{:connected :reconnecting} stands)
+                                               :calls (get-in statuses [(or (:parent agent-entry) (:id agent-entry)) :calls] 0))
+                               (nil? (:parent agent-entry)) (assoc :subagents-active (get at-work (:id agent-entry) 0)
+                                                             :subagents-created (:subagents-created agent-entry 0)))))))
+      :pins (:pins presence)})))
 
 (defn line-change
   "How `new-lines` differ from `old-lines`, by the lines both share at the

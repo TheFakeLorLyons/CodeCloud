@@ -1,11 +1,7 @@
 (ns codecloud.assistant.providers
-  "The model providers CodeCloud's assistant talks to, kept pure. They are
-  the Anthropic Messages API and any service speaking OpenAI's chat
-  completions API, as OpenAI, OpenRouter, Ollama, and LM Studio do. Here
-  are their presets, the requests that list models and ask for a reply,
-  the turns of a conversation in each API's shape, and the folding of a
-  streamed reply into its text and tool calls. JSON arrives parsed, as
-  maps with string keys, and leaves the same way."
+  "The model providers the assistant talks to, kept pure: the Anthropic
+  Messages API and OpenAI-style chat completions, as OpenAI, OpenRouter,
+  Ollama, and LM Studio speak. JSON stays maps with string keys."
   (:require [clojure.string :as string]))
 
 (def presets
@@ -80,8 +76,8 @@
   (case role
     :user [{"role" "user" "content" text}]
     :assistant (let [content (vec (concat (when (seq text) [{"type" "text" "text" text}])
-                                          (for [{:keys [id name input]} tool-calls]
-                                            {"type" "tool_use" "id" id "name" name "input" (or input {})})))]
+                                          (for [{:keys [id input] tool-name :name} tool-calls]
+                                            {"type" "tool_use" "id" id "name" tool-name "input" (or input {})})))]
                  (if (seq content) [{"role" "assistant" "content" content}] []))
     :tool [{"role" "user"
             "content" (vec (for [{:keys [id text error?]} results]
@@ -97,10 +93,10 @@
     :user [{"role" "user" "content" text}]
     :assistant (if (or (seq text) (seq tool-calls))
                  [(cond-> {"role" "assistant" "content" (not-empty text)}
-                    (seq tool-calls) (assoc "tool_calls" (vec (for [{:keys [id name input-json]} tool-calls]
+                    (seq tool-calls) (assoc "tool_calls" (vec (for [{:keys [id input-json] tool-name :name} tool-calls]
                                                                 {"id" id
                                                                  "type" "function"
-                                                                 "function" {"name" name "arguments" (or input-json "{}")}}))))]
+                                                                 "function" {"name" tool-name "arguments" (or input-json "{}")}}))))]
                  [])
     :tool (vec (for [{:keys [id text]} results]
                  {"role" "tool" "tool_call_id" id "content" text}))))
@@ -121,8 +117,8 @@
                     "messages" (into [] (mapcat anthropic-messages) turns)
                     "stream" true
                     "cache_control" (cond-> {"type" "ephemeral"} (= "1h" cache-lifetime) (assoc "ttl" "1h"))}
-             (seq tools) (assoc "tools" (mapv (fn [{:keys [name description schema]}]
-                                                {"name" name "description" description "input_schema" schema})
+             (seq tools) (assoc "tools" (mapv (fn [{:keys [description schema] tool-name :name}]
+                                                {"name" tool-name "description" description "input_schema" schema})
                                               tools)))}
 
     :openai-chat
@@ -132,9 +128,9 @@
      :body (cond-> {"model" model
                     "messages" (into [{"role" "system" "content" system}] (mapcat openai-messages) turns)
                     "stream" true}
-             (seq tools) (assoc "tools" (mapv (fn [{:keys [name description schema]}]
+             (seq tools) (assoc "tools" (mapv (fn [{:keys [description schema] tool-name :name}]
                                                 {"type" "function"
-                                                 "function" {"name" name "description" description "parameters" schema}})
+                                                 "function" {"name" tool-name "description" description "parameters" schema}})
                                               tools)))}))
 
 ;; Streamed replies
@@ -225,10 +221,10 @@
   the model gave them, a call without an id given one from its place."
   [{:keys [text calls stop error usage]}]
   {:text text
-   :tool-calls (vec (for [[index {:keys [id name input-json]}] (sort-by key calls)
-                          :when (seq name)]
+   :tool-calls (vec (for [[index {:keys [id input-json] tool-name :name}] (sort-by key calls)
+                          :when (seq tool-name)]
                       {:id (or id (str "call-" index))
-                       :name name
+                       :name tool-name
                        :input-json (if (string/blank? input-json) "{}" input-json)}))
    :stop stop
    :error error

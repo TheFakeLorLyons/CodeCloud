@@ -1,0 +1,4 @@
+/* A Markdown preview style, as an extension ships one. */
+code.language-shout {
+  letter-spacing: 0.12em;
+}

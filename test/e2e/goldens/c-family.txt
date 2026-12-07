@@ -1,0 +1,4 @@
+Analyzed 1 file: 0 namespaces, 0 scripts, 1 module, 43 lines, 0 cyclic dependencies, 0 cyclic imports, 0 parse errors.
+
+Most important pages
+  1.00  sample.cpp  functions 14     references 0

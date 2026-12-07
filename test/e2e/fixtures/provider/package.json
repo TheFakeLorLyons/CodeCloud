@@ -1,0 +1,45 @@
+{
+  "name": "codecloud-e2e-provider",
+  "displayName": "CodeCloud e2e provider",
+  "description": "Java language features, the Nimbus language with a grammar and symbols, and a Markdown preview script and style, standing in for extensions the end-to-end suite does not install.",
+  "version": "0.0.1",
+  "publisher": "codecloud-e2e",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished",
+    "onLanguage:java",
+    "onLanguage:nimbus"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "nimbus",
+        "aliases": [
+          "Nimbus"
+        ],
+        "extensions": [
+          ".nimbus"
+        ],
+        "configuration": "./nimbus-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "nimbus",
+        "scopeName": "source.nimbus",
+        "path": "./nimbus.tmLanguage.json"
+      }
+    ],
+    "markdown.previewScripts": [
+      "./preview.js"
+    ],
+    "markdown.previewStyles": [
+      "./preview.css"
+    ]
+  }
+}

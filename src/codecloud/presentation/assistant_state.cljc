@@ -1,13 +1,10 @@
 (ns codecloud.presentation.assistant-state
-  "The assistant pane's state, holding whether it shows and the
-  conversation as the host last sent it, with the model chosen, whether
-  one is, and whether the agent hub gives the assistant its tools.
-  Handlers take the whole view state and return {:state :effects}, as
-  those of codecloud.presentation.ui-state do. Also finds the places an
-  answer names among the cloud's files."
+  "The assistant pane's state: whether it shows, the conversation the host
+  last sent, the model chosen, and whether the hub gives it tools. Handlers
+  return {:state :effects}. Also finds the places an answer names."
   (:require [clojure.string :as string]
             [codecloud.agents.presence :as agent-presence]
-            [codecloud.presentation.handling :refer [changed send-effect unchanged]]))
+            [codecloud.presentation.handling :refer [changed quietly send-effect unchanged]]))
 
 (def initial
   "The pane before the host says anything."
@@ -47,9 +44,8 @@
    :assistant-model (fn [state] (changed state (send-effect :view/assistant-model {})))})
 
 (def message-handlers
-  "Each assistant message's handler, changing only the state, by the host
-  message's :type."
-  {:host/assistant take-message})
+  "Each assistant message's handler, by the host message's :type."
+  {:host/assistant (quietly take-message)})
 
 ;; Places an answer names
 

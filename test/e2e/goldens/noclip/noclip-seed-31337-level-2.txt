@@ -1,0 +1,11 @@
+Level 2: Pipe Dreams, seed 31337, 5 by 4
+===========
+=@:::~=::E=
+=====:=:===
+=S::=:=:::=
+=:===:===:=
+=:=:::=:::=
+=:=:===:=:=
+=~::::::=:=
+===========
+The exit is 14 steps away. Almond water: 2. The smiler is lurking.

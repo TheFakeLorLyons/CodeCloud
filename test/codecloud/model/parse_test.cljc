@@ -79,7 +79,7 @@
 (deftest tolerates-what-editors-tolerate
   (testing "byte order mark, CRLF endings, and a shebang"
     (let [facts (parse/analyze-file "script/run.bb"
-                                    (str "﻿#!/usr/bin/env bb\r\n(ns run.script\r\n  (:require [babashka.fs :as fs]))\r\n(defn go [] (fs/exists? \".\"))\r\n"))]
+                                    "﻿#!/usr/bin/env bb\r\n(ns run.script\r\n  (:require [babashka.fs :as fs]))\r\n(defn go [] (fs/exists? \".\"))\r\n")]
       (is (= "run.script" (:namespace facts)))
       (is (= 4 (:line-count facts)))
       (is (= 1 (get-in facts [:references "babashka.fs/exists?"])))))

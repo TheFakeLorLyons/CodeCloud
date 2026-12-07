@@ -1,8 +1,7 @@
 (ns codecloud.render.hud.dock
-  "The dock on the right side of the view, where the side panes show one
-  above another. Each pane minimizes to its header, the panes share the
-  dock's height by the weights the viewer sets by dragging between them,
-  and dragging the dock's left edge sets its width."
+  "The dock on the right where side panes stack. Each pane minimizes to its
+  header, panes share the height by weights set by dragging between them,
+  and dragging the left edge sets the width."
   (:require [codecloud.render.dom :as dom]
             [codecloud.render.icons :as icons]))
 

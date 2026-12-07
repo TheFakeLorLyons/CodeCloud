@@ -89,14 +89,14 @@
 (defn decode-chunk
   "[values decoder] once `chunk` arrives. Bytes wait unread until they can
   finish the piece they continue, so a long reply is read once."
-  [{:keys [waiting waiting-length needed open] :as decoder} ^js chunk]
-  (let [waiting (conj waiting chunk)
-        waiting-length (+ waiting-length (.-length chunk))]
+  [{:keys [waiting waiting-length needed open] :as decoder} ^js received]
+  (let [waiting (conj waiting received)
+        waiting-length (+ waiting-length (.-length received))]
     (cond
-      (zero? (.-length chunk)) [[] decoder]
+      (zero? (.-length received)) [[] decoder]
       (< waiting-length needed) [[] {:waiting waiting :waiting-length waiting-length :needed needed :open open}]
       :else
-      (let [^js buffer (if (= 1 (count waiting)) chunk (js/Buffer.concat (into-array waiting)))
+      (let [^js buffer (if (= 1 (count waiting)) received (js/Buffer.concat (into-array waiting)))
             size (.-length buffer)]
         (loop [offset 0 open open finished []]
           (if (= offset size)
@@ -134,8 +134,8 @@
 (defn- deliver-replies!
   "Passes every reply `chunk` completes to the request awaiting it, or to
   `on-unclaimed`."
-  [{:keys [state]} chunk on-unclaimed]
-  (let [[replies decoder] (decode-chunk (:decoder @state) chunk)]
+  [{:keys [state]} received on-unclaimed]
+  (let [[replies decoder] (decode-chunk (:decoder @state) received)]
     (swap! state assoc :decoder decoder)
     (doseq [reply replies
             :when (map? reply)
@@ -166,7 +166,7 @@
   closes get a connection-closed reply."
   [{:keys [host port on-close on-unclaimed answer-milliseconds] :or {answer-milliseconds 5000}}]
   (js/Promise.
-   (fn [resolve reject]
+   (fn [fulfill reject]
      (let [^js socket (.createConnection net #js {:host host :port port})
            state (atom {:decoder empty-decoder :awaiting {} :sent 0 :session nil})
            connection {:socket socket :state state :host host :port port}
@@ -178,9 +178,9 @@
                         (reject error)))
            timer (js/setTimeout #(give-up! (task/coded-error (str "No nREPL answer on port " port) "NREPL_SILENT"))
                                 answer-milliseconds)]
-       (.on socket "data" (fn [chunk]
+       (.on socket "data" (fn [received]
                             (try
-                              (deliver-replies! connection chunk on-unclaimed)
+                              (deliver-replies! connection received on-unclaimed)
                               (catch :default error
                                 (.destroy socket error)))))
        (.on socket "error" give-up!)
@@ -202,17 +202,17 @@
                             (reset! settled? true)
                             (js/clearTimeout timer)
                             (swap! state assoc :session new-session)
-                            (resolve connection))))))))))
+                            (fulfill connection))))))))))
 
 (defn evaluate!
   "Evaluates `code` in namespace `ns`, the session's own when nil, as read
   from `file` at `line` and `column` when given, so definitions and stack
   traces point there. Returns the request's id."
-  [connection {:keys [id code ns file line column]} on-reply]
+  [connection {:keys [id code file line column] namespace-name :ns} on-reply]
   (request! connection
             (cond-> {:op "eval" :code code :nrepl.middleware.print/quota printed-value-limit}
               id (assoc :id id)
-              ns (assoc :ns ns)
+              namespace-name (assoc :ns namespace-name)
               file (assoc :file file)
               line (assoc :line line)
               column (assoc :column column))

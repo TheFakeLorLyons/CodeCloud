@@ -6,20 +6,19 @@
 
 (defn nrepl-server!
   "Resolves to {:server :port :requests} for a stand-in nREPL server on a
-  free port. Each request but a clone goes to `answer!` with a function
-  that sends a reply to it and the socket, and every request is
-  recorded."
+  free port, passing each request but a clone to `answer!` with a reply
+  function and the socket."
   [answer!]
   (js/Promise.
-   (fn [resolve _reject]
+   (fn [fulfill _reject]
      (let [requests (atom [])
            ^js server (.createServer net
                                      (fn [^js socket]
                                        (let [decoder (atom nrepl/empty-decoder)]
                                          (.on socket "error" (fn [_error] nil))
                                          (.on socket "data"
-                                              (fn [chunk]
-                                                (let [[values next-decoder] (nrepl/decode-chunk @decoder chunk)]
+                                              (fn [received]
+                                                (let [[values next-decoder] (nrepl/decode-chunk @decoder received)]
                                                   (reset! decoder next-decoder)
                                                   (doseq [{:keys [op id] :as request} values
                                                           :let [reply! #(.write socket (nrepl/encode (assoc % :id id)))]]
@@ -28,7 +27,7 @@
                                                       (reply! {:new-session "session-1" :status ["done"]})
                                                       (answer! request reply! socket)))))))))]
        (.listen server 0 "127.0.0.1"
-                (fn [] (resolve {:server server :port (.-port (.address server)) :requests requests})))))))
+                (fn [] (fulfill {:server server :port (.-port (.address server)) :requests requests})))))))
 
 (defn once
   "Resolves to what `found` returns once it returns something, checking
@@ -38,11 +37,11 @@
   ([found patience]
    (let [started (js/Date.now)]
      (js/Promise.
-      (fn [resolve _reject]
+      (fn [fulfill _reject]
         (letfn [(check []
                   (if-let [result (found)]
-                    (resolve result)
+                    (fulfill result)
                     (if (and patience (> (- (js/Date.now) started) patience))
-                      (resolve nil)
+                      (fulfill nil)
                       (js/setTimeout check 5))))]
           (check)))))))

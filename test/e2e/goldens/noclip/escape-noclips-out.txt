@@ -1,0 +1,44 @@
+Level 0: The Lobby, seed 43, 8 by 5
+#################
+#@.~#...........#
+###.#.#####.###.#
+#...#~#...#....E#
+#.###.###.#####.#
+#...#..~#..S..#.#
+#.#.###.#.###.#.#
+#.#.....#.#.#...#
+#.#######.#.#####
+#..~............#
+#################
+turn 1: w stays at 0,0; sanity 9; smiler 13 away
+turn 2: x waits at 0,0; sanity 8; smiler 12 away
+turn 3: d to 1,0; sanity 9; drank almond water; smiler 11 away
+turn 4: s to 1,1; sanity 8; smiler 9 away
+turn 5: a to 0,1; sanity 7; smiler 8 away
+turn 6: s to 0,2; sanity 6; smiler 6 away
+turn 7: d to 1,2; sanity 5; smiler 7 away
+turn 8: s to 1,3; sanity 4; smiler 7 away
+turn 9: d to 2,3; sanity 3; smiler 8 away
+turn 10: d to 3,3; sanity 2; smiler 8 away
+turn 11: w to 3,2; sanity 5; drank almond water; smiler 9 away
+turn 12: a to 2,2; sanity 4; smiler 9 away
+turn 13: w to 2,1; sanity 7; drank almond water; smiler 10 away
+turn 14: w to 2,0; sanity 6; smiler 10 away
+turn 15: d to 3,0; sanity 5; smiler 11 away
+turn 16: d to 4,0; sanity 4; smiler 11 away
+turn 17: d to 5,0; sanity 3; smiler 12 away
+turn 18: d to 6,0; sanity 2; smiler 12 away
+turn 19: d to 7,0; sanity 1; smiler 13 away
+turn 20: s to 7,1; sanity 0; smiler 13 away
+You noclip through the exit into Level 1 after 20 turns.
+#################
+#...#...........#
+###.#.#####.###.#
+#...#.#...#....@#
+#.###.###.#####.#
+#..S#...#.....#.#
+#.#.###.#.###.#.#
+#.#.....#.#.#...#
+#.#######.#.#####
+#..~............#
+#################

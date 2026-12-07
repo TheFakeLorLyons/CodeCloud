@@ -6,6 +6,7 @@
             ["path" :as path]
             [cljs.test :refer [async deftest is]]
             [clojure.string :as string]
+            [codecloud.fixtures :as fixtures]
             [codecloud.vscode.repl-host :as repl-host]
             [codecloud.vscode.stand-ins :as stand-ins :refer [once]]))
 
@@ -16,12 +17,12 @@
   code to what it prints, coming from the namespace the request asks for,
   and code outside the map answering nil."
   [values]
-  (fn [{:keys [op code ns]} reply! _socket]
+  (fn [{:keys [op code] namespace-name :ns} reply! _socket]
     (case op
       "describe" (reply! {:versions {:clojure {:version-string "1.12.0"}} :status ["done"]})
       "eval" (let [value (get values code "nil")]
                (doseq [part (if (sequential? value) value [value])]
-                 (if (map? part) (reply! part) (reply! {:value part :ns (or ns "user")})))
+                 (if (map? part) (reply! part) (reply! {:value part :ns (or namespace-name "user")})))
                (reply! {:status ["done"]}))
       "interrupt" (reply! {:status ["unknown-op" "done" "error"]})
       (reply! {:status ["done"]}))))
@@ -101,7 +102,7 @@
                      (.then (fn [_]
                               (let [[ns-request code-request] (remove #(string/includes? (:code %) "find-ns") (sent requests "eval"))]
                                 (is (= "(ns app.core\n  (:require [clojure.string]))" (:code ns-request)))
-                                (is (= [3 1 "/work/src/app/core.clj"] ((juxt :line :column :file) ns-request))
+                                (is (= [3 1 (path/join "/work" "src" "app" "core.clj")] ((juxt :line :column :file) ns-request))
                                     "the ns form is marked where it stands in its file")
                                 (is (= ["(f)" "app.core"] ((juxt :code :ns) code-request))))
                               (is (= ["The REPL had not loaded app.core, so its ns form in core.clj goes first." "1"]
@@ -239,5 +240,5 @@
           (.finally (fn []
                       (repl-host/close! context)
                       (doseq [{:keys [^js server]} @servers] (.close server))
-                      (.rmSync fs folder #js {:recursive true :force true})
+                      (fixtures/remove-folder! folder)
                       (done)))))))

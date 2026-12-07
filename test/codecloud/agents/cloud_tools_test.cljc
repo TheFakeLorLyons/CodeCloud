@@ -57,8 +57,8 @@
 (deftest the-overview-gives-the-codebase's-shape
   (let [text (ask orchard (context-of orchard) "cloud_overview" {})
         lines (answer-lines text)]
-    (is (string/starts-with? text (str "orchard: 17 pages in 17 files, 171 lines, 42 definitions, and 24 dependencies "
-                                       "between pages, all Clojure.")))
+    (is (string/starts-with? text (str "orchard: 18 pages in 18 files, 172 lines, 42 definitions, and 24 dependencies "
+                                       "between pages, in Clojure 17, EDN 1.")))
     (is (contains? lines "  src/orchard: 10 pages, 125 lines"))
     (is (contains? lines "  orchard.util (src/orchard/util.clj): 26 lines, 8 functions, required by 12 pages, importance 1.00"))
     (is (contains? lines "  orchard.bees (src/orchard/bees.clj): 9 lines, 2 functions, required by 1 page, importance 0.52, in a cycle"))
@@ -74,12 +74,12 @@
       (is (= ["orchard.util" "orchard.core"] (map #(second (re-find #"^  (\S+)" %)) listed)))))
   (testing "one folder"
     (is (string/starts-with? (ask orchard (context-of orchard) "cloud_overview" {"folder" "src/orchard/ui/"})
-                             "orchard, under src/orchard/ui: 3 of 17 pages, 27 lines, all Clojure."))
+                             "orchard, under src/orchard/ui: 3 of 18 pages, 27 lines, all Clojure."))
     (is (= "ERROR No page lies under lib." (ask orchard (context-of orchard) "cloud_overview" {"folder" "lib"}))))
   (testing "a codebase in several languages, with loops its languages allow"
     (let [text (ask polyglot (context-of polyglot) "cloud_overview" {})]
-      (is (string/starts-with? text "polyglot: 33 pages in 33 files"))
-      (is (string/includes? text "in C++ 9, CSS 5, Python 5, Clojure 3, JavaScript 3, Shell 3, C 2, HTML 2, and 1 more."))
+      (is (string/starts-with? text "polyglot: 35 pages in 35 files"))
+      (is (string/includes? text "in C++ 9, CSS 5, Python 5, Clojure 3, JavaScript 3, Shell 3, C 2, HTML 2, and 3 more."))
       (is (contains? (answer-lines text) "Loops their languages allow (2):")))))
 
 (deftest page-details-describe-one-page
@@ -121,9 +121,9 @@
     (is (contains? lines "  test/orchard/util_test.clj:5 in works: (deftest works (is (subject/clamp 1)))")
         "a test reaches the var through its own alias"))
   (testing "the files read are those of the page and of the pages requiring it"
-    (let [read (set (cloud-tools/paths-to-read (context-of orchard) "uses_of" {"name" "orchard.util/clamp"}))]
-      (is (every? read ["src/orchard/util.clj" "src/orchard/soil.clj" "test/orchard/util_test.clj"]))
-      (is (not (contains? read "dev/user.clj")))))
+    (let [paths-read (set (cloud-tools/paths-to-read (context-of orchard) "uses_of" {"name" "orchard.util/clamp"}))]
+      (is (every? paths-read ["src/orchard/util.clj" "src/orchard/soil.clj" "test/orchard/util_test.clj"]))
+      (is (not (contains? paths-read "dev/user.clj")))))
   (testing "a bare name one page defines, and a use in a comment form"
     (is (contains? (answer-lines (ask orchard (context-of orchard) "uses_of" {"name" "plant"}))
                    "  dev/user.clj:4 in a comment form: (comment (core/plant 1))")))
@@ -189,8 +189,9 @@
    :at (* 29 minute)})
 
 (deftest the-view-shows-what-the-filter-leaves
-  (is (= (str "The cloud shows 14 of 17 pages, with /src/orchard/ui/ hidden.\n"
+  (is (= (str "The cloud shows 15 of 18 pages, with /src/orchard/ui/ hidden.\n"
               "Shown pages by folder:\n"
+              "  . (1): deps.edn\n"
               "  dev (1): user\n"
               "  src/orchard (10): orchard.bees, orchard.broken, orchard.core, orchard.flowers, orchard.fruit, orchard.harvest, "
               "orchard.soil, orchard.trees, orchard.util, orchard.weather\n"
@@ -200,16 +201,16 @@
     (is (string/starts-with? (ask orchard (context-of orchard {:focus (assoc focused :view-filter {:active-views #{"Tests"}})
                                                               :named-views {"Tests" {:include ["/test/"]}}})
                                   "cloud_view" {})
-                             "The cloud shows 3 of 17 pages, with the view Tests on."))
+                             "The cloud shows 3 of 18 pages, with the view Tests on."))
     (is (string/starts-with? (ask polyglot (context-of polyglot {:focus {:view-filter {:hidden-languages #{:python}}}})
                                   "cloud_view" {})
-                             "The cloud shows 28 of 33 pages, with Python hidden.")))
+                             "The cloud shows 30 of 35 pages, with Python hidden.")))
   (testing "a commit on show, and no cloud open"
     (is (string/includes? (ask orchard (context-of orchard {:focus (assoc focused :snapshot-id "a153f8c"
                                                                           :snapshot-label "a153f8c Break the cycle")})
                                "cloud_view" {})
                           "The cloud shows a153f8c Break the cycle rather than the working tree; these tools read the working tree."))
-    (is (= "No cloud is open in VS Code, so no filter applies: all 17 pages count. cloud_overview describes them."
+    (is (= "No cloud is open in VS Code, so no filter applies: all 18 pages count. cloud_overview describes them."
            (ask orchard (context-of orchard {:open? false}) "cloud_view" {})))))
 
 (deftest the-focus-follows-the-caret
@@ -315,7 +316,10 @@
                    (presence/pinned opencode {:path core :line 9 :note "grow repeats plant"} (* 29 minute)))
         asked-by (fn [caller present-sessions]
                    (ask orchard
-                        (context-of orchard {:presence (presence/summary worked (* 30 minute) present-sessions) :caller caller})
+                        (context-of orchard {:presence (presence/summary worked (* 30 minute)
+                                                                         (into {} (map (fn [session] [session {:status :connected :calls 1}]))
+                                                                               present-sessions))
+                                             :caller caller})
                         "coworkers" {}))
         opencode-row (str "  opencode: at src/orchard/core.clj line 6; intends renaming plant; changing core.clj; "
                           "changed src/orchard/core.clj, lines 6-7, +2 −1, 2 minutes ago, by CodeCloud's guess.")

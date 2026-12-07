@@ -1,11 +1,7 @@
 (ns codecloud.agents.cloud-tools
-  "The cloud's own tools for agents, answered from CodeCloud's analysis
-  and from what the person is looking at. Each tool lives in a namespace
-  under this one as {:spec :answer :paths-to-read :touched}. The context
-  they answer from holds the cloud's folder as :root, the view's last
-  report as :focus, the caret as :carets, the texts `paths-to-read`
-  named as :texts, and for the coworkers tool the :presence and the
-  :caller."
+  "The cloud's own tools for agents, answered from CodeCloud's analysis and
+  the person's view. Each tool's namespace under this one gives {:spec
+  :answer :paths-to-read :touched}."
   (:require [clojure.string :as string]
             [codecloud.agents.cloud-tools.cloud-overview :as cloud-overview]
             [codecloud.agents.cloud-tools.cloud-view :as cloud-view]

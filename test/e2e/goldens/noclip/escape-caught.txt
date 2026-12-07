@@ -1,0 +1,38 @@
+Level 0: The Lobby, seed 7, 8 by 5
+#################
+#@..#..........~#
+#.#.#.#####.###.#
+#...#E#~..#S..#.#
+#.#####.#.###.#.#
+#.......#.#...#.#
+###.#.###.#####.#
+#.#...#~#.#.....#
+#.#.#.#.#.#.###.#
+#....~#.....#...#
+#################
+turn 1: s to 0,1; sanity 9; smiler 19 away
+turn 2: s to 0,2; sanity 8; smiler 17 away
+turn 3: d to 1,2; sanity 7; smiler 16 away
+turn 4: d to 2,2; sanity 6; smiler 14 away
+turn 5: d to 3,2; sanity 5; smiler 13 away
+turn 6: w to 3,1; sanity 8; drank almond water; smiler 11 away
+turn 7: d to 4,1; sanity 7; smiler 10 away
+turn 8: s to 4,2; sanity 6; smiler 8 away
+turn 9: s to 4,3; sanity 5; smiler 7 away
+turn 10: s to 4,4; sanity 4; smiler 5 away
+turn 11: d to 5,4; sanity 3; smiler 4 away
+turn 12: w to 5,3; sanity 2; smiler 2 away
+turn 13: d to 6,3; sanity 1; smiler 1 away
+turn 14: d to 7,3; sanity 0; smiler 0 away
+The smiler grins. Caught on turn 14.
+#################
+#...#..........~#
+#.#.#.#####.###.#
+#...#E#...#...#.#
+#.#####.#.###.#.#
+#.......#.#...#.#
+###.#.###.#####.#
+#.#...#~#.#....@#
+#.#.#.#.#.#.###.#
+#....~#.....#...#
+#################

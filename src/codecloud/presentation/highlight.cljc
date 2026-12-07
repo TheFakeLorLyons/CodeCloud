@@ -1,8 +1,9 @@
 (ns codecloud.presentation.highlight
   "Colored tokens and minimap runs for code panels, lexed with the lexicon
-  of the file's language."
+  of the file's language, and the rows a page draws them on."
   (:require [codecloud.languages.lexer :as lexer]
             [codecloud.languages.lexicons :as lexicons]
+            [codecloud.model.source :as source]
             [codecloud.presentation.page :as page]))
 
 (defn tokenize-lines
@@ -31,6 +32,61 @@
              (reductions (fn [depth tokens] (reduce #(second (bracket-step %1 %2)) depth tokens))
                          0
                          token-lines))))
+
+(defn- placed-tokens
+  "[kind text column] of each token of a line, its tabs turned into the
+  spaces that reach their stops."
+  [tokens]
+  (loop [remaining tokens
+         column 0
+         placed []]
+    (if-let [[kind text] (first remaining)]
+      (let [shown (source/expand-tabs text column)]
+        (recur (rest remaining) (+ column (count shown)) (conj placed [kind shown column])))
+      placed)))
+
+(defn- rows-of-wrapped
+  "The rows a line `line` of tokens draws on when it wraps as `wrapping`
+  says: each the line's tokens from where the row starts to where the next
+  does, later rows beginning with the line's indent, without its number,
+  and at the bracket depth reached where they start."
+  [{:keys [tokens bracket-depth number] :as line} {:keys [breaks indent]}]
+  (let [placed (placed-tokens tokens)
+        starts (into [0] breaks)
+        indentation [:space (apply str (repeat indent " "))]]
+    (map-indexed
+     (fn [segment start]
+       (let [end (get starts (inc segment))
+             pieces (keep (fn [[kind shown column]]
+                            (let [from (max start column)
+                                  to (cond-> (+ column (count shown)) end (min end))]
+                              (when (< from to)
+                                [kind (subs shown (- from column) (- to column))])))
+                          placed)
+             depth (reduce (fn [depth [kind shown column]]
+                             (if (< column start) (second (bracket-step depth [kind shown])) depth))
+                           (or bracket-depth 0)
+                           placed)]
+         (assoc line
+                :tokens (if (or (zero? segment) (zero? indent)) (vec pieces) (into [indentation] pieces))
+                :number (when (zero? segment) number)
+                :bracket-depth depth)))
+     starts)))
+
+(defn row-lines
+  "The lines a page with `page-geometry` draws, one for each of its rows:
+  each of `lines`, its panel lines, as it is, and a wrapped one cut into
+  the rows it wraps onto."
+  [page-geometry lines]
+  (let [wraps (:wraps page-geometry)]
+    (if (empty? wraps)
+      lines
+      (vec (mapcat (fn [panel-line line]
+                     (if-let [wrapping (get wraps panel-line)]
+                       (rows-of-wrapped line wrapping)
+                       [line]))
+                   (range)
+                   lines)))))
 
 (def minimap-kinds
   "Token kinds a page's minimap colors, in the order its shader numbers

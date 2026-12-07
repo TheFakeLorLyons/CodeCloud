@@ -1,9 +1,7 @@
 (ns codecloud.render.edges
   "Dependency edges as ribbons of constant screen width on shallow arcs,
-  one mesh bent per edge by the vertex shader. Each fades from its page's
-  color to its target's as light flows toward the target. Cycle edges are
-  red, import loop edges amber, edges into a header or module interface
-  dashed, and mutual requires arc apart."
+  bent by the vertex shader and fading from source to target color. Cycles
+  are red, import loops amber, and edges into headers or interfaces dashed."
   (:require ["three" :as three]
             [codecloud.presentation.palette :as palette]
             [codecloud.presentation.scene :as scene]
@@ -45,7 +43,8 @@
    :material (edge-material)
    :mesh (atom nil)
    :edges (atom [])
-   :topology (atom nil)})
+   :topology (atom nil)
+   :written (atom nil)})
 
 (defn- build-geometry
   "One ribbon of `segments-per-edge` segments, drawn once for each edge,
@@ -101,54 +100,65 @@
      :width (cond cyclic? 4.0 heavy? 3.6 cycle-warning? 3.2 role 3.0 quiet? 1.6 :else 2.2)
      :flow (cond cyclic? 1.0 cycle-warning? 0.8 role 0.7 heavy? 0.5 :else 0.15)}))
 
-(defn- write! [^js array index values]
+(defn- write! [^js vertex-array index values]
   (let [base (* index (count values))]
     (dotimes [offset (count values)]
-      (aset array (+ base offset) (nth values offset)))))
+      (aset vertex-array (+ base offset) (nth values offset)))))
+
+(defn- write-edges!
+  "Writes every edge's ends, radii, colors, width, flow, and dashing into
+  the geometry for the shader."
+  [^js geometry edge-list ends-of pixel-ratio {cycle-color :cycle warning-color :warning plain-color :plain
+                                               missing-end :missing}]
+  (let [array-of (fn [attribute-name] (.-array (.getAttribute geometry attribute-name)))
+        start-array (array-of "edgeStart")
+        end-array (array-of "edgeEnd")
+        radii-array (array-of "endRadii")
+        start-color-array (array-of "startColor")
+        end-color-array (array-of "endColor")
+        width-array (array-of "edgeWidth")
+        flow-array (array-of "flow")
+        dashed-array (array-of "dashed")]
+    (doseq [[edge-index {:keys [from to cyclic? cycle-warning? into-declaration?] :as edge}] (map-indexed vector edge-list)]
+      (let [from-end (ends-of from)
+            to-end (ends-of to)
+            {:keys [alpha width flow]} (edge-look edge)
+            {start-position :position start-radius :radius start-presence :presence start-color :color} (or from-end missing-end)
+            {end-position :position end-radius :radius end-presence :presence end-color :color} (or to-end missing-end)
+            presence (if (and from-end to-end) (min start-presence end-presence) 0)
+            loop-color (cond cyclic? cycle-color cycle-warning? warning-color :else nil)
+            [start-red start-green start-blue] (or loop-color start-color plain-color)]
+        (write! start-array edge-index start-position)
+        (write! end-array edge-index end-position)
+        (write! radii-array edge-index [start-radius end-radius])
+        (write! start-color-array edge-index [start-red start-green start-blue (* alpha presence)])
+        (write! end-color-array edge-index (or loop-color end-color plain-color))
+        (aset width-array edge-index (* width pixel-ratio))
+        (aset flow-array edge-index flow)
+        (aset dashed-array edge-index (if into-declaration? 1.0 0.0))))
+    (doseq [attribute-name (keys per-edge-attributes)]
+      (set! (.-needsUpdate (.getAttribute geometry attribute-name)) true))))
 
 (defn update-edges!
-  "Refreshes every edge each frame. `ends-of` gives an id's {:position
-  :radius :presence :color} or nil; edges fade with their fainter end and
-  take their colors at the ink amount pages follow."
-  [{:keys [material mesh edges]} {:keys [ends-of ink ^js camera viewport-width viewport-height pixel-ratio time motion]}]
+  "Refreshes the edges each frame. `ends-of` gives an id's {:position
+  :radius :presence :color} or nil, and edges fade with their fainter end.
+  They are written again only when they, the pages, or the sky change."
+  [{:keys [material mesh edges written]} {:keys [ends-of ink ^js camera viewport-width viewport-height pixel-ratio
+                                                 motion pages-version] clock :time}]
   (when-let [^js edge-mesh @mesh]
-    (let [^js geometry (.-geometry edge-mesh)
-          array-of (fn [attribute-name] (.-array (.getAttribute geometry attribute-name)))
-          start-array (array-of "edgeStart")
-          end-array (array-of "edgeEnd")
-          radii-array (array-of "endRadii")
-          start-color-array (array-of "startColor")
-          end-color-array (array-of "endColor")
-          width-array (array-of "edgeWidth")
-          flow-array (array-of "flow")
-          dashed-array (array-of "dashed")
-          ^js uniforms (.-uniforms ^js material)
+    (let [^js uniforms (.-uniforms ^js material)
           ^js world (.-matrixWorld camera)
-          cycle-color (palette/blended-rgb :cycle ink)
-          warning-color (palette/blended-rgb :cycle-warning ink)
-          plain-color (palette/blended-rgb :edge ink)
-          missing-end {:position [0 0 0] :radius 0 :presence 0 :color plain-color}]
-      (doseq [[edge-index {:keys [from to cyclic? cycle-warning? into-declaration?] :as edge}] (map-indexed vector @edges)]
-        (let [from-end (ends-of from)
-              to-end (ends-of to)
-              {:keys [alpha width flow]} (edge-look edge)
-              {start-position :position start-radius :radius start-presence :presence start-color :color} (or from-end missing-end)
-              {end-position :position end-radius :radius end-presence :presence end-color :color} (or to-end missing-end)
-              presence (if (and from-end to-end) (min start-presence end-presence) 0)
-              loop-color (cond cyclic? cycle-color cycle-warning? warning-color :else nil)
-              [start-red start-green start-blue] (or loop-color start-color plain-color)]
-          (write! start-array edge-index start-position)
-          (write! end-array edge-index end-position)
-          (write! radii-array edge-index [start-radius end-radius])
-          (write! start-color-array edge-index [start-red start-green start-blue (* alpha presence)])
-          (write! end-color-array edge-index (or loop-color end-color plain-color))
-          (aset width-array edge-index (* width pixel-ratio))
-          (aset flow-array edge-index flow)
-          (aset dashed-array edge-index (if into-declaration? 1.0 0.0))))
-      (doseq [attribute-name (keys per-edge-attributes)]
-        (set! (.-needsUpdate (.getAttribute geometry attribute-name)) true))
+          written-key [@edges edge-mesh pages-version ink pixel-ratio]]
+      (when (not= written-key @written)
+        (reset! written written-key)
+        (let [plain-color (palette/blended-rgb :edge ink)]
+          (write-edges! (.-geometry edge-mesh) @edges ends-of pixel-ratio
+                        {:cycle (palette/blended-rgb :cycle ink)
+                         :warning (palette/blended-rgb :cycle-warning ink)
+                         :plain plain-color
+                         :missing {:position [0 0 0] :radius 0 :presence 0 :color plain-color}})))
       (.set (.-value (.-viewport uniforms)) (* viewport-width pixel-ratio) (* viewport-height pixel-ratio))
       (.setFromMatrixColumn (.-value (.-cameraRight uniforms)) world 0)
       (.setFromMatrixColumn (.-value (.-cameraUp uniforms)) world 1)
-      (set! (.-value (.-time uniforms)) time)
+      (set! (.-value (.-time uniforms)) clock)
       (set! (.-value (.-motion uniforms)) motion))))

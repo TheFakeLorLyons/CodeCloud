@@ -1,11 +1,7 @@
 (ns codecloud.agents.hub
-  "CodeCloud's MCP hub, the HTTP endpoint agents connect to. It serves the
-  cloud's own tools, answered from CodeCloud's analysis and the person's
-  view, and wavescope's views of files and projects from a child process.
-  It keeps the presence, recording what each agent read through the hub,
-  what it announced, the pins it set, and the changes credited to it. The
-  hub knows nothing of VS Code; codecloud.vscode.agents starts it and
-  tells it of changes no person made."
+  "CodeCloud's MCP hub, the HTTP endpoint agents connect to, serving the
+  cloud's tools and wavescope's views and keeping the presence. It knows
+  nothing of VS Code; codecloud.vscode.agents starts it."
   (:require ["fs" :as fs]
             ["path" :as path]
             [clojure.string :as string]
@@ -106,15 +102,15 @@
     (cond
       (not (string? target)) nil
       (not (path/isAbsolute target)) target
-      (and (seq roots) (within? (first roots) target)) (let [relative (path/relative (first roots) target)]
+      (and (seq roots) (within? (first roots) target)) (let [relative (string/replace (path/relative (first roots) target) "\\" "/")]
                                                          (if (string/blank? relative) "the workspace" relative))
       :else target)))
 
 ;; Agents and presence
 
 (defn present-agents
-  "The agents present now, as codecloud.agents.roster/present-agents
-  lists them."
+  "The agents present now, connected or reconnecting, as
+  codecloud.agents.roster/present-agents lists them."
   [{:keys [state]}]
   (if-let [http-server (:http @state)]
     (roster/present-agents (mcp-http/roster-of http-server) (js/Date.now))
@@ -122,6 +118,12 @@
 
 (defn- present-sessions [hub]
   (into #{} (map :session) (present-agents hub)))
+
+(defn- session-statuses
+  "How each present session stands and how many tools it called, by
+  session, as codecloud.agents.presence/summary takes them."
+  [hub]
+  (into {} (map (fn [{:keys [session status calls]}] [session {:status status :calls calls}])) (present-agents hub)))
 
 (defn- agent-of
   "The agent behind session `session-id` as the presence records it, with
@@ -135,9 +137,9 @@
 
 (defn presence-summary
   "Where agents work now, as codecloud.agents.presence/summary gives it,
-  each agent saying as :present? whether it is still connected."
+  with each agent's status, connection, and tool calls."
   [{:keys [state] :as hub}]
-  (presence/summary (:presence @state) (js/Date.now) (present-sessions hub)))
+  (presence/summary (:presence @state) (js/Date.now) (session-statuses hub)))
 
 (defn- revise-presence! [{:keys [state config] :as hub} revise]
   (swap! state update :presence revise)
@@ -383,17 +385,22 @@
                         (mcp/failed-result (task/error-text error)))))))
 
 (defn- note-arrivals!
-  "Logs each agent that arrives or leaves, with the client it uses, and
-  hands the presence on when one did, since it says who is connected."
+  "Logs arrivals and departures, lists arrivals in the presence at once,
+  moves a reconnecting agent to its new session, briefly shows departures as
+  disconnected, and hands on the presence."
   [{:keys [state] :as hub} sessions]
   (let [now (js/Date.now)
         present (into {}
                       (keep (fn [[session-id session]]
                               (when (roster/present? session now) [session-id session])))
                       sessions)
+        statuses (into {} (map (fn [[session-id session]] [session-id (roster/status session now)])) present)
         before (:present @state {})
         arrived (remove #(contains? before (key %)) present)
-        left (remove #(contains? present (key %)) before)]
+        carried-over (into {} (for [[session-id {:keys [supersedes]}] arrived
+                                    old-id supersedes]
+                                [old-id session-id]))
+        left (remove #(or (contains? present (key %)) (contains? carried-over (key %))) before)]
     (doseq [[_session-id {agent-label :name :keys [client client-version protocol-version]}] arrived]
       (log! hub (str agent-label " connected"
                      (when client (str " as " client (when client-version (str " " client-version))))
@@ -401,7 +408,17 @@
     (doseq [[_session-id {agent-label :name}] left]
       (log! hub (str agent-label " left")))
     (swap! state assoc :present present)
-    (when (or (seq arrived) (seq left))
+    (swap! state update :presence
+           (fn [current]
+             (as-> current revised
+               (reduce (fn [so-far [old-id new-id]] (presence/succeeded so-far old-id new-id)) revised carried-over)
+               (reduce (fn [so-far [session-id _session]] (presence/arrived so-far (agent-of hub session-id) now)) revised arrived)
+               (reduce (fn [so-far [session-id _session]] (presence/departed so-far session-id now)) revised left))))
+    (when (seq left)
+      (let [after-showing-milliseconds (+ presence/shown-after-leaving 100)]
+        (js/setTimeout #(expire-presence! hub true) after-showing-milliseconds)))
+    (when (or (seq arrived) (seq left) (not= statuses (:statuses @state)))
+      (swap! state assoc :statuses statuses)
       (expire-presence! hub true))))
 
 ;; Running

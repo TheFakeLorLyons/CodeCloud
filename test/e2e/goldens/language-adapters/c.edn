@@ -1,0 +1,161 @@
+{"README.md"
+ {:language :markdown,
+  :files ["README.md"],
+  :parse-error? false,
+  :definitions [],
+  :requires [],
+  :external []},
+ "include/backrooms/game.h"
+ {:language :c,
+  :files ["include/backrooms/game.h"],
+  :parse-error? false,
+  :definitions [["Escape" :type 1] ["escape" :type 6]],
+  :requires ["include/backrooms/level.h"],
+  :external ["stdbool.h" "stdio.h"]},
+ "include/backrooms/level.h"
+ {:language :c,
+  :files ["include/backrooms/level.h"],
+  :parse-error? false,
+  :definitions
+  [["BACKROOMS_THEMES" :macro 0]
+   ["theme" :type 0]
+   ["Level" :type 3]
+   ["level" :type 11]],
+  :requires ["include/backrooms/maze.h"],
+  :external ["stdbool.h" "stdint.h" "stdio.h"]},
+ "include/backrooms/maze.h"
+ {:language :c,
+  :files ["include/backrooms/maze.h"],
+  :parse-error? false,
+  :definitions
+  [["side" :type 0]
+   ["step" :type 0]
+   ["START_CELL" :value 0]
+   ["NO_CELL" :value 0]
+   ["Maze" :type 1]
+   ["maze" :type 1]
+   ["maze_size" :function 0]
+   ["maze_open_toward" :function 0]],
+  :requires ["include/backrooms/rng.h"],
+  :external ["stdbool.h"]},
+ "include/backrooms/options.h"
+ {:language :c,
+  :files ["include/backrooms/options.h"],
+  :parse-error? false,
+  :definitions [["options" :type 17]],
+  :requires [],
+  :external []},
+ "include/backrooms/rng.h"
+ {:language :c,
+  :files ["include/backrooms/rng.h"],
+  :parse-error? false,
+  :definitions [["Xorshift32" :type 1] ["xorshift32" :type 0]],
+  :requires [],
+  :external ["stdint.h"]},
+ "src/escape.c"
+ {:language :c,
+  :files ["src/escape.c"],
+  :parse-error? false,
+  :definitions [["read_all" :function 0] ["main" :function 0]],
+  :requires
+  ["include/backrooms/game.h"
+   "include/backrooms/options.h"
+   "src/game.c"
+   "src/options.c"],
+  :external ["stdint.h" "stdio.h" "stdlib.h"]},
+ "src/game.c"
+ {:language :c,
+  :files ["src/game.c"],
+  :parse-error? false,
+  :definitions
+  [["walk" :function 0]
+   ["wait_in_place" :function 0]
+   ["MOVES" :value 0]
+   ["move" :type 0]
+   ["move_for" :function 0]
+   ["say" :function 0]
+   ["escape_begin" :function 1]
+   ["distance_between" :function 0]
+   ["stalk" :function 0]
+   ["ending" :type 0]
+   ["ending_of" :function 0]
+   ["print_ending" :function 0]
+   ["escape_play" :function 1]
+   ["escape_draw" :function 2]
+   ["escape_free" :function 1]],
+  :requires ["include/backrooms/game.h"],
+  :external ["stdarg.h" "stdlib.h" "string.h"]},
+ "src/level.c"
+ {:language :c,
+  :files ["src/level.c"],
+  :parse-error? false,
+  :definitions
+  [["AS_THEME" :macro 0]
+   ["THEMES" :value 0]
+   ["THEME_COUNT" :value 0]
+   ["theme_numbered" :function 0]
+   ["level_generate" :function 1]
+   ["level_free" :function 1]
+   ["level_print_banner" :function 1]
+   ["level_print_summary" :function 1]
+   ["glyph" :function 0]
+   ["level_draw" :function 1]],
+  :requires ["include/backrooms/level.h"],
+  :external ["stdlib.h" "string.h"]},
+ "src/maze.c"
+ {:language :c,
+  :files ["src/maze.c"],
+  :parse-error? false,
+  :definitions
+  [["STEPS" :value 0]
+   ["MAX" :macro 0]
+   ["maze_neighbor" :function 0]
+   ["open_passage" :function 0]
+   ["maze_through" :function 0]
+   ["maze_distances" :function 0]
+   ["maze_carve" :function 0]],
+  :requires ["include/backrooms/maze.h"],
+  :external ["stdlib.h" "string.h"]},
+ "src/noclip.c"
+ {:language :c,
+  :files ["src/noclip.c"],
+  :parse-error? false,
+  :definitions [["main" :function 0]],
+  :requires
+  ["include/backrooms/level.h"
+   "include/backrooms/options.h"
+   "src/level.c"
+   "src/options.c"],
+  :external ["stdint.h" "stdio.h" "stdlib.h"]},
+ "src/options.c"
+ {:language :c,
+  :files ["src/options.c"],
+  :parse-error? false,
+  :definitions
+  [["NOTE" :macro 0]
+   ["FIELD_NOTES" :value 0]
+   ["is_escape" :function 0]
+   ["usage_error" :function 0]
+   ["whole_number" :function 0]
+   ["options_parse" :function 2]
+   ["numeric_option" :type 0]],
+  :requires ["include/backrooms/options.h"],
+  :external
+  ["ctype.h"
+   "errno.h"
+   "stdbool.h"
+   "stdint.h"
+   "stdio.h"
+   "stdlib.h"
+   "string.h"]},
+ "src/rng.c"
+ {:language :c,
+  :files ["src/rng.c"],
+  :parse-error? false,
+  :definitions
+  [["GOLDEN" :value 0]
+   ["xorshift32" :function 0]
+   ["xorshift32_next" :function 0]
+   ["xorshift32_below" :function 0]],
+  :requires ["include/backrooms/rng.h"],
+  :external ["assert.h"]}}

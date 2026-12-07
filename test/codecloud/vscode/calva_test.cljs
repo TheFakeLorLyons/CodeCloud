@@ -1,7 +1,8 @@
 (ns codecloud.vscode.calva-test
   "Checks a REPL tab joined to Calva's REPL against a stand-in for
   Calva's extension API, answering as Calva's first API version does."
-  (:require [cljs.test :refer [async deftest is testing]]
+  (:require ["path" :as path]
+            [cljs.test :refer [async deftest is testing]]
             [codecloud.vscode.calva :as calva]
             [codecloud.vscode.stand-ins :as stand-ins :refer [once]]))
 
@@ -10,10 +11,9 @@
    {:replSessionKey "cljs" :replType "cljs" :currentRoutedTarget false}])
 
 (defn- stand-in-api
-  "A stand-in for Calva's API whose sessions are those `sessions`, an
-  atom, holds, answering each evaluation with `answer`, a function of the
-  code and the options' map, and recording every evaluation and listener
-  in `seen`."
+  "A stand-in for Calva's API over the sessions the atom `sessions` holds,
+  answering each evaluation with `answer` of the code and options and
+  recording evaluations and listeners in `seen`."
   [sessions answer seen]
   #js {:repl #js {:listSessions (fn [] (clj->js @sessions))
                   :evaluate (fn [code ^js options]
@@ -87,7 +87,7 @@
           (.then (fn [_]
                    (is (= [[:connected "Calva's REPL, sessions clj and cljs"]] (statuses posted))
                        "the tab joins Calva's REPL for its first evaluation")
-                   (is (= {:code "(+ 1 2)" :ns "app.core" :who "CodeCloud" :session "cljs" :file "/work/src/app/core.cljs" :line 4}
+                   (is (= {:code "(+ 1 2)" :ns "app.core" :who "CodeCloud" :session "cljs" :file (path/join "/work" "src" "app" "core.cljs") :line 4}
                           (first (:evaluations @seen)))
                        "a .cljs file's code goes to the ClojureScript session, marked with its place, under CodeCloud's name")
                    (is (= [{:id "e1" :out "printed\n"} {:id "e1" :value "3" :ns "app.core" :status ["done"]}] (rest @posted)))
@@ -190,7 +190,7 @@
           (.then (fn [{:keys [port requests] :as server}]
                    (reset! started server)
                    (let [^js api (stand-in-api (atom both-sessions)
-                                               (fn [_ _] (js/Promise. (fn [resolve _reject] (reset! running resolve))))
+                                               (fn [_ _] (js/Promise. (fn [fulfill _reject] (reset! running fulfill))))
                                                seen)
                          context (assoc (tab api posted {})
                                         :interrupt-all! (fn []

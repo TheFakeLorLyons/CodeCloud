@@ -1,7 +1,6 @@
 (ns codecloud.presentation.focus
-  "What the person is looking at in the cloud, reported to the host for
-  agents that ask, from the snapshot shown and the lifted page or folder
-  to the caret and selection of the page being edited, the pages on
+  "What the person is looking at, reported to the host for agents: the
+  snapshot, the lifted page or folder, the caret and selection, the pages on
   screen, and the filter.")
 
 (defn report

@@ -1,9 +1,7 @@
 (ns codecloud.io.mcp-http
-  "An MCP server over Streamable HTTP on Node's http module, with one
-  endpoint, a bearer token on every request, sessions named by the
-  Mcp-Session-Id header, and event streams held open while an agent
-  listens. codecloud.agents.mcp decides what each message means; this
-  namespace checks who is asking and moves the bytes."
+  "An MCP server over Streamable HTTP on Node's http module: one endpoint, a
+  bearer token on every request, sessions by Mcp-Session-Id, and held-open
+  event streams. codecloud.agents.mcp decides what messages mean."
   (:require ["crypto" :as crypto]
             ["http" :as http]
             [clojure.string :as string]
@@ -76,9 +74,17 @@
 
 ;; Sessions
 
-(defn- changed! [{:keys [state on-change]}]
+(defn- changed!
+  "Hands the roster on as it changed, and again when the soonest session
+  changes status by itself, as when the grace after an agent's last
+  stream closed runs out, so the agent leaves the list at once."
+  [{:keys [state on-change] :as server}]
+  (js/clearTimeout (:status-timer @state))
   (when on-change
-    (on-change (:roster @state))))
+    (on-change (:roster @state)))
+  (when-let [due (roster/next-change (:roster @state) (now))]
+    (let [margin-milliseconds 50]
+      (swap! state assoc :status-timer (js/setTimeout #(changed! server) (+ due margin-milliseconds))))))
 
 (defn- known-session? [{:keys [state]} session-id]
   (contains? (:roster @state) session-id))
@@ -104,16 +110,16 @@
   BODY_TOO_LARGE once it passes `limit` bytes."
   [^js request limit]
   (js/Promise.
-   (fn [resolve reject]
+   (fn [fulfill reject]
      (let [chunks #js []
            received (atom 0)]
-       (.on request "data" (fn [^js chunk]
+       (.on request "data" (fn [^js body-chunk]
                              (when (<= @received limit)
-                               (swap! received + (.-length chunk))
+                               (swap! received + (.-length body-chunk))
                                (if (> @received limit)
                                  (reject (js/Object.assign (js/Error. "Body too large") #js {:code "BODY_TOO_LARGE"}))
-                                 (.push chunks chunk)))))
-       (.on request "end" #(resolve (.toString (js/Buffer.concat chunks) "utf8")))
+                                 (.push chunks body-chunk)))))
+       (.on request "end" #(fulfill (.toString (js/Buffer.concat chunks) "utf8")))
        (.on request "error" reject)))))
 
 (defn- parse-json [text]
@@ -134,11 +140,15 @@
   "Records what one routed message did to its session and returns a
   promise of its response, or nil when it needs none."
   [{:keys [state] :as server} session-id {:keys [reply call opened]}]
-  (let [moment (now)]
+  (let [moment (now)
+        first-call? (and call (zero? (get-in @state [:roster session-id :calls] 0)))]
     (cond
       opened (swap! state update :roster roster/opened session-id (:client opened) (:version opened) moment)
       call (swap! state update :roster roster/called session-id moment)
       :else (swap! state update :roster roster/seen session-id moment))
+    ;; An agent that never listens counts as connected from its first call.
+    (when first-call?
+      (changed! server))
     (cond
       call (answer-call server session-id call)
       reply (task/resolved reply)
@@ -259,7 +269,7 @@
   minute."
   [{:keys [address port token endpoint describe run-tool on-change]}]
   (js/Promise.
-   (fn [resolve reject]
+   (fn [fulfill reject]
      (let [state (atom {:token token :roster {} :streams {}})
            server {:state state
                    :endpoint endpoint
@@ -282,7 +292,7 @@
                                                  (swap! state update :roster roster/forgotten (now))
                                                  (changed! server))
                                                roster-review-milliseconds)]
-                    (resolve (assoc server
+                    (fulfill (assoc server
                                     :http http-server
                                     :review review
                                     :address address
@@ -303,10 +313,11 @@
   closed."
   [{:keys [state ^js http review] :as server}]
   (js/clearInterval review)
+  (js/clearTimeout (:status-timer @state))
   (doseq [session-id (keys (:streams @state))]
     (end-streams! server session-id))
   (js/Promise.
-   (fn [resolve _reject]
-     (.close http (fn [_error] (resolve nil)))
+   (fn [fulfill _reject]
+     (.close http (fn [_error] (fulfill nil)))
      (when (.-closeAllConnections http)
        (.closeAllConnections http)))))

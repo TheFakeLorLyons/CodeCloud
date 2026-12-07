@@ -6,7 +6,7 @@
 (defn- facts-of
   "Facts for a file set, each file in the language its extension names,
   with the one importing file given its import."
-  [paths importing-path import]
+  [paths importing-path import-entry]
   (for [path paths]
     {:path path
      :unit-id path
@@ -20,16 +20,22 @@
                  #"\.clj$" :clojure
                  :shell)
      :requirements []
-     :imports (if (= path importing-path) [(assoc import :line 1 :binds [])] [])}))
+     :imports (if (= path importing-path) [(assoc import-entry :line 1 :binds [])] [])}))
 
 (defn- resolved-target
   "The target the import of `importing-path` reaches among `paths`, or
   [:external specifier] when it reaches none."
-  ([paths importing-path import] (resolved-target paths importing-path import []))
-  ([paths importing-path import manifest-facts]
-   (let [resolved (resolution/resolve-imports (facts-of paths importing-path import) manifest-facts)
+  ([paths importing-path import-entry] (resolved-target paths importing-path import-entry []))
+  ([paths importing-path import-entry manifest-facts]
+   (let [resolved (resolution/resolve-imports (facts-of paths importing-path import-entry) manifest-facts)
          requirement (first (:requirements (first (filter #(= importing-path (:path %)) resolved))))]
      (if (:external? requirement) [:external (:target requirement)] (:target requirement)))))
+
+(deftest an-unknown-resolver-fails-loudly
+  (is (thrown-with-msg? #?(:clj Exception :cljs ExceptionInfo) #"No resolver named :nonsense"
+                        (resolution/resolve-imports
+                         (facts-of ["src/a.py" "src/b.py"] "src/a.py" {:specifier "b" :kind :import :resolver :nonsense})
+                         []))))
 
 (deftest joins-paths
   (is (= "a/c.js" (resolution/joined "a/b" "../c.js")))

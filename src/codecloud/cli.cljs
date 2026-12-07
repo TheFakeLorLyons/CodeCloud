@@ -2,6 +2,7 @@
   "Command-line entry point, which analyzes a folder without an editor and
   writes the data files the browser harness draws."
   (:require ["path" :as path]
+            [cljs.reader :as reader]
             [clojure.string :as string]
             [codecloud.counting :refer [counted]]
             [codecloud.io.analyzer :as analyzer]
@@ -22,6 +23,9 @@
     ""
     "Options:"
     "  --history <count>   commits to include in a bundle (default 0)"
+    "  --languages <file>  an EDN list of further languages to read as pages, each"
+    "                      {:id :label :extensions :file-names :line-comment}, as"
+    "                      VS Code's extensions declare them"
     "  --out <file>        where bundle writes (default dev/data/<folder name>.edn)"
     "  --top <count>       namespaces summary lists (default 15)"]))
 
@@ -31,6 +35,7 @@
     (if-let [argument (first remaining)]
       (case argument
         "--history" (recur (nnext remaining) (assoc options :history (js/parseInt (second remaining) 10)))
+        "--languages" (recur (nnext remaining) (assoc options :languages (second remaining)))
         "--out" (recur (nnext remaining) (assoc options :out (second remaining)))
         "--top" (recur (nnext remaining) (assoc options :top (js/parseInt (second remaining) 10)))
         (recur (next remaining)
@@ -58,12 +63,13 @@
                   (counted (:cycles totals) "cyclic dependency" "cyclic dependencies") ", "
                   (counted (:cycle-warnings totals 0) "cyclic import" "cyclic imports") ", "
                   (counted (:parse-errors totals) "parse error" "parse errors") "."))
-    (when (> (count (:languages totals)) 1)
-      (println (str "Languages: "
-                    (string/join ", " (map (fn [[language-id page-count]]
-                                             (str (:label (catalog/language language-id)) " " page-count))
-                                           (sort-by (comp - val) (:languages totals))))
-                    ".")))
+    (let [{file-types true languages false} (group-by (comp catalog/file-type? key) (sort-by (comp - val) (:languages totals)))
+          listed (fn [kinds]
+                   (string/join ", " (map (fn [[kind-id page-count]] (str (:label (catalog/language kind-id)) " " page-count)) kinds)))]
+      (when (> (count languages) 1)
+        (println (str "Languages: " (listed languages) ".")))
+      (when (seq file-types)
+        (println (str "File types: " (listed file-types) "."))))
     (println)
     (println "Most important pages")
     (doseq [{namespace-name :name :keys [importance metrics]} ranked]
@@ -115,14 +121,16 @@
 
 (defn- bundle-of
   "Resolves to what the browser harness draws, the working tree's snapshot
-  and sources with up to `history` commits and their snapshots."
-  [project-analyzer configuration folder-name history working-snapshot]
+  and sources with up to `history` commits and their snapshots, and the
+  further `languages` it read."
+  [project-analyzer configuration folder-name history languages working-snapshot]
   (task/then (task/all [(all-sources project-analyzer configuration working-snapshot)
                         (analyzer/history project-analyzer configuration history)])
              (fn [[sources commits]]
                (task/then (commit-snapshots project-analyzer configuration commits)
                           (fn [snapshots-by-sha]
                             {:root-name folder-name
+                             :editor-languages languages
                              :views (:views configuration)
                              :color-layers (config/color-layer-specs configuration)
                              :snapshot working-snapshot
@@ -130,12 +138,26 @@
                              :commits commits
                              :commit-snapshots snapshots-by-sha})))))
 
-(defn- write-bundle! [project-analyzer configuration folder-name {:keys [history out]} working-snapshot]
+(defn- write-bundle! [project-analyzer configuration folder-name {:keys [history out]} languages working-snapshot]
   (let [out-path (or out (path/join "dev" "data" (str folder-name ".edn")))]
-    (task/then (bundle-of project-analyzer configuration folder-name history working-snapshot)
+    (task/then (bundle-of project-analyzer configuration folder-name history languages working-snapshot)
                (fn [bundle]
                  (task/then (files/write-text out-path (pr-str bundle))
                             (fn [_] (println "Wrote" out-path "with" (count (:commits bundle)) "commits")))))))
+
+(defn- learned-languages
+  "Resolves to the languages the EDN file at `file-path` lists, learned by
+  the catalog, or to nil without a file."
+  [file-path]
+  (if file-path
+    (task/then (files/read-text file-path)
+               (fn [text]
+                 (when-not text
+                   (throw (js/Error. (str "No languages file at " file-path))))
+                 (let [languages (vec (reader/read-string text))]
+                   (catalog/learn-editor-languages! languages)
+                   languages)))
+    (task/resolved nil)))
 
 (defn main [& arguments]
   (let [{:keys [command folder top] :as options} (parse-arguments arguments)]
@@ -144,21 +166,23 @@
           (set! (.-exitCode js/process) 2))
       (let [root-directory (path/resolve folder)
             folder-name (path/basename root-directory)
-            ;; The grammars sit beside this bundle in dist/.
+            ;; The grammars and the analysis threads' script sit beside this bundle in dist/.
             project-analyzer (analyzer/create-analyzer {:root-directory root-directory
-                                                        :grammar-directory js/__dirname})
+                                                        :bundle-directory js/__dirname})
             cloud-file-path (files/absolute-path root-directory config/cloud-file-name)
             started-at (js/Date.now)]
-        (-> (files/read-text cloud-file-path)
-            (task/then #(analyzer/read-configuration project-analyzer %))
+        (-> (task/all [(learned-languages (:languages options)) (files/read-text cloud-file-path)])
+            (task/then (fn [[languages cloud-text]]
+                         (task/then (analyzer/read-configuration project-analyzer cloud-text)
+                                    #(assoc % :languages languages))))
             (task/then
-             (fn [{:keys [config problems]}]
+             (fn [{:keys [config problems languages]}]
                (task/then (analyzer/analyze-working-tree project-analyzer config {})
                           (fn [{:keys [snapshot notices]}]
                             (println (str "Analysis took " (- (js/Date.now) started-at) " ms"))
                             (if (= "summary" command)
                               (print-summary snapshot top notices problems)
-                              (write-bundle! project-analyzer config folder-name options snapshot))))))
+                              (write-bundle! project-analyzer config folder-name options languages snapshot))))))
             (task/recover (fn [error]
                             (println "CodeCloud failed:" (task/error-text error))
                             (set! (.-exitCode js/process) 1))))))))

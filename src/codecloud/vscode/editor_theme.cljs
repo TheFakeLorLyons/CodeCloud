@@ -4,7 +4,9 @@
   (:require [codecloud.io.task :as task]
             [codecloud.io.theme-files :as theme-files]
             [codecloud.presentation.code-colors :as code-colors]
-            [codecloud.vscode.api :as api]))
+            [codecloud.vscode.api.configuration :as configuration]
+            [codecloud.vscode.api.extensions :as vscode-extensions]
+            [codecloud.vscode.api.theme :as theme]))
 
 (def ^:private ui-theme-kinds
   "The kind of theme each base of a theme contribution makes."
@@ -23,16 +25,16 @@
   it is of the kind shown, else the preferred theme of that kind, or nil
   when no installed extension contributes either."
   []
-  (let [themes (api/theme-contributions)
+  (let [themes (vscode-extensions/theme-contributions)
         named (fn [theme-id]
                 (when (string? theme-id)
                   (or (some #(when (= theme-id (:id %)) %) themes)
                       (some #(when (= theme-id (:label %)) %) themes))))
-        shown-kind (api/theme-kind-name)
-        chosen (named (api/setting "workbench" "colorTheme" nil))]
+        shown-kind (theme/theme-kind-name)
+        chosen (named (configuration/setting "workbench" "colorTheme" nil))]
     (if (and chosen (= shown-kind (get ui-theme-kinds (:ui-theme chosen))))
       chosen
-      (or (named (api/setting "workbench" (get preferred-theme-settings shown-kind) nil))
+      (or (named (configuration/setting "workbench" (get preferred-theme-settings shown-kind) nil))
           chosen))))
 
 (defn read-code-colors
@@ -49,12 +51,12 @@
                                     (code-colors/theme-colors
                                      {:theme-id (or id label)
                                       :dark? (contains? #{:dark :high-contrast}
-                                                        (get ui-theme-kinds ui-theme (api/theme-kind-name)))
+                                                        (get ui-theme-kinds ui-theme (theme/theme-kind-name)))
                                       :colors colors
                                       :token-colors token-colors
-                                      :token-customizations (api/data-setting "editor" "tokenColorCustomizations")
-                                      :color-customizations (api/data-setting "workbench" "colorCustomizations")
-                                      :bracket-pairs? (true? (api/editor-setting language-id
-                                                                                 "bracketPairColorization.enabled"
-                                                                                 true))})))))))
+                                      :token-customizations (configuration/data-setting "editor" "tokenColorCustomizations")
+                                      :color-customizations (configuration/data-setting "workbench" "colorCustomizations")
+                                      :bracket-pairs? (true? (theme/editor-setting language-id
+                                                                                   "bracketPairColorization.enabled"
+                                                                                   true))})))))))
       (task/recover (fn [_error] nil))))

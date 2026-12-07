@@ -1,8 +1,4 @@
 (ns codecloud.presentation.presence-state-test
-  "Checks how the cloud shows where agents work, finding pages for paths,
-  noticing changes to open files, flying after the agent followed,
-  listing the Coworkers pane's activity, fading, and counting the changed
-  lines on each page."
   (:require [clojure.test :refer [deftest is]]
             [codecloud.presentation.presence-state :as presence-state]))
 
@@ -40,15 +36,97 @@
     (is (nil? (:following (presence-state/received following {:agents [claude] :pins []})))
         "an agent gone from the presence is followed no longer")))
 
+(deftest the-cloud-waits-for-the-next-agent-to-connect
+  (let [connected (presence-state/received presence-state/initial {:agents [(assoc claude :since minute)] :pins []})
+        waiting (presence-state/awaiting connected nil)
+        newcomer (assoc opencode :id "session-3" :since (* 2 minute) :place nil :doing nil)]
+    (is (= ["session-1"] (map :id (presence-state/connected-agents connected))))
+    (is (= {:number 1 :agent nil :known #{"session-1"}} (:awaiting waiting)))
+    (is (= waiting (presence-state/received waiting {:agents [(assoc claude :since minute)] :pins []}))
+        "an agent known before the wait began is not the one awaited")
+    (let [arrived (presence-state/received waiting {:agents [newcomer (assoc claude :since minute)] :pins []})]
+      (is (= "session-3" (:following arrived)) "the next agent to connect is followed before it reads anything")
+      (is (nil? (:awaiting arrived))))
+    (is (nil? (:following (presence-state/received waiting {:agents [(assoc newcomer :present? false)] :pins []})))
+        "an agent gone already is not followed")
+    (is (= [nil nil] ((juxt :following :awaiting) (presence-state/stopped (assoc waiting :following "session-1")))))
+    (is (empty? (presence-state/connected-agents {:agents [(assoc claude :parent "session-9") (assoc opencode :id "an-agent")]}))
+        "subagents and the agent CodeCloud could not name are not offered")))
+
+(deftest each-agent-stands-one-way
+  (let [now (* 10 minute)
+        fresh {:id "session-1" :name "Claude Code" :connection :connected :calls 0 :reads [] :changes []
+               :subagents-active 0 :subagents-created 0}
+        working (assoc fresh :calls 3 :active-at (- now 5000) :doing "reading core.clj")]
+    (is (= :ready (presence-state/agent-status fresh now)))
+    (is (= "Connected and ready, with no task taken yet" (presence-state/status-words fresh :ready)))
+    (is (= :working (presence-state/agent-status working now)))
+    (is (= "Working: reading core.clj" (presence-state/status-words working :working)))
+    (is (= :idle (presence-state/agent-status working (+ now minute))) "a minute without work is idle")
+    (is (= :idle (presence-state/agent-status (assoc fresh :calls 1) now)) "an agent that called a tool has taken work")
+    (is (= :reconnecting (presence-state/agent-status (assoc working :connection :reconnecting) now)))
+    (is (= :disconnected (presence-state/agent-status (assoc working :connection :disconnected) now)))
+    (is (= "Subagents: none at work, none created yet" (presence-state/subagent-words fresh :full)))
+    (is (= "Subagents: 1 at work, 3 created"
+           (presence-state/subagent-words (assoc fresh :subagents-active 1 :subagents-created 3) :full)))
+    (is (= "Subagents report only at Full reporting" (presence-state/subagent-words fresh :agents)))
+    (let [presence {:agents [fresh (assoc working :id "session-2" :connection :reconnecting)
+                             (assoc fresh :id "session-3" :connection :departed)
+                             (assoc fresh :id "session-1/explorer" :parent "session-1")]}]
+      (is (= ["session-1"] (map :id (presence-state/connected-agents presence)))
+          "the badge and the pane count connected agents alone, so they agree")
+      (is (= "1 agent connected" (presence-state/connected-words presence)))
+      (is (= "No agent connected" (presence-state/connected-words {:agents []})))
+      (is (= ["session-1" "session-2" "session-1/explorer"] (map :id (presence-state/listed-agents presence)))
+          "an agent that left a while ago leaves the list"))))
+
+(deftest an-agent-started-in-a-terminal-is-followed-once-it-connects
+  (let [connected (presence-state/received presence-state/initial {:agents [(assoc opencode :since minute)] :pins []})
+        launched (presence-state/launched connected "Claude Code" (* 2 minute))
+        fresh-claude (assoc claude :id "session-4" :name "Claude Code 2" :since (+ (* 2 minute) 600) :place nil :doing nil)
+        stray (assoc opencode :id "session-5" :since (+ (* 2 minute) 300))]
+    (is (= {:number 1 :agent "Claude Code" :known #{"session-2"}} (:awaiting launched)))
+    (is (= "session-4" (:following (presence-state/received launched {:agents [stray fresh-claude (assoc opencode :since minute)] :pins []})))
+        "the agent the command started comes first, by its name")
+    (is (= "session-5" (:following (presence-state/received launched {:agents [stray (assoc opencode :since minute)] :pins []})))
+        "another newcomer will do when none has that name")
+    (let [already (presence-state/received presence-state/initial {:agents [fresh-claude] :pins []})]
+      (is (= ["session-4" nil] ((juxt :following :awaiting) (presence-state/launched already "Claude Code" (* 2 minute))))
+          "an agent that connected just before the report came is followed at once")
+      (is (= "Claude Code" (get-in (presence-state/launched already "Claude Code" (* 9 minute)) [:awaiting :agent]))
+          "one that connected long before is not the one started"))))
+
+(deftest the-chip-says-whom-the-cloud-follows-or-awaits
+  (let [following #(assoc presence-state/initial :agents [%] :following "session-1")]
+    (is (= "Following Claude Code, reading core.clj around line 5" (presence-state/chip-words (following claude))))
+    (is (= "Following Claude Code, connected and yet to read a file"
+           (presence-state/chip-words (following (assoc claude :place nil :doing nil)))))
+    (is (= "Following Claude Code" (presence-state/chip-words (following (assoc claude :doing nil)))))
+    (is (= "Following Claude Code, reconnecting" (presence-state/chip-words (following (assoc claude :connection :reconnecting)))))
+    (is (= "Following Claude Code, disconnected" (presence-state/chip-words (following (assoc claude :connection :disconnected))))
+        "an agent that left is still followed, should it come back")
+    (is (= "Waiting for Claude Code to connect" (presence-state/chip-words (presence-state/awaiting presence-state/initial "Claude Code"))))
+    (is (= "Waiting for an agent to connect" (presence-state/chip-words (presence-state/awaiting presence-state/initial nil))))
+    (let [overdue (assoc-in (presence-state/awaiting presence-state/initial nil) [:awaiting :overdue?] true)]
+      (is (= "No agent has connected to CodeCloud's hub" (presence-state/chip-words overdue)))
+      (is (= "Claude Code has not connected to CodeCloud's hub"
+             (presence-state/chip-words (assoc-in overdue [:awaiting :agent] "Claude Code"))))
+      (is (presence-state/overdue? overdue))
+      (is (not (presence-state/overdue? (assoc overdue :following "session-1")))))
+    (is (nil? (presence-state/chip-words presence-state/initial)))))
+
 (deftest changes-to-open-files-raise-notices
-  (let [[first-notices first-latest] (presence-state/change-notices [opencode] #{"src/app/db.clj"} nil)]
+  (let [[first-notices first-latest] (presence-state/change-notices [opencode] #{"src/app/db.clj"} #{} nil)]
     (is (= [] first-notices) "a view opening late raises nothing for changes made before")
     (is (= (* 3 minute) first-latest))
     (let [later (update opencode :changes conj {:path "src/app/db.clj" :start 9 :end 9 :added 1 :removed 1 :at (* 4 minute)})
-          [notices latest] (presence-state/change-notices [later claude] #{"src/app/db.clj"} first-latest)]
+          [notices latest] (presence-state/change-notices [later claude] #{"src/app/db.clj"} #{} first-latest)]
       (is (= ["opencode changed src/app/db.clj, which is open here."] notices))
-      (is (= (* 4 minute) latest)))
-    (is (= [] (first (presence-state/change-notices [opencode] #{"src/app/core.clj"} 0)))
+      (is (= (* 4 minute) latest))
+      (is (= ["opencode changed src/app/db.clj on disk while edits made here are unsaved. Saving them, VS Code asks whether to overwrite the agent's change."]
+             (first (presence-state/change-notices [later claude] #{"src/app/db.clj"} #{"src/app/db.clj"} first-latest)))
+          "a change under unsaved edits says what saving them will do"))
+    (is (= [] (first (presence-state/change-notices [opencode] #{"src/app/core.clj"} #{} 0)))
         "a change to a file not open here raises nothing")))
 
 (deftest the-camera-keeps-up-with-the-agent-followed

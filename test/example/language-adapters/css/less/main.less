@@ -1,0 +1,55 @@
+// The Backrooms' look in Less: the same palette, levels, and glyphs, with
+// guarded, recursive mixins where Sass has loops.
+@import "palette";
+@import (reference) "mixins.less";
+
+@calm: ~"(prefers-reduced-motion: reduce)";
+
+@property --dread {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+.map {
+  display: grid;
+  grid-template-columns: repeat(var(--columns, 17), 1ch);
+  container: map / inline-size;
+  font-family: @map-font;
+}
+
+.level {
+  .panel();
+  background: @light;
+  color: @ink;
+  animation: flicker 6s steps(1) infinite;
+  transition: --dread 2s;
+  box-shadow: inset 0 0 calc(var(--dread) * 3rem) #000;
+  .levels(length(@level-names));
+
+  &:has(.cell--smiler:hover) {
+    --dread: 1;
+  }
+
+  @media @{calm} {
+    animation: none;
+  }
+}
+
+@keyframes flicker {
+  92% { filter: brightness(1); }
+  94% { filter: brightness(0.75); }
+  96% { filter: brightness(0.9); }
+}
+
+.shrinking(3);
+
+.cell {
+  .glyph(var(--floor-glyph); var(--floor));
+
+  &--wall { .glyph(var(--wall-glyph); var(--wall)); }
+  &--player { .glyph("@"; @ink; { font-weight: bold; }); }
+  &--smiler { .glyph("S"; @smiler; { text-shadow: 0 0 0.4em currentColor; }); }
+  &--exit { .glyph("E"); }
+  &--water { .glyph("~"; @water); }
+}

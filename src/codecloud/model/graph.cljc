@@ -1,11 +1,11 @@
 (ns codecloud.model.graph
-  "The page graph, with a node for each unit, be it a namespace, script,
-  or file, and an edge for each internal dependency. An edge's :kind is
-  :load, :alias, :implicit, or the import's own kind, and edges between
-  language families are :cross-language?."
+  "The page graph: a node for each namespace, script, or file, and an edge
+  for each internal dependency, its :kind :load, :alias, :implicit, or the
+  import's kind, :cross-language? between families."
   (:require [clojure.string :as string]
             [codecloud.collections :as collections]
             [codecloud.languages.catalog :as catalog]
+            [codecloud.model.ns-form :as ns-form]
             [codecloud.model.restriction :as restriction]))
 
 (defn node-id
@@ -40,14 +40,14 @@
                              ordered-facts))]
     {:id id
      :name (or namespace-name id)
-     :language (:language primary :clojure)
+     :language (:language primary :plain)
      :kind (cond
              namespace-name :namespace
-             (= :clojure (:language primary :clojure)) :script
+             (= :clojure (:language primary)) :script
              :else :module)
      :doc (some :doc ordered-facts)
-     :files (mapv #(select-keys % [:path :language :dialect :line-count :longest-line :content-key :parse-error
-                                   :file-role :companion :ignored?])
+     :files (mapv #(select-keys % [:path :language :dialect :line-count :longest-line :wrapped-lines :content-key
+                                   :parse-error :file-role :companion :ignored?])
                   ordered-facts)
      :line-count (reduce + (map :line-count ordered-facts))
      :method-count (reduce + (map #(:method-count % 0) ordered-facts))
@@ -141,8 +141,8 @@
                     (seq uses) (assoc :uses uses)))))
          (map (fn [{:keys [from to] :as edge}]
                 (cond-> edge
-                  (not= (catalog/language-family (get-in nodes-by-id [from :language]))
-                        (catalog/language-family (get-in nodes-by-id [to :language])))
+                  (not= (catalog/loading (get-in nodes-by-id [from :language]))
+                        (catalog/loading (get-in nodes-by-id [to :language])))
                   (assoc :cross-language? true))))
          (sort (fn [edge other]
                  (let [by-source (compare (:from edge) (:from other))]
@@ -161,9 +161,19 @@
           {}
           resolved-by-id))
 
+(defn- names-reached
+  "How a Clojure node names other namespaces' definitions, from its
+  requirements: {:aliases {alias namespace} :refers {name qualified-name}
+  :refer-all [namespace]}."
+  [requirements]
+  {:aliases (ns-form/alias-table requirements)
+   :refers (ns-form/refer-table requirements)
+   :refer-all (into [] (comp (filter :refer-all?) (map :target) (distinct)) requirements)})
+
 (defn- finish-node
   "`node` with what only the whole graph can tell, its neighbors, its
-  outside requires, and the uses of it and of each of its definitions."
+  outside requires, and the uses of it and of each of its definitions. A
+  Clojure node also keeps the names its requirements reach."
   [{:keys [id] :as node} {:keys [incoming outgoing inbound nodes-by-id]}]
   (let [from-elsewhere (remove #(= id (:from %)) incoming)
         own-inbound (get inbound id)
@@ -178,6 +188,7 @@
                                              (comp (map :target) (remove #(contains? nodes-by-id %)))
                                              (:requirements node)))
                :inbound-references (restriction/inbound-references id incoming))
+        (cond-> (= :clojure (:language node)) (merge (names-reached (:requirements node))))
         (update :definitions #(mapv count-uses %))
         (dissoc :references :local-references :unresolved :requirements :resolved-references))))
 

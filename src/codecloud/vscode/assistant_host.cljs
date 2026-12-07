@@ -1,9 +1,7 @@
 (ns codecloud.vscode.assistant-host
-  "CodeCloud's assistant inside VS Code. The providers the person added
-  keep their keys in VS Code's secret storage, pickers set them and the
-  model chosen, and each cloud's conversation runs through the agent
-  hub's tools as one more agent, posted to the cloud's view as it
-  streams."
+  "CodeCloud's assistant inside VS Code: providers with keys in secret
+  storage, pickers for them and the model, and each cloud's conversation run
+  through the hub's tools as one more agent, streamed to the view."
   (:require [clojure.string :as string]
             [codecloud.agents.hub :as hub]
             [codecloud.agents.tools :as tools]
@@ -13,7 +11,9 @@
             [codecloud.io.mcp-client :as mcp-client]
             [codecloud.io.task :as task]
             [codecloud.protocol :as protocol]
-            [codecloud.vscode.api :as api]
+            [codecloud.vscode.api.configuration :as configuration]
+            [codecloud.vscode.api.prompts :as prompts]
+            [codecloud.vscode.api.secret-store :as secret-store]
             [codecloud.vscode.settings :as settings]))
 
 (declare choose-model!)
@@ -32,13 +32,13 @@
   each {:id :kind :label :base-url}, and the model chosen, {:provider-id
   :model}, as `global-state` remembers them for every workspace."
   [global-state]
-  (atom {:providers (vec (or (api/remembered global-state providers-key) []))
-         :choice (api/remembered global-state choice-key)}))
+  (atom {:providers (vec (or (configuration/remembered global-state providers-key) []))
+         :choice (configuration/remembered global-state choice-key)}))
 
 (defn- save! [{:keys [global-state assistant-settings]} change]
   (let [{:keys [providers choice]} (swap! assistant-settings change)]
-    (task/all [(api/remember! global-state providers-key providers)
-               (api/remember! global-state choice-key choice)])))
+    (task/all [(configuration/remember! global-state providers-key providers)
+               (configuration/remember! global-state choice-key choice)])))
 
 (defn- chosen [{:keys [assistant-settings]}]
   (let [{:keys [providers choice]} @assistant-settings
@@ -57,12 +57,12 @@
 
 (defn- choose! [host provider model-id]
   (task/then (save! host #(assoc % :choice {:provider-id (:id provider) :model model-id}))
-             (fn [_] (api/status-message! (str "The assistant uses " model-id " from " (:label provider) ".") 4000))))
+             (fn [_] (prompts/status-message! (str "The assistant uses " model-id " from " (:label provider) ".") 4000))))
 
 (defn- type-model! [host provider]
-  (task/then (api/input-box {:title (str "A model from " (:label provider))
-                             :prompt "The model's name, as the provider knows it"
-                             :validate #(when (string/blank? %) "Type the model's name.")})
+  (task/then (prompts/input-box {:title (str "A model from " (:label provider))
+                                 :prompt "The model's name, as the provider knows it"
+                                 :validate #(when (string/blank? %) "Type the model's name.")})
              (fn [model-id]
                (when (seq model-id) (choose! host provider (string/trim model-id))))))
 
@@ -87,10 +87,10 @@
   [preset]
   (if (= :none (:key preset))
     (task/resolved "")
-    (api/input-box {:title (str (:label preset) " API key")
-                    :prompt "VS Code's secret storage keeps the key, out of the settings and the repository."
-                    :password? true
-                    :validate (when (= :required (:key preset)) #(when (string/blank? %) "This provider needs a key."))})))
+    (prompts/input-box {:title (str (:label preset) " API key")
+                        :prompt "VS Code's secret storage keeps the key, out of the settings and the repository."
+                        :password? true
+                        :validate (when (= :required (:key preset)) #(when (string/blank? %) "This provider needs a key."))})))
 
 (defn- add-provider!
   "Adds a provider picked from the presets, asking for an address where
@@ -98,23 +98,23 @@
   offers the models."
   [{:keys [secrets assistant-settings] :as host}]
   (task/then
-   (api/choose "Add a provider for the assistant" "Choose a provider"
-               (for [{key-need :key :keys [label base-url] :as preset} providers/presets]
-                 {:label label
-                  :description (or base-url "Its address next")
-                  :detail (case key-need
-                            :required "Needs an API key"
-                            :optional "Takes an API key when the server asks for one"
-                            "Needs no key")
-                  :value preset}))
+   (prompts/choose "Add a provider for the assistant" "Choose a provider"
+                   (for [{key-need :key :keys [label base-url] :as preset} providers/presets]
+                     {:label label
+                      :description (or base-url "Its address next")
+                      :detail (case key-need
+                                :required "Needs an API key"
+                                :optional "Takes an API key when the server asks for one"
+                                "Needs no key")
+                      :value preset}))
    (fn [preset]
      (when preset
        (task/then
         (if (:base-url preset)
           (task/resolved (:base-url preset))
-          (api/input-box {:title (:label preset)
-                          :prompt "The server's address, up to the API's version, as http://localhost:8080/v1"
-                          :validate address-problem}))
+          (prompts/input-box {:title (:label preset)
+                              :prompt "The server's address, up to the API's version, as http://localhost:8080/v1"
+                              :validate address-problem}))
         (fn [base-url]
           (when (seq base-url)
             (task/then
@@ -127,18 +127,18 @@
                                  :base-url (string/trim base-url)}]
                    (-> (if (string/blank? api-key)
                          (task/resolved nil)
-                         (api/store-secret! secrets (key-name (:id provider)) (string/trim api-key)))
+                         (secret-store/store-secret! secrets (key-name (:id provider)) (string/trim api-key)))
                        (task/then (fn [_] (save! host #(update % :providers conj provider))))
                        (task/then (fn [_] (choose-model! host)))))))))))))))
 
 (defn- remove-provider! [{:keys [secrets assistant-settings] :as host}]
   (task/then
-   (api/choose "Remove a provider" "Choose the provider to remove"
-               (for [{:keys [label base-url] :as provider} (:providers @assistant-settings)]
-                 {:label label :description base-url :value provider}))
+   (prompts/choose "Remove a provider" "Choose the provider to remove"
+                   (for [{:keys [label base-url] :as provider} (:providers @assistant-settings)]
+                     {:label label :description base-url :value provider}))
    (fn [provider]
      (when provider
-       (-> (api/delete-secret! secrets (key-name (:id provider)))
+       (-> (secret-store/delete-secret! secrets (key-name (:id provider)))
            (task/recover (fn [_error] nil))
            (task/then (fn [_]
                         (save! host (fn [settings]
@@ -153,7 +153,7 @@
   (let [{:keys [providers choice]} @assistant-settings]
     (task/then
      (task/all (for [provider providers]
-                 (-> (api/secret secrets (key-name (:id provider)))
+                 (-> (secret-store/secret secrets (key-name (:id provider)))
                      (task/then (fn [api-key] (runner/list-models! provider api-key)))
                      (task/then (fn [models] {:provider provider :models models}))
                      (task/recover (fn [error] {:provider provider :models [] :problem (task/error-text error)})))))
@@ -184,7 +184,7 @@
   [{:keys [assistant-settings] :as host}]
   (if (empty? (:providers @assistant-settings))
     (add-provider! host)
-    (task/then (api/choose-from "The assistant's model" "Choose a model, or add a provider" (model-items host))
+    (task/then (prompts/choose-from "The assistant's model" "Choose a model, or add a provider" (model-items host))
                (fn [[action provider model-id]]
                  (case action
                    :model (choose! host provider model-id)
@@ -296,7 +296,7 @@
         (swap! held conversation/asked question)
         (swap! chat assoc :run run-id :controller controller :stopped? false)
         (announce! context)
-        (-> (task/all [(api/secret (:secrets host) (key-name (:id provider)))
+        (-> (task/all [(secret-store/secret (:secrets host) (key-name (:id provider)))
                        (task/recover (hub-client! context (str "Assistant (" model ")"))
                                      (fn [error] {:problem (task/error-text error)}))])
             (task/then

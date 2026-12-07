@@ -61,7 +61,7 @@
         (dom/set-text! tag (tag-text result))
         (when (not= class-name (.-className tag))
           (set! (.-className tag) class-name))
-        (set! (.-transform style) (str "translate(" (js/Math.round x) "px, " (js/Math.round y) "px) translateY(-50%)"))
+        (set! (.-transform style) (str (dom/translation x y) " translateY(-50%)"))
         (set! (.-fontSize style) (str font-pixels "px"))
         (set! (.-maxWidth style) (str (js/Math.round (max (* 8 font-pixels) room)) "px"))
         (set! (.-opacity style) (str (:opacity page-object 1)))

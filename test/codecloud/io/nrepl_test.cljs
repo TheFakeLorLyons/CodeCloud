@@ -23,8 +23,8 @@
   "The values `chunks` decode to, one after another, and the decoder
   left."
   [chunks]
-  (reduce (fn [[values decoder] chunk]
-            (let [[more next-decoder] (nrepl/decode-chunk decoder chunk)]
+  (reduce (fn [[values decoder] received]
+            (let [[more next-decoder] (nrepl/decode-chunk decoder received)]
               [(into values more) next-decoder]))
           [[] nrepl/empty-decoder]
           chunks))
@@ -32,24 +32,24 @@
 (deftest replies-arrive-in-any-pieces
   (let [first-reply {:id "1" :value "λ 3" :ns "user" :versions {:nrepl {:major 1}} :status ["done"] :sizes [12 -3 []]}
         second-reply {:id "1" :status ["done"]}
-        bytes (js/Buffer.concat #js [(nrepl/encode first-reply) (nrepl/encode second-reply)])]
-    (doseq [split (range (inc (.-length bytes)))]
+        encoded (js/Buffer.concat #js [(nrepl/encode first-reply) (nrepl/encode second-reply)])]
+    (doseq [split (range (inc (.-length encoded)))]
       (is (nil? (some (fn [later-split]
                         (when (not= [[first-reply second-reply] nrepl/empty-decoder]
-                                    (decoded [(.subarray bytes 0 split) (.subarray bytes split later-split) (.subarray bytes later-split)]))
+                                    (decoded [(.subarray encoded 0 split) (.subarray encoded split later-split) (.subarray encoded later-split)]))
                           later-split))
-                      (range split (inc (.-length bytes)))))
+                      (range split (inc (.-length encoded)))))
           (str "split at byte " split " and any byte after it")))
-    (is (= [[first-reply second-reply] nrepl/empty-decoder] (decoded (map #(.subarray bytes % (inc %)) (range (.-length bytes)))))
+    (is (= [[first-reply second-reply] nrepl/empty-decoder] (decoded (map #(.subarray encoded % (inc %)) (range (.-length encoded)))))
         "one byte at a time"))
   (is (thrown? js/Error (nrepl/decode-chunk nrepl/empty-decoder (js/Buffer.from "x"))) "bytes that are not bencode"))
 
 (deftest a-long-reply-in-small-chunks-is-read-once
   (let [long-text (apply str (repeat 400000 "λ"))
         many-names (mapv #(str "name-" %) (range 40000))
-        bytes (js/Buffer.concat #js [(nrepl/encode {:id "1" :out long-text}) (nrepl/encode {:id "2" :completions many-names})])
+        encoded (js/Buffer.concat #js [(nrepl/encode {:id "1" :out long-text}) (nrepl/encode {:id "2" :completions many-names})])
         chunk-size 512
-        chunks (map #(.subarray bytes % (min (.-length bytes) (+ % chunk-size))) (range 0 (.-length bytes) chunk-size))
+        chunks (map #(.subarray encoded % (min (.-length encoded) (+ % chunk-size))) (range 0 (.-length encoded) chunk-size))
         started (js/Date.now)
         [values decoder] (decoded chunks)
         ;; Reading from the start again at each chunk takes seconds here.
@@ -63,10 +63,10 @@
 (defn- reply!
   "Writes `message` in two pieces, as a network may deliver it."
   [^js socket message]
-  (let [bytes (nrepl/encode message)
-        middle (quot (.-length bytes) 2)]
-    (.write socket (.subarray bytes 0 middle))
-    (.write socket (.subarray bytes middle))))
+  (let [encoded (nrepl/encode message)
+        middle (quot (.-length encoded) 2)]
+    (.write socket (.subarray encoded 0 middle))
+    (.write socket (.subarray encoded middle))))
 
 (defn- answer!
   "Answers one request the way nREPL would, for the few codes the tests
@@ -99,7 +99,7 @@
   port, which answers when `answer?`, recording every request."
   [answer?]
   (js/Promise.
-   (fn [resolve _reject]
+   (fn [fulfill _reject]
      (let [requests (atom [])
            ^js server (.createServer net
                                      (fn [^js socket]
@@ -107,32 +107,32 @@
                                              running (atom nil)]
                                          (.on socket "error" (fn [_error] nil))
                                          (.on socket "data"
-                                              (fn [chunk]
-                                                (let [[values next-decoder] (nrepl/decode-chunk @decoder chunk)]
+                                              (fn [received]
+                                                (let [[values next-decoder] (nrepl/decode-chunk @decoder received)]
                                                   (reset! decoder next-decoder)
                                                   (doseq [request values]
                                                     (swap! requests conj request)
                                                     (when answer? (answer! socket request running)))))))))]
        (.listen server 0 "127.0.0.1"
-                (fn [] (resolve {:server server :port (.-port (.address server)) :requests requests})))))))
+                (fn [] (fulfill {:server server :port (.-port (.address server)) :requests requests})))))))
 
 (defn- replies-to
   "Resolves to every reply to the request `send!` makes with a reply
   handler, once one says it is done."
   [send!]
   (js/Promise.
-   (fn [resolve _reject]
+   (fn [fulfill _reject]
      (let [replies (atom [])]
        (send! (fn [reply]
                 (swap! replies conj reply)
-                (when (nrepl/done? reply) (resolve @replies))))))))
+                (when (nrepl/done? reply) (fulfill @replies))))))))
 
 (defn- once
   "Resolves once `ready?` returns true, checking every few milliseconds."
   [ready?]
   (js/Promise.
-   (fn [resolve _reject]
-     (letfn [(check [] (if (ready?) (resolve true) (js/setTimeout check 5)))]
+   (fn [fulfill _reject]
+     (letfn [(check [] (if (ready?) (fulfill true) (js/setTimeout check 5)))]
        (check)))))
 
 (deftest a-session-evaluates-loads-and-stops

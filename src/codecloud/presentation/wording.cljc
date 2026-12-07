@@ -1,25 +1,31 @@
 (ns codecloud.presentation.wording
   "Words for a cloud's pages, following its languages, as namespaces for
   Clojure and modules for Python or a mix."
-  (:require [codecloud.languages.catalog :as catalog]))
+  (:require [codecloud.languages.catalog :as catalog]
+            [codecloud.presentation.page :as page]))
 
-(defn languages-present [snapshot]
-  (into (sorted-set) (map #(:language % :clojure)) (vals (:namespaces snapshot))))
+(defn languages-present
+  "The languages of a snapshot's pages, leaving out file types, which name
+  no unit of code."
+  [snapshot]
+  (into (sorted-set) (comp (map page/language-of) (remove catalog/file-type?)) (vals (:namespaces snapshot))))
 
 (defn unit-words
   "[singular plural] naming a snapshot's pages, the word of its one
-  language, or module when it holds several languages or none."
+  language, file when it holds file types alone, or module when it holds
+  several languages or nothing."
   [snapshot]
   (let [present (languages-present snapshot)]
-    (if (= 1 (count present))
-      (:unit (:words (catalog/language (first present))))
-      ["module" "modules"])))
+    (cond
+      (= 1 (count present)) (:unit (:words (catalog/language (first present))))
+      (and (empty? present) (seq (:namespaces snapshot))) ["file" "files"]
+      :else ["module" "modules"])))
 
 (defn node-words
   "The words for a page's own language, its :unit, what it :uses, and what
   it is :used-by."
   [node]
-  (:words (catalog/language (:language node :clojure))))
+  (:words (catalog/language (page/language-of node))))
 
 (defn kind-description
   "A line saying what a page is when its name alone does not, such as
@@ -27,7 +33,7 @@
   [node]
   (case (:kind node)
     :script "Script without a namespace"
-    :module (let [{:keys [label words]} (catalog/language (:language node :clojure))]
+    :module (let [{:keys [label words]} (catalog/language (page/language-of node))]
               (str label " " (first (:unit words))))
     nil))
 

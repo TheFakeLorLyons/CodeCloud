@@ -1,0 +1,4 @@
+;; The language test/e2e/fixtures/provider declares, so the command line
+;; bundles the features fixture as VS Code reads it:
+;; node dist/cli.js bundle test-resources/features --languages test-resources/editor-languages.edn
+[{:id "nimbus" :label "Nimbus" :extensions ["nimbus"] :file-names [] :line-comment "#"}]

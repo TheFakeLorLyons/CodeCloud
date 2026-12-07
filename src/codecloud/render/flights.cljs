@@ -1,7 +1,8 @@
 (ns codecloud.render.flights
-  "Camera flights to the cloud, a folder, a page, or a line; arrivals from
-  the editor; and lifts that bring a page or folder toward the viewer."
-  (:require [codecloud.presentation.page :as page]
+  "Camera flights to the cloud, a folder, a page, a line, or where a jump
+  left, and lifts that bring a page or folder toward the viewer."
+  (:require ["three" :as three]
+            [codecloud.presentation.page :as page]
             [codecloud.presentation.zoom :as zoom]
             [codecloud.render.camera :as camera]
             [codecloud.render.grid :as grid]
@@ -16,11 +17,6 @@
   [app id]
   (swap! (:frame app) assoc :examined-id id))
 
-(defn- shifted [[x y z] ^js direction distance]
-  [(+ x (* distance (.-x direction)))
-   (+ y (* distance (.-y direction)))
-   (+ z (* distance (.-z direction)))])
-
 (defn frame-everything!
   "Flies to where the whole cloud and its windows fit the part of the view
   that no side panel covers."
@@ -32,7 +28,7 @@
           {:keys [right]} (camera/basis app)]
       (examine! app nil)
       (navigation/fly-to! (:controller app)
-                          (shifted center right (camera/panel-shift app distance))
+                          (camera/shifted center right (camera/panel-shift app distance))
                           distance
                           duration))))
 
@@ -81,7 +77,7 @@
                                (camera/reading-pixels app)))
             {:keys [right]} (camera/basis app)]
         (examine! app id)
-        (navigation/fly-to! (:controller app) (shifted position right (camera/panel-shift app distance)) distance 1.0)))))
+        (navigation/fly-to! (:controller app) (camera/shifted position right (camera/panel-shift app distance)) distance 1.0)))))
 
 (defn- flown-to-line!
   "Starts the flight fly-to-line! describes, returning true, or returns
@@ -106,22 +102,84 @@
         (examine! app namespace-id)
         (navigation/fly-to! (:controller app)
                             (-> point
-                                (shifted right (camera/panel-shift app distance))
-                                (shifted up (- (camera/band-shift app distance))))
+                                (camera/shifted right (camera/panel-shift app distance))
+                                (camera/shifted up (- (camera/band-shift app distance))))
                             distance duration)
         true))))
 
 (defn fly-to-line!
-  "Flies to a line of a page until its code shows at `reading-share` of
-  the editor's size, framed in the part of the view no pane covers, or
-  scrolls the grid cell holding the page to it. A page with no place yet
-  is waited for over the next frames."
+  "Flies to a line of a page until its code shows at `reading-share` of the
+  editor's size, framed clear of the panes, or scrolls the grid cell holding
+  the page. A page without a place yet is waited for."
   [app location reading-share duration]
   (let [frames-waited 40]
     (if (or (grid/scroll-to-line! app location) (flown-to-line! app location reading-share duration))
       (swap! (:frame app) dissoc :waiting-flight)
       (swap! (:frame app) assoc :waiting-flight {:location location :reading-share reading-share :duration duration
                                                  :frames-left frames-waited}))))
+
+(defn view-on-page
+  "Where the camera looks, as the point on page `id` in page units and the
+  camera's distance, so a flight can return however the page moved; nil for
+  a page in the grid or without a place."
+  [app id]
+  (when-not (grid/cell-of-page app id)
+    (when-let [[center-x center-y center-z :as center] (settled-center app id)]
+      (let [{:keys [^js right ^js up ^js forward]} (camera/basis app)
+            [target-x target-y target-z] (navigation/target-position (:controller app))
+            ^js offset (three/Vector3. (- target-x center-x) (- target-y center-y) (- target-z center-z))]
+        {:local [(.dot offset right) (.dot offset up)]
+         :distance (camera/depth-along (:camera app) forward center)}))))
+
+(defn- flown-to-view!
+  "Starts a flight to `view` of page `id`, as view-on-page measured it,
+  returning false when the page has no place."
+  [app id {:keys [local distance]} duration]
+  (if-let [center (settled-center app id)]
+    (do (examine! app id)
+        (navigation/fly-to! (:controller app) (point-on-page app center local) distance duration)
+        true)
+    false))
+
+(defn return-to!
+  "Goes back to `place`, a file and line a jump left: scrolls the grid cell
+  holding it, or flies to the view the camera kept there, or to the line at
+  `reading-share` of the editor's size."
+  [app {:keys [namespace-id view] :as place} reading-share duration]
+  (when-not (and view
+                 (not (grid/cell-of-page app namespace-id))
+                 (flown-to-view! app namespace-id view duration))
+    (fly-to-line! app place reading-share duration)))
+
+(defn reveal-line!
+  "Brings one-based `line` of `path` on page `namespace-id` into view when
+  it is off screen or under the bars along the top and bottom: the grid cell
+  scrolls, or the camera glides until the line is centered."
+  [app {:keys [namespace-id path line] :as location}]
+  (when-not (grid/reveal-line! app location)
+    (when-let [{:keys [screen-x screen-y pixels-per-unit] :as page-object} (pages/page-of (:page-layer app) namespace-id)]
+      (when (pos? pixels-per-unit)
+        (let [[line-x line-y] (pages/line-local-point page-object path line)
+              x (+ screen-x (* pixels-per-unit line-x))
+              y (- screen-y (* pixels-per-unit line-y))
+              {:keys [width height]} (camera/viewport app)
+              ;; Room the toolbar and the find bar with its replace row
+              ;; take at the top, and the timeline at the bottom.
+              top-room 150
+              bottom-room 120
+              side-room 24
+              glide-seconds 0.35
+              dx (if (< side-room x (- width side-room)) 0 (- x (* 0.5 width)))
+              dy (if (< top-room y (- height bottom-room)) 0 (- y (* 0.5 (+ top-room (- height bottom-room)))))]
+          (when-not (and (zero? dx) (zero? dy))
+            (let [{:keys [right up]} (camera/basis app)
+                  controller (:controller app)]
+              (navigation/fly-to! controller
+                                  (-> (navigation/target-position controller)
+                                      (camera/shifted right (/ dx pixels-per-unit))
+                                      (camera/shifted up (- (/ dy pixels-per-unit))))
+                                  (navigation/distance controller)
+                                  glide-seconds))))))))
 
 (defn advance-waiting-flight!
   "Starts the flight to a line waiting for its page's place once the page
@@ -246,7 +304,8 @@
 
 (defn refit-later!
   "Frames the whole cloud once a changed layout has had a moment to take
-  shape, unless the viewer moves the camera or lifts something first."
+  shape, unless the viewer moves the camera, a flight sets off, or
+  something lifts first."
   [app]
   (let [settle-milliseconds 700
         requested-at (js/performance.now)]

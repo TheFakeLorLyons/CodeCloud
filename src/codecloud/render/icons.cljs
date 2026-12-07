@@ -85,6 +85,35 @@
   (icon [:path {:d "M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"}]
         [:circle {:cx 12 :cy 12 :r 2.8}]))
 
+(def eye-off
+  (icon [:path {:d "M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"}]
+        [:circle {:cx 12 :cy 12 :r 2.8}]
+        [:path {:d "M4 4l16 16"}]))
+
+(def arrow-up
+  (icon [:path {:d "M12 19V5.5"}]
+        [:path {:d "M6 10.5l6-6 6 6"}]))
+
+(def arrow-down
+  (icon [:path {:d "M12 5v13.5"}]
+        [:path {:d "M6 13.5l6 6 6-6"}]))
+
+(def replace-one
+  (icon [:path {:d "M4 7h9.5"}]
+        [:path {:d "M10.5 4l3 3-3 3"}]
+        [:rect {:x 15.5 :y 4.5 :width 4.5 :height 5 :rx 1}]
+        [:path {:d "M4 17h9.5"}]
+        [:path {:d "M10.5 14l3 3-3 3"}]))
+
+(def replace-all
+  (icon [:path {:d "M3.5 6h9"}]
+        [:path {:d "M10 3.5l2.5 2.5-2.5 2.5"}]
+        [:path {:d "M3.5 12h9"}]
+        [:path {:d "M10 9.5l2.5 2.5-2.5 2.5"}]
+        [:path {:d "M3.5 18h9"}]
+        [:path {:d "M10 15.5l2.5 2.5-2.5 2.5"}]
+        [:rect {:x 15.5 :y 4.5 :width 5 :height 15 :rx 1.2}]))
+
 (def arrange
   (icon [:path {:d "M4 7h8.6M17.4 7H20M4 17h2.3M10.7 17H20"}]
         [:circle {:cx 15 :cy 7 :r 2.2}]
@@ -100,6 +129,14 @@
 (def disclosure
   (icon [:path {:d "M9.5 7l5 5-5 5"}]))
 
+(def go-back
+  (icon [:path {:d "M18.5 12H5"}]
+        [:path {:d "M10.5 6l-6 6 6 6"}]))
+
+(def go-forward
+  (icon [:path {:d "M5 12h13.5"}]
+        [:path {:d "M13 6l6 6-6 6"}]))
+
 (def agents
   (icon [:circle {:cx 9 :cy 8.5 :r 3.2}]
         [:path {:d "M3 19.5a6 6 0 0 1 12 0"}]
@@ -107,6 +144,9 @@
 
 (def plus
   (icon [:path {:d "M12 5v14M5 12h14"}]))
+
+(def minus
+  (icon [:path {:d "M5 12h14"}]))
 
 (def pin
   (icon [:path {:d "M12 21s-6-5.6-6-10.5a6 6 0 0 1 12 0C18 15.4 12 21 12 21z"}]

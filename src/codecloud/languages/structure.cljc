@@ -1,9 +1,7 @@
 (ns codecloud.languages.structure
-  "What scanned languages share in finding definitions, top-level spans,
-  and complection, from tokens and brackets to measuring a span, the items
-  of a braced body, and reading a file's facts. Each language finds its
-  own structure in its own namespace. Nesting counts where Clojure would
-  open a list, so scores compare across languages."
+  "What scanned languages share in finding definitions, top-level spans, and
+  complection. Nesting counts where Clojure would open a list, so scores
+  compare across languages."
   (:require [clojure.string :as string]
             [codecloud.languages.plain :as plain]
             [codecloud.languages.scanner :as scanner]
@@ -39,7 +37,7 @@
 (defn- closing? [{:keys [kind text]}]
   (and (= :bracket kind) (contains? #{")" "]" "}"} text)))
 
-(defn depths
+(defn nesting-depths
   "How many openers are open before each token, a closer standing at the
   depth of the opener it closes."
   [opener? closer? tokens]
@@ -50,7 +48,7 @@
                  tokens)))
 
 (defn bracket-depths [tokens]
-  (depths opening? closing? tokens))
+  (nesting-depths opening? closing? tokens))
 
 (defn matching-close
   "Index of the bracket that closes the one opened at `open-index`, or the
@@ -216,6 +214,15 @@
      :flags (merge-with + (symbol-flag-counts compiled-flags name-chains)
                         (complection/text-flags compiled-flags (complection/span-text text-lines line end-line)))}))
 
+(defn measured-entries
+  "Each of `entries` whose body lies under :measure, paired with its
+  measurements."
+  [language-rules tokens measuring entries]
+  (for [{:keys [measure line end-line] :as entry} entries
+        :when measure]
+    [entry (measure-span language-rules tokens (:start measure) (:end measure) (:nesting measure)
+                         measuring line end-line)]))
+
 (defn measured-form
   "A definition's entry among the measured forms, {:name :line :end-line
   :score :excesses}, or nil when it scores zero."
@@ -238,6 +245,18 @@
    :end-column (inc (count (nth text-lines (dec end-line) "")))
    :head head
    :name form-name})
+
+(defn statement-forms
+  "The top-level form of each statement in `statement-ranges`, each
+  [start end] over `tokens`, headed by the token at (head-index start end)
+  and named by whichever of `entries` starts on its first line."
+  [tokens text-lines entries head-index statement-ranges]
+  (mapv (fn [[start end]]
+          (let [line (:line (nth tokens start))]
+            (form-span text-lines line (:line (nth tokens (dec end)))
+                       (:text (nth tokens (head-index start end)))
+                       (some #(when (= line (:line %)) (:name %)) entries))))
+        statement-ranges))
 
 ;; Statements
 

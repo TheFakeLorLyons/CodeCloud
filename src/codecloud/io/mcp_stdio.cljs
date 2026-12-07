@@ -18,7 +18,7 @@
   `milliseconds`, or when the server exits first."
   [{:keys [state] :as client} method params milliseconds]
   (js/Promise.
-   (fn [resolve reject]
+   (fn [fulfill reject]
      (if (:exited? @state)
        (reject (task/coded-error (str "The server is not running, since " (:exit-reason @state)) "MCP_EXITED"))
        (let [id (:sent (swap! state update :sent inc))
@@ -28,7 +28,7 @@
                           (send! client (mcp/notification "notifications/cancelled" {"requestId" id "reason" "No answer in time"}))
                           (reject (task/coded-error (str method " had no answer within " (/ milliseconds 1000) " seconds")
                                                     "MCP_SILENT"))))]
-         (swap! state assoc-in [:awaiting id] {:resolve resolve
+         (swap! state assoc-in [:awaiting id] {:resolve fulfill
                                                :reject reject
                                                :timer (js/setTimeout give-up! milliseconds)})
          (send! client (mcp/request id method params)))))))
@@ -36,12 +36,12 @@
 (defn- settle!
   "Hands a response to the request awaiting it."
   [{:keys [state]} {id "id" result "result" error "error"}]
-  (when-let [{:keys [resolve reject timer]} (get-in @state [:awaiting id])]
+  (when-let [{:keys [reject timer] fulfill :resolve} (get-in @state [:awaiting id])]
     (js/clearTimeout timer)
     (swap! state update :awaiting dissoc id)
     (if error
       (reject (task/coded-error (str (get error "message")) (str "MCP_" (get error "code"))))
-      (resolve result))))
+      (fulfill result))))
 
 (defn- answer-server-request!
   "Answers what the server asks of the client, a ping or the roots, of
@@ -63,8 +63,8 @@
 (defn- take-output!
   "Handles every whole line of output so far, keeping a line still
   arriving for the next chunk."
-  [{:keys [state] :as client} chunk]
-  (let [lines (string/split (str (:partial @state) chunk) #"\n" -1)]
+  [{:keys [state] :as client} received]
+  (let [lines (string/split (str (:partial @state) received) #"\n" -1)]
     (swap! state assoc :partial (peek lines))
     (doseq [line (pop lines)
             :when (not (string/blank? line))]
@@ -73,12 +73,12 @@
 (defn- take-error-output!
   "Passes each line the server writes to standard error to `on-log`,
   keeping the last of them to explain a failure."
-  [{:keys [state]} chunk on-log]
+  [{:keys [state]} received on-log]
   (let [kept-characters 2000
-        tail (str (:error-tail @state) chunk)]
+        tail (str (:error-tail @state) received)]
     (swap! state assoc :error-tail (subs tail (max 0 (- (count tail) kept-characters))))
     (when on-log
-      (doseq [line (string/split-lines chunk)
+      (doseq [line (string/split-lines received)
               :when (not (string/blank? line))]
         (on-log line)))))
 

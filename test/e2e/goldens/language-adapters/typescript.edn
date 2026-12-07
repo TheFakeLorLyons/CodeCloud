@@ -1,0 +1,157 @@
+{"README.md"
+ {:language :markdown,
+  :files ["README.md"],
+  :parse-error? false,
+  :definitions [],
+  :requires [],
+  :external []},
+ "src/cli/escape.ts"
+ {:language :typescript,
+  :files ["src/cli/escape.ts"],
+  :parse-error? false,
+  :definitions [],
+  :requires ["src/cli/options.ts" "src/game.ts"],
+  :external ["node:process" "node:stream/consumers"]},
+ "src/cli/noclip.ts"
+ {:language :typescript,
+  :files ["src/cli/noclip.ts"],
+  :parse-error? false,
+  :definitions [],
+  :requires ["src/cli/options.ts"],
+  :external ["node:process"]},
+ "src/cli/options.ts"
+ {:language :typescript,
+  :files ["src/cli/options.ts"],
+  :parse-error? false,
+  :definitions
+  [["Command" :type 0]
+   ["Request" :type 0]
+   ["OPTIONS" :value 0]
+   ["BOUNDS" :value 0]
+   ["NumericOption" :type 0]
+   ["UsageError" :type 0]
+   ["wholeNumber" :function 0]
+   ["parse" :function 0]
+   ["requestFrom" :function 2]
+   ["statusOf" :function 2]
+   ["print" :function 6]],
+  :requires ["src/level.ts" "src/notes.ts" "src/themes.ts"],
+  :external ["node:util"]},
+ "src/game.ts"
+ {:language :typescript,
+  :files ["src/game.ts"],
+  :parse-error? false,
+  :definitions
+  [["MOVES" :value 0]
+   ["WATER_RESTORES" :value 0]
+   ["Verb" :type 0]
+   ["Escape" :type 1]
+   ["Escape.constructor" :function 0]
+   ["Escape.draw" :function 0]
+   ["Escape.play" :function 0]
+   ["Escape.ending" :function 0]],
+  :requires ["src/level.ts" "src/smiler.ts" "src/types.ts"],
+  :external []},
+ "src/level.ts"
+ {:language :typescript,
+  :files ["src/level.ts"],
+  :parse-error? false,
+  :definitions
+  [["Drawing" :type 0]
+   ["Drawing.draw" :function 0]
+   ["Drawing.toString" :function 0]
+   ["Level" :type 3]
+   ["Level.constructor" :function 0]
+   ["Level.generate" :function 0]
+   ["Level.banner" :function 0]
+   ["Level.summary" :function 0]
+   ["Level.draw" :function 0]],
+  :requires
+  ["src/maze.ts" "src/rng.ts" "src/themes.ts" "src/types.ts"],
+  :external []},
+ "src/maze.ts"
+ {:language :typescript,
+  :files ["src/maze.ts"],
+  :parse-error? false,
+  :definitions
+  [["START" :value 5]
+   ["STEPS" :value 0]
+   ["Grid" :type 0]
+   ["Grid.constructor" :function 0]
+   ["Grid.size" :function 0]
+   ["Grid.at" :function 0]
+   ["Grid.position" :function 0]
+   ["Grid.neighbor" :function 0]
+   ["Grid.neighbors" :function 0]
+   ["Maze" :type 4]
+   ["Maze.constructor" :function 0]
+   ["Maze.isOpen" :function 0]
+   ["Maze.open" :function 0]
+   ["Maze.through" :function 0]
+   ["Maze.exits" :function 0]
+   ["Maze.distances" :function 0]
+   ["carve" :function 1]],
+  :requires ["src/types.ts"],
+  :external []},
+ "src/notes.ts"
+ {:language :typescript,
+  :files ["src/notes.ts"],
+  :parse-error? false,
+  :definitions
+  [["Note" :type 0]
+   ["NOTES" :value 0]
+   ["NoteTitle" :type 0]
+   ["wrap" :function 0]
+   ["epilog" :function 0]],
+  :requires ["src/themes.ts"],
+  :external []},
+ "src/rng.ts"
+ {:language :typescript,
+  :files ["src/rng.ts"],
+  :parse-error? false,
+  :definitions
+  [["GOLDEN" :value 0]
+   ["Xorshift32" :type 1]
+   ["Xorshift32.constructor" :function 0]
+   ["Xorshift32.next" :function 0]
+   ["Xorshift32.below" :function 0]
+   ["assert" :function 0]],
+  :requires ["src/types.ts"],
+  :external []},
+ "src/smiler.ts"
+ {:language :typescript,
+  :files ["src/smiler.ts"],
+  :parse-error? false,
+  :definitions [["stalk" :function 1]],
+  :requires ["src/maze.ts" "src/types.ts"],
+  :external []},
+ "src/themes.ts"
+ {:language :typescript,
+  :files ["src/themes.ts"],
+  :parse-error? false,
+  :definitions
+  [["LevelNumber" :type 6]
+   ["Theme" :type 1]
+   ["THEMES" :value 0]
+   ["numbered" :function 1]
+   ["Glyphs" :type 4]],
+  :requires ["src/types.ts"],
+  :external []},
+ "src/types.ts"
+ {:language :typescript,
+  :files ["src/types.ts"],
+  :parse-error? false,
+  :definitions
+  [["Cell" :type 38]
+   ["Point" :type 1]
+   ["Side" :type 17]
+   ["Step" :type 4]
+   ["Glyph" :type 4]
+   ["Move" :type 1]
+   ["Outcome" :type 0]
+   ["Random" :type 2]
+   ["Placed" :type 0]
+   ["Snapshot" :type 0]
+   ["isMove" :function 1]],
+  :requires [],
+  :external []}}

@@ -21,12 +21,12 @@
   false when it is refused or a second passes first."
   [address port]
   (js/Promise.
-   (fn [resolve]
+   (fn [fulfill]
      (let [patience-milliseconds 1000
            ^js socket (.createConnection net #js {:host address :port port})
            settle! (fn [connected?]
                      (.destroy socket)
-                     (resolve connected?))]
+                     (fulfill connected?))]
        (.setTimeout socket patience-milliseconds)
        (.once socket "connect" #(settle! true))
        (.once socket "error" #(settle! false))

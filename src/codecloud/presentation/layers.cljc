@@ -1,10 +1,7 @@
 (ns codecloud.presentation.layers
-  "Color layers. A page blends the colors of every layer turned on, mixed
-  in Oklab, and stays gray when none colors it. A layer has :key and
-  :label, :prepare from a snapshot to a context, :color from the context
-  and a page to {:day :night} Oklch or nil, :describe giving a few
-  words, and :legend giving category rows or a :heat scale. It may add a
-  :weight, and for chosen colors :recolor, :entry, and :entry-color."
+  "Color layers. A page blends the colors of every layer on, mixed in Oklab,
+  and stays gray otherwise. A layer has :key, :label, :prepare, :color,
+  :describe, and :legend, and may add :weight, :recolor, and :entry."
   (:require [clojure.string :as string]
             [codecloud.collections :as collections]
             [codecloud.languages.catalog :as catalog]
@@ -347,10 +344,9 @@
      :legend (fn [context] [(merge {:label label :target [layer-key :color]} (:color context))])}))
 
 (defn custom-layer
-  "The layer a validated cloud file entry describes, a heat layer for
+  "The layer a validated cloud file entry describes: a heat layer for
   {:metric :colors} or a pattern layer for {:patterns :colors}. Lines and
-  a flag's matches gather in a few pages, so they shade along the
-  logarithm."
+  flag matches shade along the logarithm."
   [{layer-key :key :keys [label metric colors patterns]}]
   (if metric
     (let [[low high] (map color-named colors)]

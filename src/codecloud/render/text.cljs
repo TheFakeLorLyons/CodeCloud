@@ -6,9 +6,7 @@
             [clojure.string :as string]
             [codecloud.model.source :as source]
             [codecloud.presentation.code-colors :as code-colors]
-            [codecloud.presentation.editing-state :as editing-state]
             [codecloud.presentation.highlight :as highlight]
-            [codecloud.presentation.page :as page]
             [codecloud.presentation.palette :as palette]))
 
 (def label-font-family
@@ -74,16 +72,17 @@
   (str weight " " (* level (/ size line-pixels)) "px " (code-font-family family)))
 
 (defn- visible-runs
-  "[kind text column depth] for each token of a line, tabs expanded to
-  their stops, cut to `code-characters` columns with an ellipsis, the
-  depth counting brackets open from `depth`."
+  "[kind text column depth] for each token of a row, tabs expanded to
+  their stops, the depth counting brackets open from `depth`. A row wider
+  than `code-characters` columns, which only a file read without its
+  wrapping keeps, ends in an ellipsis."
   [tokens code-characters depth]
   (loop [remaining tokens
          column 0
          depth depth
          kept []]
     (if-let [[kind text :as token] (first remaining)]
-      (let [shown (editing-state/expand-tabs text column page/tab-size)
+      (let [shown (source/expand-tabs text column)
             room (- code-characters column)
             [token-depth next-depth] (highlight/bracket-step depth token)]
         (cond
@@ -94,7 +93,7 @@
       kept)))
 
 (defn tile-texture
-  "{:texture} of panel lines `first-line` up to `end-line`, drawn at
+  "{:texture} of the rows' lines `first-line` up to `end-line`, drawn at
   `level` canvas pixels per line on a clear background, in the colors and
   font styles `code-colors` gives on sky `theme-name`."
   [editor-font {:keys [gutter-characters code-characters]} lines first-line end-line level code-colors theme-name]
@@ -134,6 +133,27 @@
                                               color))
               (.fillText context shown (+ code-left (* advance column)) y))))))
     {:texture (texture-from-canvas tile-canvas)}))
+
+(defn glow-texture
+  "{:texture} of `runs` on one line at `level` pixels per line, `columns`
+  characters wide with `margin` at each side and `margin-lines` above and
+  below for the glow. Runs are maps with :column, :text, and glow settings."
+  [editor-font level {:keys [columns margin margin-lines]} runs]
+  (let [font (code-font editor-font level "500")
+        advance (measured-advance font)
+        ^js glow-canvas (canvas (* advance (+ columns (* 2 margin))) (* level (+ 1 (* 2 margin-lines))))
+        ^js context (.getContext glow-canvas "2d")
+        y (* level (+ 0.5 margin-lines))]
+    (set! (.-textBaseline context) "middle")
+    (set! (.-textAlign context) "left")
+    (doseq [{:keys [column text color italic? bold? glow-color glow passes]} runs]
+      (set! (.-font context) (str (when italic? "italic ") (code-font editor-font level (if bold? "700" "500"))))
+      (set! (.-fillStyle context) color)
+      (set! (.-shadowColor context) (or glow-color "transparent"))
+      (set! (.-shadowBlur context) (* level (or glow 0)))
+      (dotimes [_ (or passes 1)]
+        (.fillText context text (* advance (+ margin column)) y)))
+    {:texture (texture-from-canvas glow-canvas)}))
 
 (defn title-texture
   "{:texture :aspect} of a page's name band, holding its place on a ranked

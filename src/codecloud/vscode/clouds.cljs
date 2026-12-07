@@ -1,14 +1,17 @@
 (ns codecloud.vscode.clouds
   "Finds the cloud covering a file, creates a cloud where none exists,
   and opens a cloud where the viewer left the editor."
-  (:require ["fs" :as fs]
-            ["path" :as path]
-            [clojure.string :as string]
+  (:require [clojure.string :as string]
             [codecloud.io.files :as files]
             [codecloud.io.task :as task]
             [codecloud.model.config :as config]
             [codecloud.model.workspace :as workspace]
-            [codecloud.vscode.api :as api]))
+            [codecloud.vscode.api :as api]
+            [codecloud.vscode.api.editors :as editors]
+            [codecloud.vscode.api.folders :as folders]
+            [codecloud.vscode.api.prompts :as prompts]
+            ["fs" :as fs]
+            ["path" :as path]))
 
 (def view-type
   "The custom editor that shows *.cld files as clouds."
@@ -27,7 +30,7 @@
 ;; The workspace's cloud files
 
 (defn- refresh-index! [index]
-  (task/then (api/find-files "**/*.cld" "**/node_modules/**")
+  (task/then (folders/find-files "**/*.cld" "**/node_modules/**")
              (fn [paths] (reset! (:paths index) (vec (sort paths))))))
 
 (defn create-index!
@@ -43,7 +46,7 @@
                     (reset! pending (js/setTimeout #(refresh-index! index) settle-milliseconds)))]
     (assoc index
            :ready (task/recover (refresh-index! index) (fn [_error] nil))
-           :disposable (api/watch-workspace! "**/*.cld" schedule!))))
+           :disposable (folders/watch-workspace! "**/*.cld" schedule!))))
 
 (defn after-first-search
   "Runs `action` once the index has searched the workspace, so a command
@@ -74,7 +77,7 @@
   "Resolves to the folder where a cloud for `file-path` belongs: the
   nearest enclosing project folder within the workspace folder."
   [file-path]
-  (let [top (forward-slashes (or (api/workspace-folder-path-of file-path) (path/dirname file-path)))
+  (let [top (forward-slashes (or (folders/workspace-folder-path-of file-path) (path/dirname file-path)))
         target (forward-slashes file-path)]
     (task/then (project-directories (workspace/ancestor-directories top target))
                (fn [project-folders] (workspace/cloud-home top target project-folders)))))
@@ -108,7 +111,7 @@
         relative (relative-arrival cloud-file arrival)]
     (when relative
       (swap! pending-arrivals assoc cloud-key relative))
-    (task/then (api/open-with! (api/file-uri cloud-file) view-type view-column)
+    (task/then (editors/open-with! (api/file-uri cloud-file) view-type view-column)
                (fn [_]
                  (when-let [pending (get @pending-arrivals cloud-key)]
                    (when-let [open-sessions (seq (get @sessions cloud-key))]
@@ -130,11 +133,11 @@
   "Asks whether to create a cloud in `home`, or in a folder the viewer
   picks, then creates and opens it."
   [host question home arrival view-column]
-  (task/then (api/info-message question "Create Cloud" "Choose Folder")
+  (task/then (prompts/info-message question "Create Cloud" "Choose Folder")
              (fn [choice]
                (case choice
                  "Create Cloud" (create-and-open! host home arrival view-column)
-                 "Choose Folder" (task/then (api/pick-folder home "Create Cloud Here")
+                 "Choose Folder" (task/then (prompts/pick-folder home "Create Cloud Here")
                                             (fn [chosen]
                                               (when chosen
                                                 (create-and-open! host chosen arrival view-column))))
@@ -157,14 +160,14 @@
   [{:keys [index] :as host} view-column]
   (let [cloud-files @(:paths index)]
     (case (count cloud-files)
-      0 (let [folders (api/workspace-folder-paths)]
+      0 (let [folders (folders/workspace-folder-paths)]
           (if (empty? folders)
-            (api/info-message "Open a folder first; CodeCloud draws the folder's code.")
+            (prompts/info-message "Open a folder first; CodeCloud draws the folder's code.")
             (task/then (if (= 1 (count folders))
                          (task/resolved (first folders))
-                         (api/quick-pick (map (fn [folder] {:label (path/basename folder) :description folder :value folder})
-                                              folders)
-                                         "Folder to draw as a cloud"))
+                         (prompts/quick-pick (map (fn [folder] {:label (path/basename folder) :description folder :value folder})
+                                                  folders)
+                                             "Folder to draw as a cloud"))
                        (fn [folder]
                          (when folder
                            (ask-to-create! host
@@ -172,10 +175,10 @@
                                                 " in " (path/basename folder) "?")
                                            folder nil view-column))))))
       1 (open-cloud! host (first cloud-files) nil view-column)
-      (task/then (api/quick-pick (map (fn [cloud-file]
-                                        {:label (workspace/cloud-name (forward-slashes cloud-file) config/cloud-file-name)
-                                         :description cloud-file
-                                         :value cloud-file})
-                                      cloud-files)
-                                 "Cloud to open")
+      (task/then (prompts/quick-pick (map (fn [cloud-file]
+                                            {:label (workspace/cloud-name (forward-slashes cloud-file) config/cloud-file-name)
+                                             :description cloud-file
+                                             :value cloud-file})
+                                          cloud-files)
+                                     "Cloud to open")
                  (fn [cloud-file] (when cloud-file (open-cloud! host cloud-file nil view-column)))))))

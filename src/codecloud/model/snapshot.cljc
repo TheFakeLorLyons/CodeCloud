@@ -29,11 +29,10 @@
   (assoc found-cycle :severity (if (some #(= :error (platform-severity %)) (:platforms found-cycle)) :error :warning)))
 
 (defn build-snapshot
-  "Snapshot of file facts with :id, :label, :time, and optional :weights
-  and :include-paths. Manifests guide resolution and never become pages,
-  and a page whose files are all marked :ignored?, read only because the
-  viewer chose to see them, is marked so too."
-  [all-facts {:keys [id label time weights include-paths]}]
+  "Snapshot of file facts with :id, :label, :time, and optional :weights and
+  :include-paths. Manifests guide resolution without becoming pages, and a
+  page of only ignored files is marked :ignored?."
+  [all-facts {:keys [id label weights include-paths] taken-at :time}]
   (let [manifests (filterv :manifest all-facts)
         file-facts (resolution/resolve-imports (languages/with-companions (filterv (complement :manifest) all-facts))
                                                manifests
@@ -70,7 +69,7 @@
                            edges)]
     {:id id
      :label label
-     :time time
+     :time taken-at
      :weights weights
      :namespaces namespaces
      :edges marked-edges

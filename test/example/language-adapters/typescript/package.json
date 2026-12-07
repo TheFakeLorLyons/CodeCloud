@@ -1,0 +1,14 @@
+{
+  "name": "backrooms-noclip-ts",
+  "version": "0.1.0",
+  "description": "Mazes of the Backrooms' yellow rooms, and a game of escaping them, typed.",
+  "type": "module",
+  "scripts": {
+    "noclip": "node --experimental-transform-types src/cli/noclip.ts",
+    "escape": "node --experimental-transform-types src/cli/escape.ts",
+    "check": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=22.7"
+  }
+}

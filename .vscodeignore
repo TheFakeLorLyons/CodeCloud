@@ -17,3 +17,7 @@ grammars/**
 codecloud.cld
 .gitignore
 dist/cli.js
+# Hidden files and folders anywhere, such as the caches clojure-lsp,
+# clj-kondo, and Calva keep writing while the folder is open in VS Code.
+**/.*
+**/.*/**

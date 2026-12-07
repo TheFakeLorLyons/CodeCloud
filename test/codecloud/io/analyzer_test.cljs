@@ -7,6 +7,7 @@
             ["os" :as os]
             ["path" :as path]
             [cljs.test :refer [async deftest is]]
+            [codecloud.fixtures :as fixtures]
             [codecloud.io.analyzer :as analyzer]
             [codecloud.model.config :as config]))
 
@@ -60,7 +61,7 @@
                    (is (= 1 (count @(:working-facts reader))) "the cache keeps what the last reading used")))
           (.catch (fn [error] (is (nil? error) (str "the reading failed: " (.-message error)))))
           (.finally (fn []
-                      (.rmSync fs folder #js {:recursive true :force true})
+                      (fixtures/remove-folder! folder)
                       (done)))))))
 
 (deftest ignored-folders-and-files-are-listed-and-read-when-chosen
@@ -76,6 +77,7 @@
       (write! folder "target/gen/made.clj" "(ns app.made)\n(defn built [] 2)\n")
       (write! folder "out/main.clj" "(ns app.out)\n")
       (write! folder "notes.md" "# Notes\n")
+      (write! folder "notes.adoc" "= Notes\n")
       (write! folder "debug.log" "started\n")
       (write! folder "docs/cloud.png" "not really a picture")
       (-> (analyzer/ignored-entries reader configuration "")
@@ -84,7 +86,7 @@
                            {:path "target/" :folder? true :reason :git}
                            {:path ".gitignore" :folder? false :reason :type}
                            {:path "debug.log" :folder? false :reason :git}
-                           {:path "notes.md" :folder? false :reason :type}]
+                           {:path "notes.adoc" :folder? false :reason :type}]
                           entries))
                    (is (zero? more))
                    (analyzer/ignored-entries reader configuration "target/")))
@@ -95,15 +97,15 @@
                    (is (empty? entries) "nothing outside the cloud's folder is listed")
                    (read! [])))
           (.then (fn [{:keys [snapshot]}]
-                   (is (= #{"app.core"} (page-names snapshot)))
-                   (read! ["target/" "notes.md"])))
+                   (is (= #{"app.core" "notes.md"} (page-names snapshot)) "Markdown, a file type, comes in as a page")
+                   (read! ["target/" "notes.adoc"])))
           (.then (fn [{:keys [snapshot]}]
                    (let [by-name (into {} (map (juxt :name identity)) (vals (:namespaces snapshot)))]
-                     (is (= #{"app.core" "app.made" "notes.md"} (page-names snapshot)) "a chosen folder brings in what it holds")
+                     (is (= #{"app.core" "app.made" "notes.md" "notes.adoc"} (page-names snapshot)) "a chosen folder brings in what it holds")
                      (is (:ignored? (get by-name "app.made")) "marked so it shows gray")
-                     (is (:ignored? (get by-name "notes.md")) "a file of a kind CodeCloud does not read comes in as text")
+                     (is (:ignored? (get by-name "notes.adoc")) "a file of a kind CodeCloud does not read comes in as text")
                      (is (not (:ignored? (get by-name "app.core"))) "the cloud's own pages stay as they were"))))
           (.catch (fn [error] (is (nil? error) (str "the reading failed: " (.-message error)))))
           (.finally (fn []
-                      (.rmSync fs folder #js {:recursive true :force true})
+                      (fixtures/remove-folder! folder)
                       (done)))))))

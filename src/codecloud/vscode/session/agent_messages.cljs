@@ -114,9 +114,9 @@
         announce! (fn [_key _reference previous current]
                     (when (and (not= previous current) (:ready? @state))
                       (assistant-host/announce! (assistant-context session))))
-        serving-watch (fn [key reference previous current]
+        serving-watch (fn [watched-key reference previous current]
                         (when (not= (:serving? previous) (:serving? current))
-                          (announce! key reference previous current)))]
+                          (announce! watched-key reference previous current)))]
     (add-watch (:assistant-settings host) watch-key announce!)
     (add-watch (:agent-summary host) watch-key serving-watch)
     (api/disposable (fn []

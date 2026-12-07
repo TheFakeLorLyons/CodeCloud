@@ -1,10 +1,7 @@
 (ns codecloud.presentation.ignored-state
-  "The Views pane's list of what the cloud leaves out, the folders and
-  files that git, CodeCloud, or the cloud file ignore and the files of a
-  kind CodeCloud does not read. The list stays closed until opened, asks the
-  host for what a folder holds as the folder opens, and brings a chosen
-  folder or file into the cloud, where it stays ignored and shows gray.
-  The cloud remembers what was chosen."
+  "The Views pane's list of what the cloud leaves out. It asks the host what
+  a folder holds as it opens, and brings a chosen folder or file into the
+  cloud, where it shows gray and stays remembered."
   (:require [codecloud.model.ignored :as ignored]
             [codecloud.presentation.handling :refer [changed send-effect unchanged]]))
 

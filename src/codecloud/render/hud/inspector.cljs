@@ -10,7 +10,7 @@
             [codecloud.presentation.layers :as layers]
             [codecloud.presentation.page :as page]
             [codecloud.presentation.scene :as scene]
-            [codecloud.presentation.ui-state :as ui-state]
+            [codecloud.presentation.shown :as shown]
             [codecloud.presentation.wording :as wording]
             [codecloud.render.dom :as dom]
             [codecloud.render.hud.swatches :as swatches]
@@ -41,9 +41,9 @@
      :else nil)])
 
 (defn- header
-  "The panel's header, holding the name, which shows the details again
-  while they are minimized, a button minimizing them to this header, and
-  one setting the page or folder back."
+  "The panel's header: the name, which shows minimized details again, and
+  buttons that minimize them, hide the panel until I shows it, and set the
+  page or folder back."
   [dispatch name-parts]
   [:header.inspector-header
    [:h2.inspector-name {:on-click (fn [^js event]
@@ -52,6 +52,9 @@
     (words/name-heading name-parts)]
    [:span.inspector-tools
     [:button.icon-button.minimize-button {:on-click #(dispatch [:toggle-inspector])} icons/chevron-up]
+    [:button.icon-button.hide-inspector-button {:aria-label "Hide the inspector" :title "Hide the inspector (I)"
+                                                :on-click #(dispatch [:toggle-inspector-hidden])}
+     icons/eye-off]
     [:button.icon-button {:aria-label "Set it back" :title "Set it back (Esc)" :on-click #(dispatch [:click-empty])}
      icons/close]]])
 
@@ -227,7 +230,7 @@
   (let [{:keys [metric label unit]} (arrangement/arrangement (:arrangement state))]
     (when metric
       (let [snapshot (:visible-snapshot state)
-            ranked (arrangement/ranked-ids snapshot (ui-state/visible-ids state) metric)
+            ranked (arrangement/ranked-ids snapshot (shown/visible-ids state) metric)
             place (first (keep-indexed (fn [index id] (when (= id namespace-id) index)) ranked))]
         (when place
           {:rank (inc place)
@@ -254,12 +257,16 @@
              :dispatch dispatch
              :shown (atom nil)})
    :update (fn [{:keys [root dispatch shown]} {:keys [focused-id lifted-folder visible-snapshot arrangement
-                                                      page-colors layer-contexts active-layers inspector-minimized?]
+                                                      page-colors layer-contexts active-layers inspector-minimized?
+                                                      inspector-hidden?]
                                                :as state}]
-             (let [shown-key [focused-id lifted-folder visible-snapshot arrangement page-colors layer-contexts active-layers]]
+             (let [shown-key [focused-id lifted-folder visible-snapshot arrangement page-colors layer-contexts active-layers
+                              inspector-hidden?]]
                (when (not= shown-key @shown)
                  (reset! shown shown-key)
                  (cond
+                   inspector-hidden? (dom/toggle-class! root "is-open" false)
+
                    (and focused-id (get-in visible-snapshot [:namespaces focused-id]))
                    (do (dom/replace-children! root (namespace-inspector dispatch state focused-id
                                                                         (not= :working-tree (:id visible-snapshot))

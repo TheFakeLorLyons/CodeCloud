@@ -1,26 +1,23 @@
 (ns codecloud.presentation.repl-state-test
-  "Checks the REPL pane's state as tabs of REPLs and shells open and take
-  what is typed into them, the pane follows the page last clicked, code
-  from the page being edited evaluates in Calva's scopes and loads, and
-  the pane remembers its size."
   (:require [clojure.test :refer [deftest is testing]]
             [codecloud.presentation.repl-state :as repl-state]
-            [codecloud.presentation.ui-state :as ui-state]))
+            [codecloud.presentation.ui-state :as ui-state]
+            [codecloud.presentation.windows-state :as windows-state]))
 
 (def ^:private snapshot
   {:id :working-tree
-   :namespaces {"app.core" {:id "app.core" :name "app.core" :kind :namespace :importance 1.0
+   :namespaces {"app.core" {:id "app.core" :name "app.core" :kind :namespace :language :clojure :importance 1.0
                             :files [{:path "src/app/core.clj" :dialect "clj"}] :requires ["app.db" "app.util"]}
-                "app.db" {:id "app.db" :name "app.db" :kind :namespace :importance 0.6
+                "app.db" {:id "app.db" :name "app.db" :kind :namespace :language :clojure :importance 0.6
                           :files [{:path "src/app/db.clj" :dialect "clj"}] :requires ["app.util"]
                           :definitions [{:name "add" :kind :function :line 2 :end-line 3 :path "src/app/db.clj"}]}
-                "app.util" {:id "app.util" :name "app.util" :kind :namespace :importance 0.8
+                "app.util" {:id "app.util" :name "app.util" :kind :namespace :language :clojure :importance 0.8
                             :files [{:path "src/app/util.cljc" :dialect "cljc"}] :requires []}
-                "app.ui" {:id "app.ui" :name "app.ui" :kind :namespace :importance 0.3
+                "app.ui" {:id "app.ui" :name "app.ui" :kind :namespace :language :clojure :importance 0.3
                           :files [{:path "src/app/ui.cljs" :dialect "cljs"}] :requires ["app.util" "app.core"]}
-                "app.loop-a" {:id "app.loop-a" :name "app.loop-a" :kind :namespace :importance 0.2
+                "app.loop-a" {:id "app.loop-a" :name "app.loop-a" :kind :namespace :language :clojure :importance 0.2
                               :files [{:path "src/app/loop_a.clj" :dialect "clj"}] :requires ["app.loop-b"]}
-                "app.loop-b" {:id "app.loop-b" :name "app.loop-b" :kind :namespace :importance 0.2
+                "app.loop-b" {:id "app.loop-b" :name "app.loop-b" :kind :namespace :language :clojure :importance 0.2
                               :files [{:path "src/app/loop_b.clj" :dialect "clj"}] :requires ["app.loop-a" "app.util"]}
                 "web/page.js" {:id "web/page.js" :name "web/page.js" :kind :file :importance 0.1
                                :files [{:path "web/page.js"}] :requires []}}
@@ -34,6 +31,9 @@
 
 (defn- log-of [state tab]
   (mapv (juxt :kind :text) (get-in state [:repl :sessions tab :log])))
+
+(defn- after-all [state events]
+  (:state (ui-state/handle-all state events)))
 
 (defn- connected [state tab]
   (:state (ui-state/handle state [:host {:type :host/repl-status :tab tab :status :connected :port 7888
@@ -226,10 +226,10 @@
              (sent-messages (:effects (ui-state/handle lifted [:repl-submit "(add 1 2)"]))))
           "code typed into the pane runs there, read from that file so its ns form can load first"))
     (testing "a namespace the pane's code moves into brings the file holding it, or none outside the cloud"
-      (let [moved (fn [ns]
+      (let [moved (fn [namespace-name]
                     (get-in (:state (ui-state/handle-all lifted [[:repl-submit "(in-ns 'elsewhere)"]
                                                                  [:host {:type :host/repl-output :tab "tab-1" :id "eval-0"
-                                                                         :value "#namespace[elsewhere]" :ns ns}]]))
+                                                                         :value "#namespace[elsewhere]" :ns namespace-name}]]))
                             [:repl :sessions "tab-1"]))]
         (is (= ["app.core" "src/app/core.clj"] ((juxt :ns :ns-path) (moved "app.core"))))
         (is (= ["scratch" nil] ((juxt :ns :ns-path) (moved "scratch"))))))
@@ -383,6 +383,60 @@
                                           [:host {:type :host/init :repl-geometry {:left 1 :top 2 :width 300 :height 200}}]))
                  [:repl :geometry]))
       "the place comes back with the host's first message"))
+
+(deftest sessions-stand-in-the-grid
+  (let [opened (:state (ui-state/handle-all ui-state/initial-state
+                                            [[:repl-new-tab :shell]
+                                             [:host {:type :host/shell-status :tab "tab-1" :status :ready :terminal? true :label "bash"}]
+                                             [:repl-new-tab :repl]]))]
+    (is (true? (get-in opened [:repl :sessions "tab-1" :terminal?])) "a shell in a pseudoterminal shows as a terminal")
+    (testing "pinning the session the pane shows turns the pane to another the grid does not show"
+      (let [{pinned :state effects :effects} (ui-state/handle opened [:pin-session "tab-2"])]
+        (is (= [{:kind :repl :id "tab-2" :session :repl}] (get-in pinned [:grid :cells 0 :tabs])))
+        (is (= ["tab-1" true] ((juxt :active :open?) (:repl pinned))))
+        (is (= #{"tab-2"} (windows-state/shown-session-ids pinned)))
+        (is (= [:grid] (keep #(get-in % [1 :key]) effects)))))
+    (testing "the pane closes once the grid shows every session"
+      (is (false? (get-in (after-all opened [[:pin-session "tab-2"] [:pin-session "tab-1"]]) [:repl :open?]))))
+    (testing "a session sent back from the grid shows in the pane"
+      (let [back (after-all opened [[:pin-session "tab-2"] [:pin-session "tab-1"] [:close-grid-tab 1 0]])]
+        (is (= ["tab-1" true] ((juxt :active :open?) (:repl back))))
+        (is (= 1 (count (get-in back [:grid :cells]))))))
+    (testing "a session closed for good leaves the grid too"
+      (let [{closed :state effects :effects} (ui-state/handle (after-all opened [[:pin-session "tab-1"]]) [:repl-close-tab "tab-1"])]
+        (is (empty? (get-in closed [:grid :cells])))
+        (is (= [{:type :view/repl-close :tab "tab-1"}] (filter #(= :view/repl-close (:type %)) (sent-messages effects))))
+        (is (= [:grid] (keep #(get-in % [1 :key]) effects)))))
+    (testing "an event naming a session acts on it, whatever the pane shows"
+      (is (= [{:type :view/shell-interrupt :tab "tab-1"}] (sent-messages (:effects (ui-state/handle opened [:repl-interrupt "tab-1"])))))
+      (is (= [[:clear-terminal "tab-1"]] (:effects (ui-state/handle opened [:repl-clear "tab-1"])))
+          "a terminal clears its own screen")
+      (is (= [{:type :view/repl-connect :tab "tab-2" :port 7888}]
+             (sent-messages (:effects (ui-state/handle opened [:repl-submit "7888" "tab-2"]))))))
+    (testing "a shell tab may start Claude Code"
+      (is (= [{:type :view/shell-open :tab "tab-3" :start-agent? true}]
+             (sent-messages (:effects (ui-state/handle opened [:start-agent])))))
+      (is (= [{:type :view/shell-open :tab "tab-3" :start-agent? true}]
+             (sent-messages (:effects (ui-state/handle opened [:host {:type :host/start-agent}]))))))))
+
+(deftest a-new-session-takes-the-place-of-one-that-ended
+  (let [remembered {:cells [{:tabs [{:kind :page :id "app.core"} {:kind :repl :id "tab-4" :session :shell}] :active 1 :zoom 1.2}
+                            {:tabs [{:kind :repl :id "tab-2" :session :repl}] :active 0 :zoom 1}]
+                    :shown? true}
+        {revived :state effects :effects} (ui-state/handle ui-state/initial-state
+                                                           [:host {:type :host/init :grid remembered :sessions []}])]
+    (is (= [[{:kind :page :id "app.core"} {:kind :repl :id "tab-5" :session :shell}]
+            [{:kind :repl :id "tab-6" :session :repl}]]
+           (map :tabs (get-in revived [:grid :cells])))
+        "a new shell and a new REPL take the places of those that ended with VS Code, past their numbers")
+    (is (= [{:type :view/shell-open :tab "tab-5"} {:type :view/repl-connect :tab "tab-6"}]
+           (filter #(contains? #{:view/shell-open :view/repl-connect} (:type %)) (sent-messages effects))))
+    (is (= [:shell :repl] (map #(get-in revived [:repl :sessions % :kind]) ["tab-5" "tab-6"])))
+    (testing "sessions the host still has stay as they are"
+      (let [{kept :state kept-effects :effects} (ui-state/handle ui-state/initial-state
+                                                                 [:host {:type :host/init :grid remembered :sessions ["tab-4" "tab-2"]}])]
+        (is (= (map :tabs (:cells remembered)) (map :tabs (get-in kept [:grid :cells]))))
+        (is (empty? (filter #(contains? #{:view/shell-open :view/repl-connect} (:type %)) (sent-messages kept-effects))))))))
 
 (deftest a-reloaded-view-gets-its-tabs-back
   (let [state (:state (ui-state/handle-all ui-state/initial-state

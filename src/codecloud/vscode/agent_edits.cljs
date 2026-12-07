@@ -1,19 +1,18 @@
 (ns codecloud.vscode.agent-edits
-  "Changes to files that no person made, handed to the agent hub to credit
-  to an agent. They are edits to open documents that neither the person's
-  typing, an undo or a redo, a save's formatting, nor a cloud made, and
-  writes to disk no save in VS Code explains, as when an agent in a
-  terminal edits a file. Each is found by comparing the file's lines with
-  the text CodeCloud last knew of it."
-  (:require ["path" :as path]
-            [clojure.string :as string]
+  "Changes no person made, handed to the agent hub to credit to an agent:
+  edits to open documents from no typing, undo, redo, save formatting, or
+  cloud, and disk writes no save explains, found by comparing lines."
+  (:require [clojure.string :as string]
             [codecloud.agents.presence :as presence]
             [codecloud.io.files :as files]
             [codecloud.io.task :as task]
             [codecloud.model.source :as source]
             [codecloud.vscode.agents :as agents]
             [codecloud.vscode.api :as api]
-            [codecloud.vscode.clouds :as clouds]))
+            [codecloud.vscode.api.documents :as documents]
+            [codecloud.vscode.api.editors :as editors]
+            [codecloud.vscode.clouds :as clouds]
+            ["path" :as path]))
 
 (def ^:private most-texts
   "Files whose text CodeCloud keeps for finding what changed in them."
@@ -97,16 +96,14 @@
     (= before after) nil
     :else (some-> (presence/line-change (text-lines before) (text-lines after)) (assoc :path file-path))))
 
-(defn- typed?
-  "True when an edit to `document` looks typed by the person, in the
-  focused window's active editor, unsaved, with a caret within two lines
-  of it."
+(defn- near-caret?
+  "True when an edit to `document` lies within two lines of a caret in the
+  focused window's active editor, where the person types."
   [document spans]
   (let [reach 2]
     (boolean
-     (and (api/window-focused?)
-          (api/document-dirty? document)
-          (when-let [caret-lines (api/active-caret-lines document)]
+     (and (editors/window-focused?)
+          (when-let [caret-lines (editors/active-caret-lines document)]
             (some (fn [[first-line last-line]]
                     (some #(<= (- first-line reach) (inc %) (+ last-line reach)) caret-lines))
                   spans))))))
@@ -120,26 +117,41 @@
     (when-let [began (get-in @tracker [:saving text-key])]
       (< (- now began) save-allowance-milliseconds))))
 
+(defn- saved-since?
+  "True when VS Code began saving the file at `text-key` at or after
+  `moment`, which it does only for a document left unsaved."
+  [tracker text-key moment]
+  (let [{:keys [saving saved]} @tracker]
+    (boolean (some #(some-> (get % text-key) (>= moment)) [saving saved]))))
+
 (defn- document-edited!
-  "Follows an edit to an open document. One that no person and no cloud
-  made goes to the hub while an agent is connected, and the document's
-  text becomes the text known."
+  "Sends the hub an edit to an open document that neither the person nor a
+  cloud made, while an agent is connected. VS Code marks a typed document
+  unsaved a moment after the keystroke, hence the wait."
   [{:keys [agent-edits] :as host} cloud-editing? document {:keys [reason spans]}]
-  (let [file-path (api/document-path document)
+  (let [file-path (documents/document-path document)
+        text-key (path-key file-path)
         before (known-text agent-edits file-path)
-        after (source/normalize-text (api/document-text document))]
+        after (source/normalize-text (documents/document-text document))
+        edited-at (js/Date.now)]
     (remember! agent-edits file-path after)
     (when (and (agents/agents-present? host)
                (nil? reason)
                (not (cloud-editing? file-path))
-               (not (saving? agent-edits (path-key file-path) (js/Date.now)))
-               (not (typed? document spans)))
+               (not (saving? agent-edits text-key edited-at)))
       (when-let [change (change-between file-path before after)]
-        (agents/note-change! host change)))))
+        (let [near (near-caret? document spans)
+              unsaved (documents/document-dirty? document)
+              unsaved-mark-milliseconds 100]
+          (js/setTimeout #(when-not (and near (or unsaved
+                                                  (documents/document-dirty? document)
+                                                  (saved-since? agent-edits text-key edited-at)))
+                            (agents/note-change! host change))
+                         unsaved-mark-milliseconds))))))
 
 (defn- open-document-at [file-path]
   (let [wanted (path-key file-path)]
-    (some #(when (= wanted (path-key (api/document-path %))) %) (api/open-documents))))
+    (some #(when (= wanted (path-key (documents/document-path %))) %) (documents/open-documents))))
 
 (defn- follow-disk-change!
   "Follows a settled change on disk to `file-path`. A save or reload
@@ -153,7 +165,7 @@
         agent-present? (agents/agents-present? host)]
     (cond
       (and saved-at (< (- (js/Date.now) saved-at) recent-save-milliseconds)) (task/resolved nil)
-      (and document (not (api/document-dirty? document))) (task/resolved nil)
+      (and document (not (documents/document-dirty? document))) (task/resolved nil)
       document (task/resolved (when agent-present? (agents/note-change! host {:path file-path})))
       (not (or agent-present? (known-text agent-edits file-path))) (task/resolved nil)
       :else (task/then (files/read-text file-path)
@@ -187,24 +199,24 @@
   `cloud-editing?` tells whether a cloud is applying an edit to a path."
   [{:keys [agent-edits presence-summary] :as host} cloud-editing?]
   (let [learn! (fn [document]
-                 (remember! agent-edits (api/document-path document) (source/normalize-text (api/document-text document))))]
-    (doseq [document (api/open-documents)]
+                 (remember! agent-edits (documents/document-path document) (source/normalize-text (documents/document-text document))))]
+    (doseq [document (documents/open-documents)]
       (learn! document))
     (add-watch presence-summary ::learning (fn [_key _reference previous current]
                                              (when (not= previous current)
                                                (learn-touched-files! host current))))
     [(api/disposable #(remove-watch presence-summary ::learning))
-     (api/on-document-open! learn!)
-     (api/on-document-close! (fn [document]
-                               ;; Closing without saving leaves the file as it was on disk.
-                               (when (api/document-dirty? document)
-                                 (forget! agent-edits (api/document-path document)))))
-     (api/on-document-edit! (fn [document edit] (document-edited! host cloud-editing? document edit)))
-     (api/on-document-will-save! (fn [document]
-                                   (swap! agent-edits assoc-in [:saving (path-key (api/document-path document))] (js/Date.now))))
-     (api/on-document-save! (fn [document]
-                              (let [text-key (path-key (api/document-path document))]
-                                (swap! agent-edits #(-> %
-                                                        (update :saving dissoc text-key)
-                                                        (assoc-in [:saved text-key] (js/Date.now))))
-                                (learn! document))))]))
+     (documents/on-document-open! learn!)
+     (documents/on-document-close! (fn [document]
+                                     ;; Closing without saving leaves the file as it was on disk.
+                                     (when (documents/document-dirty? document)
+                                       (forget! agent-edits (documents/document-path document)))))
+     (documents/on-document-edit! (fn [document edit] (document-edited! host cloud-editing? document edit)))
+     (documents/on-document-will-save! (fn [document]
+                                         (swap! agent-edits assoc-in [:saving (path-key (documents/document-path document))] (js/Date.now))))
+     (documents/on-document-save! (fn [document]
+                                    (let [text-key (path-key (documents/document-path document))]
+                                      (swap! agent-edits #(-> %
+                                                              (update :saving dissoc text-key)
+                                                              (assoc-in [:saved text-key] (js/Date.now))))
+                                      (learn! document))))]))

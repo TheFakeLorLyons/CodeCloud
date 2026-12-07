@@ -4,7 +4,8 @@
   (:require [clojure.string :as string]
             [codecloud.counting :as counting]
             [codecloud.presentation.scene :as scene]
-            [codecloud.presentation.ui-state :as ui-state]
+            [codecloud.presentation.search :as search]
+            [codecloud.presentation.shown :as shown]
             [codecloud.presentation.wording :as wording]
             [codecloud.render.dom :as dom]
             [codecloud.render.hud.words :as words]))
@@ -68,8 +69,8 @@
                (let [shown-key [query selected snapshot]]
                  (when (and open? (not= shown-key @shown))
                    (reset! shown shown-key)
-                   (let [matches (scene/search-results snapshot query (ui-state/visible-ids state))
-                         listed (take ui-state/search-result-limit matches)
+                   (let [matches (scene/search-results snapshot query (shown/visible-ids state))
+                         listed (take search/search-result-limit matches)
                          [singular plural] (wording/unit-words snapshot)]
                      (.setAttribute input "placeholder" (str "Find a " singular))
                      (.setAttribute input "aria-label" (str "Find a " singular))

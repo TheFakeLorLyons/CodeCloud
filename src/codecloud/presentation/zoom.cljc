@@ -25,6 +25,21 @@
   (let [fraction (max 0.0 (min 1.0 (double (/ (- value edge-start) (- edge-end edge-start)))))]
     (* fraction fraction (- 3 (* 2 fraction)))))
 
+(def magnification-percents
+  "How much a cell of the grid magnifies what it shows, in percent of the
+  editor's size, as the least, the usual, the most, and the step of its
+  buttons."
+  {:least 50 :usual 100 :most 300 :step 10})
+
+(defn bounded-percent
+  "`percent` rounded and kept within the magnification's limits, or the
+  usual when it is no number."
+  [percent]
+  (let [{:keys [least usual most]} magnification-percents]
+    (if (and (number? percent) (not (NaN? percent)))
+      (max least (min most (Math/round (double percent))))
+      usual)))
+
 (def font-zoom-step
   "Share of the base font size that one VS Code editor font zoom step adds
   or removes."

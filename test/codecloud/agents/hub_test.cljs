@@ -22,14 +22,22 @@
    :arguments [(path/resolve "dist/wavescope.mjs")]
    :environment {}})
 
+(defn- hub-options
+  [more]
+  (merge {:address "127.0.0.1" :port 0 :token token :version "test"
+          :roots (constantly [fixture-root]) :wavescope wavescope}
+         more))
+
+(defn- polyglot-cloud
+  [snapshot carets]
+  (fn []
+    (js/Promise.resolve
+     {:snapshot snapshot :cloud-name "polyglot" :root fixture-root :workspace-roots [fixture-root]
+      :named-views {} :focus nil :open? true :visible? true :carets carets
+      :read-text #(files/read-text (files/absolute-path fixture-root %))})))
+
 (defn- start-hub! [present]
-  (hub/start! {:address "127.0.0.1"
-               :port 0
-               :token token
-               :version "test"
-               :roots (constantly [fixture-root])
-               :wavescope wavescope
-               :on-agents #(reset! present %)}))
+  (hub/start! (hub-options {:on-agents #(reset! present %)})))
 
 (defn- result-text [result]
   (get-in result ["content" 0 "text"]))
@@ -39,10 +47,47 @@
   [summary]
   (keep #(some-> (re-find #"^\[(\d+)" %) second js/parseInt) (string/split-lines summary)))
 
+(defn- listen!
+  "Opens `agent`'s event stream on the hub, adding what arrives to the
+  `heard` atom. Returns the request, to abort when done."
+  [{:keys [port session] hub-token :token} heard]
+  (doto (.get http #js {:host "127.0.0.1" :port port :path hub/endpoint
+                        :headers (clj->js (assoc (agent/headers-for hub-token session) "Accept" "text/event-stream"))}
+              (fn [^js response] (.on response "data" #(swap! heard str %))))
+    (.on "error" (fn [_error] nil))))
+
+(defn- heard-within
+  "Resolves to true once `heard` holds `text`, or to false after a while."
+  [heard text]
+  (js/Promise.
+   (fn [fulfill _reject]
+     (let [started (js/Date.now)
+           patience 3000]
+       (letfn [(check [] (cond
+                           (string/includes? @heard text) (fulfill true)
+                           (> (- (js/Date.now) started) patience) (fulfill false)
+                           :else (js/setTimeout check 10)))]
+         (check))))))
+
+(defn- true-within
+  "Resolves to true once `ready?` returns true, or to false after
+  `patience` milliseconds, three seconds unless given."
+  ([ready?] (true-within ready? 3000))
+  ([ready? patience]
+   (js/Promise.
+    (fn [fulfill _reject]
+      (let [started (js/Date.now)]
+        (letfn [(check [] (cond
+                            (ready?) (fulfill true)
+                            (> (- (js/Date.now) started) patience) (fulfill false)
+                            :else (js/setTimeout check 10)))]
+          (check)))))))
+
 (deftest an-agent-reads-through-the-hub
   (async done
     (let [hub-holder (atom nil)
           agent-holder (atom nil)
+          stream-holder (atom nil)
           present (atom [])]
       (-> (start-hub! present)
           (.then (fn [started]
@@ -51,8 +96,13 @@
                    (agent/connect! (:port started) token {"name" "claude-code" "version" "2.1.0"})))
           (.then (fn [connected]
                    (reset! agent-holder connected)
-                   (is (= ["Claude Code"] (map :name @present)) "the hub reports the agent as present")
-                   (agent/ask! connected "tools/list" {})))
+                   (is (empty? @present) "an agent that has neither listened nor called a tool is still connecting")
+                   (reset! stream-holder (listen! connected (atom "")))
+                   (true-within #(seq @present))))
+          (.then (fn [listed?]
+                   (is listed? "the hub reports the agent as present once it listens, as Claude Code does as it starts")
+                   (is (= [["Claude Code" :connected]] (map (juxt :name :status) @present)))
+                   (agent/ask! @agent-holder "tools/list" {})))
           (.then (fn [answer]
                    (is (= ["cloud_overview" "page_details" "uses_of" "path_between" "cloud_view" "viewer_focus"
                            "announce_work" "point_out" "coworkers"
@@ -90,6 +140,7 @@
                    (is (true? (get result "isError")) "a missing file is a failed result, not a broken session")))
           (.catch (fn [error] (is (nil? error) (str "the hub failed: " (.-message error)))))
           (.finally (fn []
+                      (some-> ^js @stream-holder .destroy)
                       (if-let [running @hub-holder]
                         (.finally (hub/stop! running) done)
                         (done))))))))
@@ -104,13 +155,7 @@
                                  (get-in answer ["result" "tools"])))
           original-description (some #(when (= "query_wavelet_context" (get % "name")) (get % "description"))
                                      tools/wavescope-tools)]
-      (-> (hub/start! {:address "127.0.0.1"
-                       :port 0
-                       :token token
-                       :version "test"
-                       :roots (constantly [fixture-root])
-                       :wavescope wavescope
-                       :wavescope-bands (fn [] @bands)})
+      (-> (hub/start! (hub-options {:wavescope-bands (fn [] @bands)}))
           (.then (fn [started]
                    (reset! hub-holder started)
                    (agent/connect! (:port started) token {"name" "claude-code" "version" "2.1.0"})))
@@ -177,18 +222,8 @@
           hub-holder (atom nil)
           agent-holder (atom nil)
           call! (fn [tool-name arguments] (agent/call-tool! @agent-holder tool-name arguments))]
-      (-> (hub/start! {:address "127.0.0.1"
-                       :port 0
-                       :token token
-                       :version "test"
-                       :roots (constantly [fixture-root])
-                       :wavescope wavescope
-                       :cloud (fn []
-                                (js/Promise.resolve
-                                 {:snapshot snapshot :cloud-name "polyglot" :root fixture-root :workspace-roots [fixture-root]
-                                  :named-views {} :focus nil :open? true :visible? true :carets carets
-                                  :read-text #(files/read-text (files/absolute-path fixture-root %))}))
-                       :carets (constantly carets)})
+      (-> (hub/start! (hub-options {:cloud (polyglot-cloud snapshot carets)
+                                     :carets (constantly carets)}))
           (.then (fn [started]
                    (reset! hub-holder started)
                    (agent/connect! (:port started) token {"name" "opencode" "version" "1.19.5"})))
@@ -196,7 +231,7 @@
                    (reset! agent-holder connected)
                    (call! "cloud_overview" {"limit" 3})))
           (.then (fn [result]
-                   (is (string/starts-with? (result-text result) "polyglot: 33 pages in 33 files") (result-text result))
+                   (is (string/starts-with? (result-text result) "polyglot: 35 pages in 35 files") (result-text result))
                    (call! "uses_of" {"name" "bandpass"})))
           (.then (fn [result]
                    (is (string/includes? (result-text result) "  src/eeg/stream.py:20 in Stream.read: filtered = bandpass(raw, 1, 50, board.RATE)")
@@ -243,21 +278,12 @@
           hub-holder (atom nil)
           claude-holder (atom nil)
           opencode-holder (atom nil)
+          streams (atom [])
           summaries (atom [])
           latest #(peek @summaries)]
-      (-> (hub/start! {:address "127.0.0.1"
-                       :port 0
-                       :token token
-                       :version "test"
-                       :roots (constantly [fixture-root])
-                       :wavescope wavescope
-                       :cloud (fn []
-                                (js/Promise.resolve
-                                 {:snapshot snapshot :cloud-name "polyglot" :root fixture-root :workspace-roots [fixture-root]
-                                  :named-views {} :focus nil :open? true :visible? true :carets carets
-                                  :read-text #(files/read-text (files/absolute-path fixture-root %))}))
-                       :carets (constantly carets)
-                       :on-presence #(swap! summaries conj %)})
+      (-> (hub/start! (hub-options {:cloud (polyglot-cloud snapshot carets)
+                                     :carets (constantly carets)
+                                     :on-presence #(swap! summaries conj %)}))
           (.then (fn [started]
                    (reset! hub-holder started)
                    (is (false? (hub/note-change! started {:path filters :start 1 :end 1 :added 1 :removed 1}))
@@ -268,6 +294,12 @@
                    (agent/connect! (:port @hub-holder) token {"name" "opencode" "version" "1.19.5"})))
           (.then (fn [connected]
                    (reset! opencode-holder connected)
+                   (is (nil? (agent-named (latest) "opencode")) "an agent yet to listen or call a tool is still connecting")
+                   (swap! streams conj (listen! @claude-holder (atom "")) (listen! connected (atom "")))
+                   (true-within #(agent-named (latest) "opencode"))))
+          (.then (fn [_]
+                   (is (= [nil nil true :connected 0] ((juxt :place :doing :present? :connection :calls) (agent-named (latest) "opencode")))
+                       "an agent shows from the moment it listens, before it reads anything")
                    (agent/call-tool! @claude-holder "query_wavelet_context" {"file" "src/app/core.cljs" "center" 2})))
           (.then (fn [result]
                    (let [[first-shown last-shown] (get-in (js->clj (js/JSON.parse (result-text result))) ["bands" "fine" "range"])
@@ -312,9 +344,17 @@
                    (is (= "reading around the person's caret" (:doing (agent-named (latest) "Claude Code"))) "a failed call reads nothing")
                    (hub/dismiss-pin! @hub-holder "pin-1")
                    (is (empty? (:pins (latest))) "the person dismisses the pin")
-                   (is (= (latest) (hub/presence-summary @hub-holder)))))
+                   (is (= (latest) (hub/presence-summary @hub-holder)))
+                   (.destroy ^js (first @streams))
+                   (true-within #(= :reconnecting (:connection (agent-named (latest) "Claude Code"))))))
+          (.then (fn [reconnecting?]
+                   (is reconnecting? "an agent whose stream closed shows as reconnecting at once")
+                   (true-within #(= :disconnected (:connection (agent-named (latest) "Claude Code"))) 6000)))
+          (.then (fn [disconnected?]
+                   (is disconnected? "and as disconnected once the grace runs out, without waiting for the next look")))
           (.catch (fn [error] (is (nil? error) (str "the hub failed: " (.-message error)))))
           (.finally (fn []
+                      (doseq [^js stream @streams] (.destroy stream))
                       (if-let [running @hub-holder]
                         (.finally (hub/stop! running) done)
                         (done))))))))
@@ -326,19 +366,9 @@
           client-holder (atom nil)
           present (atom [])
           summaries (atom [])]
-      (-> (hub/start! {:address "127.0.0.1"
-                       :port 0
-                       :token token
-                       :version "test"
-                       :roots (constantly [fixture-root])
-                       :wavescope wavescope
-                       :cloud (fn []
-                                (js/Promise.resolve
-                                 {:snapshot snapshot :cloud-name "polyglot" :root fixture-root :workspace-roots [fixture-root]
-                                  :named-views {} :focus nil :open? true :visible? true :carets nil
-                                  :read-text #(files/read-text (files/absolute-path fixture-root %))}))
-                       :on-agents #(reset! present %)
-                       :on-presence #(swap! summaries conj %)})
+      (-> (hub/start! (hub-options {:cloud (polyglot-cloud snapshot nil)
+                                     :on-agents #(reset! present %)
+                                     :on-presence #(swap! summaries conj %)}))
           (.then (fn [started]
                    (reset! hub-holder started)
                    (mcp-client/connect! {:url (hub/url started) :token token
@@ -349,9 +379,10 @@
                    (mcp-client/list-tools! client)))
           (.then (fn [listed]
                    (is (= 16 (count listed)))
-                   (is (= ["Assistant (test-model)"] (map :name @present)) "the assistant counts among the agents present")
+                   (is (empty? @present) "the assistant, yet to call a tool, is still connecting")
                    (mcp-client/call-tool! @client-holder "page_details" {"page" "src/eeg/filters.py"})))
           (.then (fn [result]
+                   (is (= ["Assistant (test-model)"] (map :name @present)) "once it calls a tool, the assistant counts among the agents present")
                    (is (not (get result "isError")) (str result))
                    (is (string/starts-with? (get-in result ["content" 0 "text"]) "src/eeg/filters.py") (str result))
                    (is (= ["AT" "studying src/eeg/filters.py"]
@@ -368,28 +399,6 @@
                         (.finally (hub/stop! running) done)
                         (done))))))))
 
-(defn- listen!
-  "Opens `agent`'s event stream on the hub, adding what arrives to the
-  `heard` atom. Returns the request, to abort when done."
-  [{:keys [port token session]} heard]
-  (doto (.get http #js {:host "127.0.0.1" :port port :path hub/endpoint
-                        :headers (clj->js (assoc (agent/headers-for token session) "Accept" "text/event-stream"))}
-              (fn [^js response] (.on response "data" #(swap! heard str %))))
-    (.on "error" (fn [_error] nil))))
-
-(defn- heard-within
-  "Resolves to true once `heard` holds `text`, or to false after a while."
-  [heard text]
-  (js/Promise.
-   (fn [resolve _reject]
-     (let [started (js/Date.now)
-           patience 3000]
-       (letfn [(check [] (cond
-                           (string/includes? @heard text) (resolve true)
-                           (> (- (js/Date.now) started) patience) (resolve false)
-                           :else (js/setTimeout check 10)))]
-         (check))))))
-
 (deftest reporting-follows-the-level-the-person-sets
   (async done
     (let [level (atom :full)
@@ -400,19 +409,9 @@
           heard (atom "")
           summaries (atom [])
           names (fn [answer] (mapv #(get % "name") (get-in answer ["result" "tools"])))]
-      (-> (hub/start! {:address "127.0.0.1"
-                       :port 0
-                       :token token
-                       :version "test"
-                       :roots (constantly [fixture-root])
-                       :wavescope wavescope
-                       :reporting (fn [] @level)
-                       :cloud (fn []
-                                (js/Promise.resolve
-                                 {:snapshot snapshot :cloud-name "polyglot" :root fixture-root :workspace-roots [fixture-root]
-                                  :named-views {} :focus nil :open? true :visible? true :carets {}
-                                  :read-text #(files/read-text (files/absolute-path fixture-root %))}))
-                       :on-presence #(swap! summaries conj %)})
+      (-> (hub/start! (hub-options {:reporting (fn [] @level)
+                                     :cloud (polyglot-cloud snapshot {})
+                                     :on-presence #(swap! summaries conj %)}))
           (.then (fn [started]
                    (reset! hub-holder started)
                    (agent/connect! (:port started) token {"name" "claude-code" "version" "2.1.0"})))

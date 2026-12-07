@@ -1,0 +1,40 @@
+// Mixins, imported by reference: the .panel rule set reaches the output only
+// where a sheet mixes it in.
+
+// A cell's glyph and its color, with a detached rule set for more.
+.glyph(@symbol; @color: @ink; @more: {}) {
+  &::before {
+    content: @symbol;
+    color: @color;
+    @more();
+  }
+}
+
+// Each level's theme, written from the first level to the one at @index.
+.levels(@index) when (@index > 0) {
+  .levels(@index - 1);
+  @name: extract(@level-names, @index);
+  @theme: @@name;
+  &.level--@{name} {
+    --wall: @theme[wall];
+    --floor: @theme[floor];
+    --wall-glyph: @theme[wall-glyph];
+    --floor-glyph: @theme[floor-glyph];
+  }
+}
+
+// Cells shrink a step for every 10rem the map loses, up to @steps steps.
+.shrinking(@steps; @step: 1) when (@step <= @steps) {
+  @width: (40rem - 10rem * @step);
+  @query: ~"map (width < @{width})";
+  @container @{query} {
+    .cell {
+      font-size: ((8 - @step) / 8 * 1rem);
+    }
+  }
+  .shrinking(@steps; @step + 1);
+}
+
+.panel {
+  border: 2px solid @carpet;
+}

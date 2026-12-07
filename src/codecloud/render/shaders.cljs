@@ -246,12 +246,9 @@
    }")
 
 (def room-fragment
-  "A room or a maze of rooms around an eye 1.5 meters above the floor,
-  walked cell by cell until a wall stops the view. A maze's walls are
-  boxes 16 centimeters thick, with a post wherever walls meet, so a wall
-  seen end on shows its end. Patterns follow
-  codecloud.presentation.environments/patterns and even out where finer
-  than a pixel."
+  "A room or maze around an eye 1.5 meters above the floor, walked cell by
+  cell until a wall stops the view. Maze walls are 16 centimeter boxes with
+  posts where they meet; patterns follow environments/patterns."
   (str
    "uniform mat4 inverseProjection;
     uniform mat4 cameraWorld;

@@ -1,8 +1,7 @@
 (ns codecloud.render.folders
-  "Folder clouds as one mesh of puffs following the pages, lit from above
-  and tinted toward each folder's hue. Billows spread over a sphere, so a
-  cloud is round from every side. An environment light to draw shows each
-  folder as one flat disc instead, or shows none."
+  "Folder clouds as one mesh of puffs following the pages, lit from above,
+  tinted by folder hue, and round from every side. An environment light to
+  draw shows flat discs or none."
   (:require ["three" :as three]
             [codecloud.presentation.color :as color]
             [codecloud.presentation.layout :as layout]
@@ -165,17 +164,17 @@
                  colors
                  (let [computed (palette/folder-cloud-rgb hue tint)]
                    (swap! tints assoc path {:tinted [hue tint] :colors computed})
-                   computed))]
-    (let [dusk (sky-state/dusk-amount night)
-          ;; Sunset lights a cloud warm and shades it mauve, short of
-          ;; hiding its folder's color.
-          dusk-share 0.4]
-      {:light (palette/mix-rgb (palette/mix-rgb (get-in colors [:day :light]) (get-in colors [:night :light]) night)
-                               (get dusk-rgb :light)
-                               (* dusk-share dusk))
-       :shade (palette/mix-rgb (palette/mix-rgb (get-in colors [:day :shade]) (get-in colors [:night :shade]) night)
-                               (get dusk-rgb :shade)
-                               (* dusk-share dusk))})))
+                   computed))
+        dusk (sky-state/dusk-amount night)
+        ;; Sunset lights a cloud warm and shades it mauve, short of
+        ;; hiding its folder's color.
+        dusk-share 0.4]
+    {:light (palette/mix-rgb (palette/mix-rgb (get-in colors [:day :light]) (get-in colors [:night :light]) night)
+                             (get dusk-rgb :light)
+                             (* dusk-share dusk))
+     :shade (palette/mix-rgb (palette/mix-rgb (get-in colors [:day :shade]) (get-in colors [:night :shade]) night)
+                             (get dusk-rgb :shade)
+                             (* dusk-share dusk))}))
 
 (defn- ensure-capacity!
   "Rebuilds the mesh twice as large when `puff-count` puffs overflow it."
@@ -211,13 +210,13 @@
         night-alpha 0.6]
     (* (or presence 1) (+ day-alpha (* night (- night-alpha day-alpha))))))
 
-(defn- write-corners! [^js array puff-index values]
+(defn- write-corners! [^js vertex-array puff-index values]
   (let [item-size (count values)
         first-vertex (* 4 puff-index)]
     (dotimes [corner 4]
       (let [base (* item-size (+ first-vertex corner))]
         (dotimes [slot item-size]
-          (aset array (+ base slot) (nth values slot)))))))
+          (aset vertex-array (+ base slot) (nth values slot)))))))
 
 (defn- write-puffs!
   "Writes the puffs of every cloud into the mesh's attributes, each cloud
@@ -258,7 +257,7 @@
   "Rebuilds every puff from this frame's page positions, each folder shown
   as `look` says, :clouds, :discs, or :none, returning each folder's
   {:center :radius}."
-  [{:keys [^js material mesh] :as layer} {:keys [folders tint presence night time motion look]}]
+  [{:keys [^js material mesh] :as layer} {:keys [folders tint presence night motion look] clock :time}]
   (let [base-alpha (cloud-alpha night presence)
         ;; A dimmed folder's cloud stays faintly in view.
         least-emphasis 0.35
@@ -273,7 +272,7 @@
     (when-let [^js puff-mesh @mesh]
       (write-puffs! (.-geometry puff-mesh) clouds)
       (let [^js uniforms (.-uniforms material)]
-        (set! (.-value (.-time uniforms)) time)
+        (set! (.-value (.-time uniforms)) clock)
         (set! (.-value (.-motion uniforms)) motion)
         (set! (.-value (.-plain uniforms)) (if (= :discs look) 1.0 0.0))))
     (into {} (map (juxt :path :extent)) clouds)))

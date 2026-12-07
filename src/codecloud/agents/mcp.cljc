@@ -1,9 +1,7 @@
 (ns codecloud.agents.mcp
-  "The Model Context Protocol as CodeCloud's hub speaks it, over JSON-RPC
-  2.0. Messages are maps with string keys, as JSON parses them, so tool
-  arguments and results pass through unchanged, `_meta` keys with
-  slashes included. `route` decides what the hub does with each message
-  an agent sends; the transports carry the bytes.")
+  "The Model Context Protocol over JSON-RPC 2.0, as the hub speaks it.
+  Messages are maps with string keys, passed through unchanged; `route`
+  decides what each means.")
 
 (def supported-versions
   "Protocol revisions the hub speaks, newest first. A client asking for
@@ -122,10 +120,9 @@
     {:reply (error-response id :method-not-found (str "The hub does not handle " method))}))
 
 (defn route
-  "What the hub does with one message from an agent, a :reply to send, a
-  tool :call to run, an :opened session for initialize, the :notified
-  method of a notification, or nothing for answers to requests it never
-  sent."
+  "What the hub does with one message: a :reply to send, a tool :call to
+  run, an :opened session, the :notified method, or nothing for answers to
+  requests it never sent."
   [server message]
   (case (message-kind message)
     :request (route-request server message)

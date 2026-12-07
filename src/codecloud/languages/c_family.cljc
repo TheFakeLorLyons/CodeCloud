@@ -1,10 +1,7 @@
 (ns codecloud.languages.c-family
-  "Reads C and C++ files for the headers each includes, the names it uses,
-  and its definitions, measured with the shared token rules.
-  tree-sitter's syntax tree says what a file defines and where, and the
-  braces among the tokens say where each body ends, which a macro or an
-  #if can hide from the tree. A C++ module's declarations and imports are
-  read from the tokens and blanked for a grammar that predates modules."
+  "Reads C and C++ files for their includes, the names they use, and their
+  definitions. tree-sitter's tree says what is defined where, the braces say
+  where bodies end, and C++ module declarations come from the tokens."
   (:require [clojure.string :as string]
             [codecloud.languages.scanner :as scanner]
             [codecloud.languages.structure :as structure]
@@ -177,12 +174,12 @@
                           (keep #(when (and (= :reader (:kind %)) (string/starts-with? (:text %) "#")) (:line %)))
                           tokens)})
 
-(defn- index-at [positions position]
+(defn- index-at [positions wanted-position]
   (loop [low 0
          high (count positions)]
     (if (< low high)
       (let [middle (quot (+ low high) 2)]
-        (if (< (nth positions middle) position)
+        (if (< (nth positions middle) wanted-position)
           (recur (inc middle) high)
           (recur low middle)))
       low)))
@@ -204,8 +201,8 @@
     {:start (nth (:positions layout) open)
      :end (nth (:positions layout) close)}))
 
-(defn- enclosing [extents position]
-  (last (filter #(< (:start %) position (:end %)) extents)))
+(defn- enclosing [extents wanted-position]
+  (last (filter #(< (:start %) wanted-position (:end %)) extents)))
 
 (defn- declaration-end?
   "True for a token after which a declaration can begin, which is a brace,

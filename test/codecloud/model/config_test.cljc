@@ -133,8 +133,9 @@
 (deftest recognizes-source-paths
   (is (config/source-path? config/default-config "src/a/b.cljc"))
   (is (config/source-path? config/default-config "bb/task.bb"))
-  (is (not (config/source-path? config/default-config "deps.edn")))
-  (is (not (config/source-path? config/default-config "README.md"))))
+  (is (config/source-path? config/default-config "deps.edn") "EDN is a file type")
+  (is (config/source-path? config/default-config "README.md") "and Markdown another")
+  (is (not (config/source-path? config/default-config "package-lock.json")) "a lock file stays out"))
 
 (deftest protocol-round-trip
   (let [original (protocol/message :host/snapshot {:snapshot {:namespaces {"a" {:kind :namespace :requires #{"b"}}}}})
@@ -145,11 +146,12 @@
   (is (nil? (protocol/decode "[1 2 3]"))))
 
 (deftest reads-every-known-language-unless-narrowed
-  (testing "a cloud without :extensions or :languages reads every known language"
+  (testing "a cloud without :extensions or :languages reads every known language and file type"
     (is (config/source-path? config/default-config "web/app.ts"))
     (is (config/source-path? config/default-config "native/filter.c"))
     (is (config/source-path? config/default-config "bin/deploy"))
-    (is (not (config/source-path? config/default-config "notes.txt"))))
+    (is (config/source-path? config/default-config "notes.txt"))
+    (is (not (config/source-path? config/default-config "notes.adoc"))))
   (testing ":languages narrows the cloud and names languages by id, label, or tag"
     (let [{narrowed :config problems :problems} (config/validate {:languages [:clojure "Python" 'c++ :cobol]})]
       (is (= [:clojure :python :cpp] (:languages narrowed)))

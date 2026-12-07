@@ -127,7 +127,7 @@
    (let [paths (into #{} (map :path) file-facts)]
      {:paths paths
       :unit-of (into {} (map (juxt :path graph/node-id)) file-facts)
-      :language-of (into {} (map (juxt :path #(:language % :clojure))) file-facts)
+      :language-of (into {} (map (juxt :path #(:language % :plain))) file-facts)
       :units (into #{} (map graph/node-id) file-facts)
       :definitions-by-last-part (into {}
                                       (map (fn [[unit facts-list]] [unit (definitions-by-last-part facts-list)]))
@@ -136,9 +136,9 @@
                           file-facts)
       :module-paths (into {}
                           (keep (fn [{:keys [path module]}]
-                                  (let [{module-name :name :keys [partition export?]} module]
+                                  (let [{module-name :name :keys [export?] module-partition :partition} module]
                                     (cond
-                                      partition [(str module-name ":" partition) path]
+                                      module-partition [(str module-name ":" module-partition) path]
                                       export? [module-name path]))))
                           file-facts)
       :python-roots (python-roots paths manifests)
@@ -160,12 +160,12 @@
 (defn- python-base
   "[roots module] for a Python specifier, the roots being a relative
   import's package folder or those an absolute import searches."
-  [{:keys [python-roots] :as index} path specifier]
+  [{roots :python-roots :as index} path specifier]
   (let [dots (count (re-find #"^\.*" specifier))
         module-name (subs specifier dots)]
     (if (pos? dots)
       [[(nth (iterate directory-of (directory-of path)) (dec dots))] module-name]
-      [(distinct (cond->> python-roots
+      [(distinct (cond->> roots
                    (not (contains? (:paths index) (joined (directory-of path) "__init__.py")))
                    (cons (directory-of path))))
        module-name])))
@@ -226,10 +226,10 @@
 (defn- bare-script-target
   "The file a bare specifier reaches through path aliases, base folders,
   or the cloud's packages."
-  [{:keys [paths script-configs packages]} path specifier]
+  [{:keys [paths] package-entries :packages configs :script-configs} path specifier]
   (let [covering (filter #(or (string/blank? (:directory %))
                               (string/starts-with? path (str (:directory %) "/")))
-                         script-configs)]
+                         configs)]
     (or (some (fn [{:keys [aliases base]}]
                 (or (some (fn [[pattern targets alias-base]]
                             (when-let [matched (alias-match pattern specifier)]
@@ -244,7 +244,7 @@
                       (probe-script paths (joined directory "index")))
                   (string/starts-with? specifier (str package-name "/"))
                   (probe-script paths (joined directory (subs specifier (inc (count package-name)))))))
-              packages))))
+              package-entries))))
 
 (defn- script-target [{:keys [paths] :as index} path specifier]
   (cond
@@ -323,37 +323,54 @@
   "The file an #include reaches, looked for beside the including file for
   a quoted name, then in each include folder, then among the files whose
   paths end with the name."
-  [{:keys [paths include-folders paths-by-file-name]} path {:keys [specifier system?]}]
+  [{:keys [paths paths-by-file-name] folders :include-folders} path {:keys [specifier system?]}]
   (or (when-not system? (first-present paths [(joined (directory-of path) specifier)]))
-      (first-present paths (map #(joined % specifier) include-folders))
+      (first-present paths (map #(joined % specifier) folders))
       (nearest-ending paths-by-file-name path specifier)))
 
-(defn- targets [index path {:keys [resolver specifier] :as file-import}]
-  (let [found-path (fn [target-path] (when target-path [{:path target-path}]))]
-    (case resolver
-      :python (python-targets index path file-import)
-      :python-module (found-path (some #(python-module-path (:paths index) % specifier) (:python-roots index)))
-      :javascript (found-path (script-target index path specifier))
-      :css (found-path (style-sheet-target index path specifier))
-      :html (found-path (page-target index path specifier))
-      :path (found-path (command-path-target index path specifier))
-      :clojure-namespace (when (contains? (:units index) specifier) [{:unit specifier}])
-      :java-class (found-path (java-class-target index specifier))
-      :c-include (found-path (include-target index path file-import))
-      :cpp-module (found-path (get (:module-paths index) specifier))
-      nil)))
+(defn- found-path [target-path]
+  (when target-path [{:path target-path}]))
+
+(def ^:private resolver-targets
+  "Each resolver an adapter's imports name, a function of the index, the
+  importing file's path, and the import, to the targets it reaches."
+  {:python python-targets
+   :python-module (fn [index _path {:keys [specifier]}]
+                    (found-path (some #(python-module-path (:paths index) % specifier) (:python-roots index))))
+   :javascript (fn [index path {:keys [specifier]}] (found-path (script-target index path specifier)))
+   :css (fn [index path {:keys [specifier]}] (found-path (style-sheet-target index path specifier)))
+   :html (fn [index path {:keys [specifier]}] (found-path (page-target index path specifier)))
+   :path (fn [index path {:keys [specifier]}] (found-path (command-path-target index path specifier)))
+   :clojure-namespace (fn [index _path {:keys [specifier]}]
+                        (when (contains? (:units index) specifier) [{:unit specifier}]))
+   :java-class (fn [index _path {:keys [specifier]}] (found-path (java-class-target index specifier)))
+   :c-include (fn [index path file-import] (found-path (include-target index path file-import)))
+   :cpp-module (fn [index _path {:keys [specifier]}] (found-path (get (:module-paths index) specifier)))})
+
+(def resolvers
+  "Every resolver an import may name."
+  (set (keys resolver-targets)))
+
+(defn- targets
+  "What `file-import` from the file at `path` reaches. A resolver no
+  function here knows throws, so a misspelled or new one fails loudly."
+  [index path {:keys [resolver specifier] :as file-import}]
+  (if-let [reach (get resolver-targets resolver)]
+    (reach index path file-import)
+    (throw (ex-info (str "No resolver named " (pr-str resolver) " for the import of " (pr-str specifier) " in " path)
+                    {:resolver resolver :specifier specifier :path path}))))
 
 ;; Requirements
 
 (defn- loading-platform
-  "The language family whose cycles an import counts toward, or nil when
-  its cycles do not matter."
+  "The language whose module loading an import's cycles count toward, or
+  nil when its cycles do not matter."
   [kind source-language target-language]
-  (let [family (catalog/language-family source-language)]
+  (let [loads-with (catalog/loading source-language)]
     (when (and (contains? #{:import :source} kind)
-               (= family (catalog/language-family target-language))
+               (= loads-with (catalog/loading target-language))
                (not= :allowed (catalog/cycle-severity source-language)))
-      family)))
+      loads-with)))
 
 (defn- binds-for
   "Bindings of a from-import that reach a target, a submodule binding as a
@@ -369,8 +386,8 @@
 (defn- included-uses
   "Uses of `unit`'s definitions among the names an including file writes,
   looked up from whichever side is smaller."
-  [{:keys [definitions-by-last-part]} unit identifier-counts]
-  (let [by-part (get definitions-by-last-part unit)
+  [{by-last-part :definitions-by-last-part} unit identifier-counts]
+  (let [by-part (get by-last-part unit)
         uses-of (fn [definition-names use-count]
                   (when (pos? use-count)
                     (map (fn [definition-name] [definition-name use-count]) definition-names)))]
@@ -452,11 +469,11 @@
   [index {:keys [path imports identifier-counts] :as facts}]
   (if (empty? imports)
     facts
-    (let [resolved (mapv (fn [import] [import (import-requirements index path identifier-counts import)]) imports)
+    (let [resolved (mapv (fn [import-entry] [import-entry (import-requirements index path identifier-counts import-entry)]) imports)
           replaced (into #{}
-                         (keep (fn [[import requirements]]
-                                 (when (and (:replaces-requirement import) (seq requirements))
-                                   (:replaces-requirement import))))
+                         (keep (fn [[import-entry requirements]]
+                                 (when (and (:replaces-requirement import-entry) (seq requirements))
+                                   (:replaces-requirement import-entry))))
                          resolved)
           added (into [] (mapcat second) resolved)
           references (merge-with (partial merge-with +)

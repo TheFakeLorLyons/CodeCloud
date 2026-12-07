@@ -2,8 +2,13 @@ node_modules/
 out/
 dist/
 .cpcache/
+__pycache__/
+test/example/language-adapters/*/build/
 dev/harness.js
 *.vsix
 dev/data/*.edn
 !dev/data/orchard.edn
 !dev/data/polyglot.edn
+!dev/data/features.edn
+.clj-kondo
+.lsp

@@ -1,0 +1,5 @@
+# A greeting in Nimbus, the language the e2e provider declares
+cloud Greeting
+  say "hello, cloud"
+  count 3
+end

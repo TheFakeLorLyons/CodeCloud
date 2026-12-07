@@ -6,8 +6,8 @@
             [codecloud.render.hud.words :as words]
             [codecloud.render.icons :as icons]))
 
-(defn- commit-tooltip-text [{:keys [subject author time]}]
-  (str subject "\n" author ", " (counting/ago (js/Date.now) time)))
+(defn- commit-tooltip-text [{:keys [subject author] committed-at :time}]
+  (str subject "\n" author ", " (counting/ago (js/Date.now) committed-at)))
 
 (defn- commit-ticks [dispatch commits]
   (let [commit-count (count commits)]

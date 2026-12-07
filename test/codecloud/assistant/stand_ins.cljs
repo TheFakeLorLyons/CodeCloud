@@ -1,9 +1,7 @@
 (ns codecloud.assistant.stand-ins
-  "Stand-ins for an Anthropic server and an OpenAI-style server, for
-  tests, speaking the parts of each API the assistant uses. Each lists
-  two models for the key \"test-key\", and answers a conversation by
-  calling cloud_overview first, then, once the tool answered, with a
-  reply quoting the tool's first line, streamed in pieces."
+  "Stand-ins for an Anthropic server and an OpenAI-style server, each
+  listing two models for the key \"test-key\" and answering by calling
+  cloud_overview, then quoting the tool's first line in streamed pieces."
   (:require ["http" :as http]
             [clojure.string :as string]))
 
@@ -123,10 +121,10 @@
   /openai, with `requests` an atom of every request received."
   []
   (js/Promise.
-   (fn [resolve _reject]
+   (fn [fulfill _reject]
      (let [requests (atom [])
            ^js server (.createServer http #(handle! requests %1 %2))]
-       (.listen server 0 "127.0.0.1" (fn [] (resolve {:port (.-port (.address server)) :requests requests :server server})))))))
+       (.listen server 0 "127.0.0.1" (fn [] (fulfill {:port (.-port (.address server)) :requests requests :server server})))))))
 
 (defn stop! [{:keys [^js server]}]
-  (js/Promise. (fn [resolve _reject] (.close server resolve))))
+  (js/Promise. (fn [fulfill _reject] (.close server fulfill))))

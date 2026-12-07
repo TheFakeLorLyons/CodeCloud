@@ -1,9 +1,7 @@
 (ns codecloud.presentation.clojure-format
-  "Clojure's indentation as cljfmt lays it out by default, which Calva's
-  formatter follows. Forms such as defn, let, and when indent their
-  bodies two spaces past their opening bracket, other calls line their
-  arguments up under the first, and collections line their elements up
-  just inside the opening bracket. Lines and columns count from zero."
+  "Clojure's indentation as cljfmt lays it out by default, which Calva
+  follows: bodies of forms such as defn two spaces in, call arguments under
+  the first, and collection elements just inside the bracket."
   (:require [clojure.string :as string]
             [codecloud.presentation.highlight :as highlight]))
 
@@ -67,7 +65,7 @@
 (defn- step
   "The reading after one token at `column`, its open forms each a frame
   {:bracket :column :elements}."
-  [{:keys [stack pending in-string? content?] :as reading} [kind text] column]
+  [{:keys [pending in-string? content?] :as reading} [kind text] column]
   (let [starts-form (fn [current head-name]
                       (if (pos? pending)
                         (update current :pending dec)

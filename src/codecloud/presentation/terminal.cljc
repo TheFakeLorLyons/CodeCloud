@@ -1,9 +1,7 @@
 (ns codecloud.presentation.terminal
-  "Terminal output as plain lines for a log, without the escape sequences
-  for colors, cursor moves, and shell integration, with carriage returns
-  redrawing a line in place, as progress bars do, and backspaces taking
-  back a character. `feed` takes output a chunk at a time and hands back
-  the lines it completed, and `flush-line` hands back what remains."
+  "Terminal output as plain lines for a log, without escape sequences,
+  carriage returns redrawing a line and backspaces taking back a character.
+  `feed` returns the lines a chunk completes, and `flush-line` the rest."
   (:require [clojure.string :as string]))
 
 (def empty-state
@@ -31,8 +29,8 @@
   "What an escape sequence leaves in the text. Moving the cursor forward
   leaves spaces and moving it to a column leaves a mark, as programs that
   place words by column write no spaces between them."
-  [escape-sequence]
-  (if-let [[_ amount final] (re-matches #"\u001b\[(\d*)([CG])" escape-sequence)]
+  [escape-text]
+  (if-let [[_ amount final] (re-matches #"\u001b\[(\d*)([CG])" escape-text)]
     (let [amount (max 1 (or (parse-long amount) 1))]
       (if (= "C" final)
         (apply str (repeat amount " "))
@@ -74,8 +72,8 @@
   "Reads `chunk` after what `state` kept, as {:state :lines :redraws?},
   :lines every line it completed and :redraws? true when it drew over
   lines above, which plain lines cannot show."
-  [{:keys [escape line]} chunk]
-  (let [input (str escape chunk)
+  [{:keys [escape line]} output]
+  (let [input (str escape output)
         redraws? (boolean (re-find redraw-sequence input))
         [text pending-escape] (split-escape input)
         characters (vec text)

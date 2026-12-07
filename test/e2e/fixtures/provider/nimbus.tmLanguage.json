@@ -1,0 +1,17 @@
+{
+  "name": "Nimbus",
+  "scopeName": "source.nimbus",
+  "patterns": [
+    { "match": "#.*$", "name": "comment.line.number-sign.nimbus" },
+    { "match": "\"[^\"]*\"", "name": "string.quoted.double.nimbus" },
+    { "match": "\\b\\d+\\b", "name": "constant.numeric.nimbus" },
+    {
+      "match": "\\b(cloud)\\s+(\\w+)",
+      "captures": {
+        "1": { "name": "keyword.other.nimbus" },
+        "2": { "name": "entity.name.type.nimbus" }
+      }
+    },
+    { "match": "\\b(say|count|end)\\b", "name": "keyword.control.nimbus" }
+  ]
+}

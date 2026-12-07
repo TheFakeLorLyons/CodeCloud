@@ -1,0 +1,22 @@
+Analyzed 18 files: 17 namespaces, 0 scripts, 1 module, 172 lines, 1 cyclic dependency, 0 cyclic imports, 1 parse error.
+File types: EDN 1.
+
+Most important pages
+  1.00  orchard.util        functions 8      references 44
+  0.76  orchard.core        functions 4      references 12
+  0.71  orchard.trees       functions 4      references 7
+  0.63  orchard.fruit       functions 3      references 5
+  0.62  orchard.soil        functions 3      references 5
+  0.60  orchard.harvest     functions 3      references 4
+  0.52  orchard.bees        functions 2      references 3
+  0.51  orchard.flowers     functions 2      references 3
+  0.44  orchard.weather     functions 3      references 0
+  0.40  orchard.ui.subs     functions 2      references 0
+  0.40  orchard.ui.events   functions 2      references 0
+  0.40  orchard.ui.views    functions 2      references 0
+  0.33  orchard.broken      functions 1      references 0
+  0.18  orchard.trees-test  functions 0      references 0
+  0.18  orchard.util-test   functions 0      references 0
+
+Cyclic dependencies
+  orchard.bees -> orchard.flowers -> orchard.bees

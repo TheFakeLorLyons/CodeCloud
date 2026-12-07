@@ -112,8 +112,8 @@
           "a file without module statements reads as it is"))))
 
 (deftest pairs-module-interfaces-with-implementations
-  (let [unit (fn [path module-name export? partition]
-               {:path path :language :cpp :module {:name module-name :partition partition :export? export?}})
+  (let [unit (fn [path module-name export? module-partition]
+               {:path path :language :cpp :module {:name module-name :partition module-partition :export? export?}})
         paired (fn [file-facts]
                  (into {}
                        (keep (fn [{:keys [path companion]}] (when companion [path companion])))

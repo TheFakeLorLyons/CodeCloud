@@ -12,9 +12,19 @@
   [8 12 18 26 38 52])
 
 (defn time-left?
-  "True while the frame's budget for drawing text and tables lasts."
-  [{:keys [deadline]}]
-  (< (js/performance.now) deadline))
+  "True while the frame's budget for drawing text and tables lasts. Only the
+  drawing counts against it."
+  [{:keys [build-spent build-budget]}]
+  (< @build-spent build-budget))
+
+(defn building
+  "Runs `build`, which draws text or a table, counting its time against
+  the frame's budget, and returns what it returns."
+  [{:keys [build-spent]} build]
+  (let [started (js/performance.now)
+        built (build)]
+    (vswap! build-spent + (- (js/performance.now) started))
+    built))
 
 (defn tile-level
   "The sharpness, in canvas pixels per line, that text drawn at
@@ -56,11 +66,12 @@
   (dispose-flat-mesh! (get-in page-object [:name :mesh])))
 
 (defn- tile-span
-  "Panel lines and page-local rectangle of tile `chunk` of `column`."
-  [{:keys [rows line-count column-width] :as geometry} column chunk]
-  (let [first-row (* chunk text/tile-lines)
+  "Rows, as :first-line and :end-line of the rows' lines, and page-local
+  rectangle of tile `tile-index` of `column`."
+  [{:keys [rows row-count column-width] :as geometry} column tile-index]
+  (let [first-row (* tile-index text/tile-lines)
         first-line (+ (* column rows) first-row)
-        end-line (min (+ first-line text/tile-lines) (* (inc column) rows) line-count)
+        end-line (min (+ first-line text/tile-lines) (* (inc column) rows) row-count)
         left (page/column-left geometry column)
         top (- (page/code-top geometry) first-row)]
     {:first-line first-line
@@ -79,9 +90,9 @@
         margin (* 0.2 height)]
     (into #{}
           (for [column (range columns)
-                chunk (range (js/Math.ceil (/ rows text/tile-lines)))
+                tile-index (range (js/Math.ceil (/ rows text/tile-lines)))
                 :let [{:keys [center-x center-y first-line end-line] tile-width :width tile-height :height}
-                      (tile-span geometry column chunk)
+                      (tile-span geometry column tile-index)
                       left (+ screen-x (* pixels-per-unit (- center-x (* 0.5 tile-width))))
                       right (+ screen-x (* pixels-per-unit (+ center-x (* 0.5 tile-width))))
                       top (- screen-y (* pixels-per-unit (+ center-y (* 0.5 tile-height))))
@@ -89,11 +100,12 @@
                 :when (and (< first-line end-line)
                            (< left (+ width margin)) (> right (- margin))
                            (< top (+ height margin)) (> bottom (- margin)))]
-            [column chunk]))))
+            [column tile-index]))))
 
 (defn sync-tiles
   "Keeps text tiles for what is on screen at a sharpness matching the
-  screen, drawing new ones while the frame has time, and drops the rest."
+  screen, drawing new ones while the frame has time, and drops the rest.
+  `lines` holds a line for each row the page draws."
   [page-object lines level frame]
   (let [{:keys [tiles overlay visual]} page-object
         {:keys [theme-name editor-font code-colors]} frame
@@ -102,9 +114,10 @@
         ;; A tile stays while it is no blurrier than the screen needs and
         ;; not far sharper than it, and while the lines, sky, colors,
         ;; font, and page shape it was drawn for last, so an edit redraws
-        ;; only the tiles whose lines changed.
-        content-of (fn [[column chunk]]
-                     (let [{:keys [first-line end-line]} (tile-span geometry column chunk)]
+        ;; only the tiles whose lines changed. A kept tile takes the newest
+        ;; lines, so later frames match them by identity alone.
+        content-of (fn [[column tile-index]]
+                     (let [{:keys [first-line end-line]} (tile-span geometry column tile-index)]
                        (subvec lines (min first-line (count lines)) (min end-line (count lines)))))
         current? (fn [tile tile-key]
                    (and (>= (:level tile) (* 0.9 level))
@@ -112,35 +125,43 @@
                         (= (:theme tile) theme-name)
                         (= (:colors tile) code-colors)
                         (= (:font tile) editor-font)
-                        (= (:geometry tile) geometry)
-                        (= (:content tile) (content-of tile-key))))
+                        (= (:shape-key tile) (:shape-key geometry))
+                        (or (identical? (:lines tile) lines)
+                            (= (:content tile) (content-of tile-key)))))
         kept (reduce-kv (fn [kept tile-key tile]
                           (if (contains? wanted tile-key)
                             (assoc kept tile-key tile)
                             (do (dispose-flat-mesh! (:mesh tile)) kept)))
                         {}
                         tiles)
-        refreshed (reduce (fn [all-tiles [column chunk :as tile-key]]
-                            (let [existing (get all-tiles tile-key)]
-                              (if (or (and existing (current? existing tile-key)) (not (time-left? frame)))
-                                all-tiles
-                                (let [{:keys [first-line end-line center-x center-y width height]}
-                                      (tile-span geometry column chunk)
-                                      {:keys [texture]} (text/tile-texture editor-font geometry lines first-line end-line
-                                                                           level code-colors theme-name)
-                                      ^js mesh (flat-mesh texture)]
-                                  (when existing (dispose-flat-mesh! (:mesh existing)))
-                                  (.set (.-position mesh) center-x center-y 0)
-                                  (.set (.-scale mesh) width height 1)
-                                  (.add ^js overlay mesh)
-                                  (assoc all-tiles tile-key {:mesh mesh :level level :theme theme-name :colors code-colors
-                                                             :content (content-of tile-key)
-                                                             :font editor-font :geometry geometry})))))
-                          kept
-                          (sort wanted))]
-    (assoc page-object
-           :tiles refreshed
-           :text-ready? (every? #(and (contains? refreshed %) (current? (get refreshed %) %)) wanted))))
+        [refreshed ready?]
+        (reduce (fn [[all-tiles ready?] [column tile-index :as tile-key]]
+                  (let [existing (get all-tiles tile-key)]
+                    (cond
+                      (and existing (current? existing tile-key))
+                      [(if (identical? (:lines existing) lines) all-tiles (assoc-in all-tiles [tile-key :lines] lines)) ready?]
+
+                      (not (time-left? frame))
+                      [all-tiles false]
+
+                      :else
+                      (let [{:keys [first-line end-line center-x center-y width height]}
+                            (tile-span geometry column tile-index)
+                            {:keys [texture]} (building frame
+                                                        #(text/tile-texture editor-font geometry lines first-line
+                                                                            end-line level code-colors theme-name))
+                            ^js mesh (flat-mesh texture)]
+                        (when existing (dispose-flat-mesh! (:mesh existing)))
+                        (.set (.-position mesh) center-x center-y 0)
+                        (.set (.-scale mesh) width height 1)
+                        (.add ^js overlay mesh)
+                        [(assoc all-tiles tile-key {:mesh mesh :level level :theme theme-name :colors code-colors
+                                                    :lines lines :content (content-of tile-key)
+                                                    :font editor-font :shape-key (:shape-key geometry)})
+                         ready?]))))
+                [kept true]
+                (sort wanted))]
+    (assoc page-object :tiles refreshed :text-ready? ready?)))
 
 (defn sync-title
   "The namespace's name in the band at the top of the page, drawn at the
@@ -151,7 +172,7 @@
         title-key [label level theme-name editor-font (select-keys (:geometry visual) [:width :height])]]
     (if (or (= title-key (:key title)) (not (time-left? frame)))
       page-object
-      (let [{:keys [texture aspect]} (text/title-texture editor-font label level theme-name)
+      (let [{:keys [texture aspect]} (building frame #(text/title-texture editor-font label level theme-name))
             ^js mesh (flat-mesh texture)
             {:keys [width height]} (:geometry visual)
             text-height 1.4
@@ -173,7 +194,7 @@
         name-key [label theme-name editor-font]]
     (if (or (= name-key (:key large-name)) (and large-name (not (time-left? frame))))
       page-object
-      (let [{:keys [texture aspect]} (text/name-texture editor-font label theme-name)
+      (let [{:keys [texture aspect]} (building frame #(text/name-texture editor-font label theme-name))
             ^js mesh (flat-mesh texture)]
         (dispose-flat-mesh! (:mesh large-name))
         (.add ^js overlay mesh)

@@ -1,0 +1,111 @@
+(ns harness-windows
+  (:require [clojure.string :as string]
+            [codecloud.e2e.browser :as browser]
+            [codecloud.e2e.check :as check :refer [check!]]
+            [codecloud.e2e.dom :as dom]
+            [codecloud.e2e.harness :as harness]
+            [codecloud.e2e.wait :as wait]
+            [promesa.core :as p]))
+
+(defn- window-of [page kind]
+  (p/let [found (harness/state-at page [:windows])]
+    (some #(when (= kind (:kind %)) %) found)))
+
+(defn- menu [page]
+  (p/let [_ (dom/click! page ".windows-button")
+          opened (harness/state-becomes! page [:windows-menu-open?] true?)
+          items (dom/texts page ".windows-menu .windows-menu-item")
+          headings (dom/texts page ".windows-menu .windows-address-form label")
+          address (dom/present? page ".windows-menu .windows-address-form input")
+          _ (dom/click-text! page ".windows-menu .windows-menu-item" "Show a file from this folder")
+          markdown (wait/until #(window-of page :markdown) 5000)
+          rendered (wait/until #(p/let [found (dom/texts page ".cloud-window .window-markdown h1")]
+                                  (some (fn [heading] (when (string/includes? heading "Orchard notes") heading)) found))
+                               10000)
+          bold (dom/count-of page ".cloud-window .window-markdown strong")
+          title (dom/texts page ".cloud-window .window-title")]
+    (check! "the windows button opens the windows menu" (true? opened))
+    (check! "the menu offers a web page by its address and a file from the folder"
+            (and address (some #(string/includes? % "Show a web page") headings) (some #(string/includes? % "Show a file") items))
+            {:items items :headings headings})
+    (check! "a Markdown file opens in a window" (some? markdown) markdown)
+    (check! "the window renders the Markdown" (and (some? rendered) (pos? bold)) {:heading rendered :bold bold})
+    (check! "the window's bar names the file" (some #(string/includes? % "guide.md") title) title)))
+
+(defn- pdf [page]
+  (p/let [_ (harness/deliver! page {:type :host/open-window :kind :pdf :source "harvest.pdf"})
+          opened (wait/until #(window-of page :pdf) 5000)
+          drawn (wait/until #(p/let [found (dom/evaluate page "() => [...document.querySelectorAll('.cloud-window canvas')].filter(c => c.width > 0 && c.height > 0).length")]
+                               (pos? found))
+                            15000)]
+    (check! "a PDF opens in a window" (some? opened) opened)
+    (check! "pdf.js draws its pages" drawn)))
+
+(defn- html [page]
+  (p/let [_ (harness/deliver! page {:type :host/open-window :kind :html :source "page.html"})
+          opened (wait/until #(window-of page :html) 5000)
+          framed (wait/until #(p/let [frames (vec (.frames page))]
+                                (some (fn [frame] (when (string/includes? (.url frame) "page.html") frame)) frames))
+                             10000)
+          scripted (when framed
+                     (wait/until #(p/let [found (dom/evaluate framed "() => document.body ? document.body.innerText : ''")]
+                                    (when (seq found) found))
+                                 5000))]
+    (check! "an HTML file opens in a window" (some? opened) opened)
+    (check! "the window loads the page beside its files" (some? scripted) scripted)))
+
+(defn- port-alone [page]
+  (p/let [_ (harness/dispatch! page [:toggle-windows-menu])
+          _ (harness/state-becomes! page [:windows-menu-open?] true?)
+          _ (.fill (.locator page ".windows-menu .windows-address-form input") "1971/status")
+          _ (.press (.locator page ".windows-menu .windows-address-form input") "Enter")
+          web (wait/until #(window-of page :web) 5000)]
+    (check! "a port alone stands for a page on localhost" (= "http://localhost:1971/status" (:source web)) (:source web))))
+
+(defn- hiding [page]
+  (p/let [{markdown-id :id} (window-of page :markdown)
+          _ (dom/click! page ".views-button")
+          listed (wait/until #(p/let [found (dom/texts page ".hud-views .window-list .visibility-name")] (when (seq found) found)) 5000)
+          _ (.uncheck (.first (.locator page ".hud-views .window-list .visibility-toggle")))
+          hidden (wait/until #(p/let [found (harness/state-at page [:windows])]
+                                (some (fn [window] (when (and (= markdown-id (:id window)) (:hidden? window)) window)) found))
+                             5000)
+          _ (.check (.first (.locator page ".hud-views .window-list .visibility-toggle")))
+          _ (dom/click! page ".views-button")]
+    (check! "the Views pane lists the open windows" (some #(string/includes? % "guide.md") listed) listed)
+    (check! "unchecking a window hides it from the cloud while it stays open" (some? hidden))))
+
+(defn- pinning [page]
+  (p/let [{markdown-id :id} (window-of page :markdown)
+          _ (harness/dispatch! page [:pin {:kind :window :id markdown-id}])
+          pinned (harness/state-becomes! page [:grid :cells] #(some (fn [cell] (some (fn [tab] (= markdown-id (:id tab))) (:tabs cell))) %))
+          shown (wait/until #(p/let [cell (dom/box page ".hud-grid .grid-cell .grid-cell-body")
+                                     window (dom/box page ".cloud-window:has(.window-markdown)")]
+                                (and cell window
+                                     (<= (- (:x cell) 2) (:x window)) (<= (- (:y cell) 2) (:y window))
+                                     (<= (+ (:x window) (:width window)) (+ (:x cell) (:width cell) 2))))
+                            5000)]
+    (check! "a window pins to the grid" (some? pinned))
+    (check! "the window shows inside the cell" shown)
+    (harness/dispatch! page [:unpin {:kind :window :id markdown-id}])))
+
+(defn- closing [page]
+  (p/let [before (harness/state-at page [:windows])
+          {web-id :id} (window-of page :web)
+          _ (harness/dispatch! page [:close-window web-id])
+          after (harness/state-becomes! page [:windows] #(< (count %) (count before)))]
+    (check! "closing a window takes it away" (= (dec (count before)) (count after)))))
+
+(check/run!
+ (fn []
+   (p/let [chromium (browser/launch!)
+           page (harness/open! chromium {:data "orchard" :sky "night"})
+           _ (harness/still! page)]
+     (p/do (menu page)
+           (pdf page)
+           (html page)
+           (port-alone page)
+           (hiding page)
+           (pinning page)
+           (closing page)
+           (check! "the page threw no errors" (empty? (harness/errors page)) (harness/errors page))))))

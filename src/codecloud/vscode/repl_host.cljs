@@ -1,10 +1,7 @@
 (ns codecloud.vscode.repl-host
-  "One REPL tab of a cloud. It finds the project's nREPL server through
-  the port file the server writes, keeps one connection to it, and passes
-  evaluations from the view to the server and every reply back. Each
-  function takes a context of {:repl :root-directory :post! :read-text},
-  :post! sending a message to the view and :read-text resolving to the
-  text of a file of the cloud, as VS Code holds it."
+  "One REPL tab of a cloud: finds the project's nREPL server through its
+  port file, keeps one connection, and relays evaluations and replies. Each
+  function takes {:repl :root-directory :post! :read-text}."
   (:require ["path" :as path]
             [clojure.string :as string]
             [codecloud.io.files :as files]
@@ -109,7 +106,7 @@
   treats namespaces. Resolves to the connection once announced."
   [{:keys [repl] :as context} connection port]
   (js/Promise.
-   (fn [resolve _reject]
+   (fn [fulfill _reject]
      (let [patience-milliseconds 1500
            announced? (atom false)
            announce! (fn [label]
@@ -117,7 +114,7 @@
                          (reset! announced? true)
                          (when (identical? connection (:connection @repl))
                            (post-status! context :connected {:port port :message (str (or label "nREPL") " on port " port)}))
-                         (resolve connection)))]
+                         (fulfill connection)))]
        (js/setTimeout #(announce! nil) patience-milliseconds)
        (nrepl/request! connection {:op "describe"}
                        (fn [{:keys [versions] :as reply}]
@@ -285,7 +282,7 @@
   (if (contains? (:known-namespaces @repl) namespace-name)
     (task/resolved true)
     (js/Promise.
-     (fn [resolve _reject]
+     (fn [fulfill _reject]
        (let [probe-id (str "probe-" (:probes (swap! repl update :probes (fnil inc 0))))
              answer (atom nil)]
          (-> (open! context nil)
@@ -298,22 +295,22 @@
                                                (let [known? (not= "false" @answer)]
                                                  (when known?
                                                    (swap! repl update :known-namespaces (fnil conj #{}) namespace-name))
-                                                 (resolve known?)))))))
-             (task/recover (fn [_error] (resolve true)))))))))
+                                                 (fulfill known?)))))))
+             (task/recover (fn [_error] (fulfill true)))))))))
 
 (defn- load-ns-form-then!
   "Evaluates the ns form of the file at `path`, then calls `continue!`,
   ending request `id` when the file names no such namespace or the form
   fails."
-  [{:keys [repl read-text root-directory] :as context} {:keys [id ns path]} continue!]
+  [{:keys [repl read-text root-directory] :as context} {:keys [id path] namespace-name :ns} continue!]
   (let [end-unloaded! #(post-output! context {:id id :status ["done" "namespace-not-found"]})]
     (-> (read-text path)
         (task/then
          (fn [text]
-           (if-let [{ns-code :code :keys [line column]} (some-> text (repl-state/ns-form ns))]
+           (if-let [{ns-code :code :keys [line column]} (some-> text (repl-state/ns-form namespace-name))]
              (let [ns-id (str id "-ns")
                    outcome (atom nil)]
-               (post-output! context {:id id :note (repl-state/ns-form-note ns path)})
+               (post-output! context {:id id :note (repl-state/ns-form-note namespace-name path)})
                (send-request! context ns-id id
                               (fn [connection]
                                 (nrepl/evaluate! connection {:id ns-id :code ns-code
@@ -326,7 +323,7 @@
                                                      (swap! repl update :pending disj ns-id)
                                                      (if @outcome
                                                        (post-output! context {:id id :status (trouble-status @outcome)})
-                                                       (do (swap! repl update :known-namespaces (fnil conj #{}) ns)
+                                                       (do (swap! repl update :known-namespaces (fnil conj #{}) namespace-name)
                                                            (continue!)))))))))
              (end-unloaded!))))
         (task/recover (fn [_error] (end-unloaded!))))))
@@ -355,12 +352,12 @@
   "Evaluates `request` on `connection`, moving a server that ignores the
   namespace asked for into it first by an ns form, where in-ns does
   nothing."
-  [{:keys [repl] :as context} connection {:keys [id ns] :as request} on-reply]
+  [{:keys [repl] :as context} connection {:keys [id] namespace-name :ns :as request} on-reply]
   (let [{:keys [honors-ns? current-ns switches-by-ns-form?]} @repl
         {:keys [code] :as request} (cond-> request switches-by-ns-form? (update :code as-ns-form))]
-    (if (and ns (false? honors-ns?) (not= ns current-ns) (not (starts-in-namespace? code switches-by-ns-form?)))
+    (if (and namespace-name (false? honors-ns?) (not= namespace-name current-ns) (not (starts-in-namespace? code switches-by-ns-form?)))
       (nrepl/evaluate! connection {:id (str id "-switch")
-                                   :code (if switches-by-ns-form? (str "(ns " ns ")") (str "(in-ns '" ns ")"))}
+                                   :code (if switches-by-ns-form? (str "(ns " namespace-name ")") (str "(in-ns '" namespace-name ")"))}
                        (fn [reply]
                          (note-namespace! context reply)
                          (when (nrepl/done? reply)
@@ -372,11 +369,11 @@
   the REPL lacks. A server answering from outside the namespace asked for
   is moved into it before each evaluation."
   [{:keys [repl root-directory] :as context} {:keys [id code path line column] :as message}]
-  (let [ns (when-not (string/blank? (:ns message)) (:ns message))
+  (let [namespace-name (when-not (string/blank? (:ns message)) (:ns message))
         note-ignored-namespace! (fn [ran-in]
                                   (swap! repl assoc :honors-ns? false)
                                   (post-output! context {:id id
-                                                         :note (str "The REPL ran this in " ran-in ", not " ns " as asked, "
+                                                         :note (str "The REPL ran this in " ran-in ", not " namespace-name " as asked, "
                                                                     "since it ignores the namespace an evaluation asks for. "
                                                                     "CodeCloud moves it into the namespace first from now on.")}))
         send-code! (fn []
@@ -385,17 +382,17 @@
                                       (let [valued? (atom false)]
                                         (run-in-namespace!
                                          context connection
-                                         (cond-> {:id id :code code :ns ns}
+                                         (cond-> {:id id :code code :ns namespace-name}
                                            (and path line) (assoc :file (files/absolute-path root-directory path)
                                                                   :line line :column column))
                                          (fn [{ran-in :ns :keys [value] :as reply}]
                                            (when (and value (not @valued?))
                                              (reset! valued? true)
-                                             (when (and ns (not (string/blank? ran-in)) (not= ns ran-in) (not (names-namespace? code)))
+                                             (when (and namespace-name (not (string/blank? ran-in)) (not= namespace-name ran-in) (not (names-namespace? code)))
                                                (note-ignored-namespace! ran-in)))
                                            (relay! context reply)))))))]
-    (if (and ns path (probe-able? ns))
-      (task/then (namespace-known context ns)
+    (if (and namespace-name path (probe-able? namespace-name))
+      (task/then (namespace-known context namespace-name)
                  (fn [known?] (if known? (send-code!) (load-ns-form-then! context message send-code!))))
       (send-code!))))
 

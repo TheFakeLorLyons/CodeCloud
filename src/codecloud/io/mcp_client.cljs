@@ -1,8 +1,6 @@
 (ns codecloud.io.mcp-client
-  "A client of an MCP server over Streamable HTTP, as CodeCloud's
-  assistant reaches the agent hub. It opens a session, lists the tools,
-  calls them, and ends the session. Messages are maps with string keys,
-  as JSON parses them."
+  "An MCP client over Streamable HTTP, as the assistant reaches the agent
+  hub: it opens a session, lists and calls tools, and ends the session."
   (:require [clojure.string :as string]
             [codecloud.agents.mcp :as mcp]
             [codecloud.assistant.providers :as providers]

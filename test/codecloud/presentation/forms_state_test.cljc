@@ -53,11 +53,11 @@
 
 (deftest brackets-closing-the-code-up-to-the-caret
   (let [lines ["(defn plan [rooms]" "  (-> rooms (get :kitchen) (vec)))"]
-        read (forms-state/read-forms lines)]
-    (is (= ")" (forms-state/closing-brackets read [1 2] [1 27])) "the list around the caret, from its start")
-    (is (= "))" (forms-state/closing-brackets read [0 0] [1 27])) "the top-level form, from its start")
-    (is (= "])" (forms-state/closing-brackets read [0 0] [0 12])) "innermost first")
-    (is (= "" (forms-state/closing-brackets read [0 0] [1 34])) "nothing is open after the form")))
+        forms (forms-state/read-forms lines)]
+    (is (= ")" (forms-state/closing-brackets forms [1 2] [1 27])) "the list around the caret, from its start")
+    (is (= "))" (forms-state/closing-brackets forms [0 0] [1 27])) "the top-level form, from its start")
+    (is (= "])" (forms-state/closing-brackets forms [0 0] [0 12])) "innermost first")
+    (is (= "" (forms-state/closing-brackets forms [0 0] [1 34])) "nothing is open after the form")))
 
 (deftest reader-prefixes-belong-to-their-forms
   (let [lines ["#?(:clj 1 :cljs 2) '(1 2) @state #_(skipped) ^:private secret #inst \"2020\""]]
@@ -95,8 +95,8 @@
 
 (deftest an-unclosed-form-leaves-the-forms-below-whole
   (let [lines ["(defn broken [x]" "  (inc x" "" "(defn fine [y]" "  y)"]
-        [broken fine :as read] (forms-state/read-forms lines)]
-    (is (= 2 (count read)))
+        [broken fine :as forms] (forms-state/read-forms lines)]
+    (is (= 2 (count forms)))
     (is (false? (:closed? broken)))
     (is (= [1 8] (:end broken)) "it runs to its last element, above the next top-level form")
     (is (true? (:closed? fine)))

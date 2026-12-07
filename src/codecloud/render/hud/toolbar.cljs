@@ -1,9 +1,11 @@
 (ns codecloud.render.hud.toolbar
   "The row of buttons at the top right of the sky."
   (:require [clojure.string :as string]
+            [codecloud.presentation.arranging :as arranging]
+            [codecloud.presentation.display-settings :as display-settings]
             [codecloud.presentation.environments :as environments]
             [codecloud.presentation.palette :as palette]
-            [codecloud.presentation.ui-state :as ui-state]
+            [codecloud.presentation.presence-state :as presence-state]
             [codecloud.presentation.visibility :as visibility]
             [codecloud.presentation.windows-state :as windows-state]
             [codecloud.render.dom :as dom]
@@ -41,7 +43,7 @@
   "Shows the chosen environment on the sky button and lists every
   environment in its menu, the described spaces under their own heading."
   [root dispatch {:keys [sky-mode spaces] :as state}]
-  (let [chosen (ui-state/shown-environment state)
+  (let [chosen (display-settings/shown-environment state)
         label (str "Environment: " (:name chosen) ". Click for the next one")
         ^js button (dom/find-in root ".sky-button")
         choices (fn [environments] (map #(environment-choice dispatch % (= sky-mode (:id %))) environments))]
@@ -92,13 +94,14 @@
       (set-icon-color! button (get chosen (.getAttribute button "data-icon"))))))
 
 (defn- agents-title
-  "What the agents button says about the agent hub and who is connected."
-  [{:keys [serving? agents problem]}]
+  "What the agents button says about the agent hub and the agents
+  connected, `connected` as the Coworkers pane counts them."
+  [{:keys [serving? problem]} connected]
   (cond
     problem (str "Coworkers. The agent hub did not start: " problem)
     (not serving?) "Coworkers. The agent hub is off"
-    (empty? agents) "Coworkers. No agent is connected"
-    :else (str "Coworkers: " (string/join ", " (map :name agents)))))
+    (empty? connected) "Coworkers. No agent is connected"
+    :else (str "Coworkers: " (string/join ", " (map :name connected)) " connected")))
 
 (defn- windows-menu [dispatch]
   [:div.windows-menu {:role "menu" :aria-label "Windows"}
@@ -114,7 +117,8 @@
      [:button.action-button.is-primary {:type "submit"} "Show"]]]
    [:button.windows-menu-item {:type "button" :on-click #(dispatch [:pick-window-file])}
     icons/document [:span "Show a file from this folder…"]]
-   [:div.windows-menu-list]])
+   [:div.windows-menu-list]
+   [:div.windows-menu-tabs]])
 
 (defn- show-window-list!
   "Lists the open windows in the windows menu, each flown to by a click,
@@ -133,6 +137,20 @@
                                     [:button.windows-menu-close {:type "button" :title "Close" :aria-label "Close"
                                                                  :on-click #(dispatch [:close-window id])}
                                      icons/close]])))))
+
+(defn- show-editor-tabs!
+  "Lists the files VS Code's tabs show in the windows menu, each shown in
+  the cloud by a click, as its page or in a window, or else in VS Code."
+  [^js root dispatch tabs]
+  (dom/replace-children! (dom/find-in root ".windows-menu-tabs")
+                         (when (seq tabs)
+                           (cons [:p.windows-menu-heading "VS Code tabs"]
+                                 (for [{:keys [label path active?] :as tab} tabs]
+                                   [:button.windows-menu-item {:type "button" :title path
+                                                               :class (when active? "is-active")
+                                                               :data-path path
+                                                               :on-click #(dispatch [:show-editor-tab tab])}
+                                    [:span label]])))))
 
 (def panel
   {:id :toolbar
@@ -190,14 +208,18 @@
              :shown-colors (atom ::nothing-shown)
              :shown-environments (atom nil)
              :shown-agents (atom nil)
-             :shown-windows (atom nil)})
-   :update (fn [{:keys [root dispatch shown-colors shown-environments shown-agents shown-windows]}
+             :shown-windows (atom nil)
+             :shown-tabs (atom nil)})
+   :update (fn [{:keys [root dispatch shown-colors shown-environments shown-agents shown-windows shown-tabs]}
                 {:keys [sky-mode spaces legend-open? views-open? view-filter arrange-open? repl agents presence assistant
-                        windows windows-menu-open? grid]
+                        windows windows-menu-open? grid editor-tabs]
                  :as state}]
              (when (not= windows @shown-windows)
                (reset! shown-windows windows)
                (show-window-list! root dispatch windows))
+             (when (not= editor-tabs @shown-tabs)
+               (reset! shown-tabs editor-tabs)
+               (show-editor-tabs! root dispatch editor-tabs))
              (let [^js menu (dom/find-in root ".windows-menu")
                    was-open? (.contains (.-classList menu) "is-open")]
                (dom/toggle-class! menu "is-open" windows-menu-open?)
@@ -219,18 +241,19 @@
              (dom/toggle-class! (dom/find-in root ".repl-button") "is-active" (:open? repl))
              (dom/toggle-class! (dom/find-in root ".assistant-button") "is-active"
                                 (or (:open? assistant) (:running? assistant)))
-             (when (not= agents @shown-agents)
-               (reset! shown-agents agents)
-               (let [button (dom/find-in root ".agents-button")
-                     present (count (:agents agents))
-                     title (agents-title agents)]
-                 (.setAttribute button "title" title)
-                 (.setAttribute button "aria-label" title)
-                 (set! (.-textContent (dom/find-in root ".agents-count")) (if (pos? present) (str present) ""))
-                 (dom/toggle-class! button "has-problem" (some? (:problem agents)))))
-             (dom/toggle-class! (dom/find-in root ".agents-button") "is-active"
-                                (or (:pane-open? presence) (pos? (count (:agents agents)))))
+             (let [connected (presence-state/connected-agents presence)
+                   shown [agents (mapv :name connected)]]
+               (when (not= shown @shown-agents)
+                 (reset! shown-agents shown)
+                 (let [button (dom/find-in root ".agents-button")
+                       title (agents-title agents connected)]
+                   (.setAttribute button "title" title)
+                   (.setAttribute button "aria-label" title)
+                   (set! (.-textContent (dom/find-in root ".agents-count")) (if (seq connected) (str (count connected)) ""))
+                   (dom/toggle-class! button "has-problem" (some? (:problem agents)))))
+               (dom/toggle-class! (dom/find-in root ".agents-button") "is-active"
+                                  (or (:pane-open? presence) (seq connected))))
              (dom/toggle-class! (dom/find-in root ".views-button") "is-active"
                                 (or views-open? (visibility/filtering? view-filter)))
              (dom/toggle-class! (dom/find-in root ".arrange-button") "is-active"
-                                (or arrange-open? (not (ui-state/arranged-by-default? state)))))})
+                                (or arrange-open? (not (arranging/arranged-by-default? state)))))})

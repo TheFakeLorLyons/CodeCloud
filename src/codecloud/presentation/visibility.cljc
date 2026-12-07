@@ -1,8 +1,7 @@
 (ns codecloud.presentation.visibility
   "Which pages the filter shows, through named views, folders and files
-  shown alone or hidden, and hidden languages. The view measures the
-  shown pages among themselves, so hiding pages moves the weights,
-  colors, and layout of the rest."
+  shown alone or hidden, and hidden languages. Shown pages are measured
+  among themselves, so hiding pages changes the rest."
   (:require [clojure.string :as string]
             [codecloud.collections :as collections]
             [codecloud.languages.catalog :as catalog]
@@ -192,8 +191,8 @@
 (defn shown-share
   "How much of `ids` shows among `visible-ids`, one of :all, :none, and
   :some."
-  [visible-ids ids]
-  (let [shown-count (count (filter visible-ids ids))]
+  [shown-ids ids]
+  (let [shown-count (count (filter shown-ids ids))]
     (cond
       (zero? shown-count) :none
       (= shown-count (count ids)) :all
@@ -202,26 +201,26 @@
 (defn toggle-pages
   "Hides the pages `ids` when all of them show, and reveals them all
   otherwise, as a checkbox goes from mixed to checked."
-  [filter-state snapshot named-views visible-ids ids]
-  (if (every? visible-ids ids)
+  [filter-state snapshot named-views shown-ids ids]
+  (if (every? shown-ids ids)
     (hide-pages filter-state snapshot (sort ids))
     (reveal filter-state snapshot named-views ids)))
 
 (defn toggle-folder
   "Hides the folder when every page under it shows, and reveals them all
   otherwise."
-  [filter-state snapshot named-views visible-ids directory]
+  [filter-state snapshot named-views shown-ids directory]
   (let [ids (pages-under snapshot directory)]
-    (if (and (seq ids) (every? visible-ids ids))
+    (if (and (seq ids) (every? shown-ids ids))
       (hide-folder filter-state directory)
       (reveal filter-state snapshot named-views ids))))
 
 (defn toggle-language
   "Hides a language when every page of it shows, and reveals them all
   otherwise."
-  [filter-state snapshot named-views visible-ids language-id]
+  [filter-state snapshot named-views shown-ids language-id]
   (let [ids (pages-in-language snapshot language-id)]
-    (if (and (seq ids) (every? visible-ids ids))
+    (if (and (seq ids) (every? shown-ids ids))
       (hide-language filter-state language-id)
       (reveal filter-state snapshot named-views ids))))
 

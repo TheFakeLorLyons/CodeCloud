@@ -1,9 +1,7 @@
 (ns codecloud.languages.manifests
-  "Project files guiding import resolution, never pages. They are
-  package.json, tsconfig.json, jsconfig.json, pyproject.toml, and
-  setup.cfg, and for C and C++ the include folders that
-  compile_commands.json, compile_flags.txt, CMakeLists.txt, Makefiles,
-  and meson.build name."
+  "Project files guiding import resolution, never pages: package.json,
+  tsconfig.json, jsconfig.json, pyproject.toml, setup.cfg, and the C and C++
+  build files naming include folders."
   (:require [clojure.string :as string]
             [codecloud.languages.json :as json]))
 

@@ -2,8 +2,8 @@
   "name": "codecloud",
   "displayName": "CodeCloud",
   "description": "See a codebase as pages of real code floating among folder clouds, colored by folder or language, and zoom between the cloud and the editor.",
-  "version": "0.4.3",
-  "publisher": "lorelailyons",
+  "version": "0.4.4",
+  "publisher": "CodeCloud",
   "author": "Lorelai Lyons",
   "license": "MIT",
   "private": true,
@@ -151,6 +151,18 @@
         "icon": "$(radio-tower)"
       },
       {
+        "command": "codecloud.followAgent",
+        "title": "Follow an Agent",
+        "category": "CodeCloud",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "codecloud.startClaudeCode",
+        "title": "Start Claude Code in a Shell Tab",
+        "category": "CodeCloud",
+        "icon": "$(terminal)"
+      },
+      {
         "command": "codecloud.chooseAssistantModel",
         "title": "Choose the Assistant's Model",
         "category": "CodeCloud",
@@ -232,28 +244,28 @@
         }
       ],
       "editor/context": [
-      {
-        "command": "codecloud.evaluateForm",
-        "when": "editorLangId == clojure && codecloud.inCloud",
-        "group": "codecloud@1"
-      },
-      {
-        "command": "codecloud.evaluateTopLevelForm",
-        "when": "editorLangId == clojure && codecloud.inCloud",
-        "group": "codecloud@2"
-      },
-      {
-        "command": "codecloud.loadFile",
-        "when": "editorLangId == clojure && codecloud.inCloud",
-        "group": "codecloud@3"
-      },
-      {
-        "command": "codecloud.loadFileWithRequires",
-        "when": "editorLangId == clojure && codecloud.inCloud",
-        "group": "codecloud@4"
-      }
-    ],
-    "explorer/context": [
+        {
+          "command": "codecloud.evaluateForm",
+          "when": "editorLangId == clojure && codecloud.inCloud",
+          "group": "codecloud@1"
+        },
+        {
+          "command": "codecloud.evaluateTopLevelForm",
+          "when": "editorLangId == clojure && codecloud.inCloud",
+          "group": "codecloud@2"
+        },
+        {
+          "command": "codecloud.loadFile",
+          "when": "editorLangId == clojure && codecloud.inCloud",
+          "group": "codecloud@3"
+        },
+        {
+          "command": "codecloud.loadFileWithRequires",
+          "when": "editorLangId == clojure && codecloud.inCloud",
+          "group": "codecloud@4"
+        }
+      ],
+      "explorer/context": [
         {
           "command": "codecloud.showOnlyInCloud",
           "group": "codecloud@1"
@@ -269,14 +281,14 @@
         },
         {
           "command": "codecloud.openInCloud",
-          "when": "resourceExtname =~ /^\\.(avif|bmp|gif|htm|html|jpeg|jpg|markdown|md|pdf|png|svg|webp)$/i && !explorerResourceIsFolder",
+          "when": "resourceExtname =~ /^\\.(avif|bmp|gif|htm|html|ipynb|jpeg|jpg|markdown|md|pdf|png|svg|webp)$/i && !explorerResourceIsFolder",
           "group": "codecloud@4"
         }
       ],
       "editor/title/context": [
         {
           "command": "codecloud.openInCloud",
-          "when": "resourceExtname =~ /^\\.(avif|bmp|gif|htm|html|jpeg|jpg|markdown|md|pdf|png|svg|webp)$/i",
+          "when": "resourceExtname =~ /^\\.(avif|bmp|gif|htm|html|ipynb|jpeg|jpg|markdown|md|pdf|png|svg|webp)$/i",
           "group": "codecloud@1"
         }
       ],
@@ -669,6 +681,11 @@
           "default": false,
           "markdownDescription": "Color code on pages with the editor theme's syntax colors, font styles, and bracket pair colors in place of CodeCloud's own. Each color moves in lightness only as far as it must to read on the sky. The Editor theme colors switch in the Arrange panel changes this setting too."
         },
+        "codecloud.definitionPreview": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "While Ctrl, or Cmd on macOS, is held over a name in the cloud, show the whole definition it names in a preview at the pointer, which the wheel scrolls through the definition's file. Ctrl-click goes to the definition whether or not this is on. The Views pane's switch changes this setting too."
+        },
         "codecloud.historyLimit": {
           "type": "number",
           "default": 60,
@@ -735,6 +752,33 @@
           ],
           "default": "fine",
           "markdownDescription": "How much of wavescope's view around a line `query_wavelet_context` and `get_cursor_context` give agents, also set from the Coworkers pane."
+        },
+        "codecloud.agents.claudeCommand": {
+          "type": "string",
+          "default": "claude",
+          "markdownDescription": "The command that runs Claude Code, for **Connect an Agent** registering the hub with Claude Code and for starting Claude Code in a shell tab. A full path works when `claude` is not on the `PATH` VS Code started with."
+        },
+        "codecloud.shell.fullScreenCommands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "claude",
+            "vim",
+            "nvim",
+            "vi",
+            "nano",
+            "emacs",
+            "htop",
+            "top",
+            "less",
+            "more",
+            "man",
+            "lazygit",
+            "tmux"
+          ],
+          "markdownDescription": "Programs that draw over the whole screen, which a shell tab joined to one of VS Code's terminals runs in that terminal, shown at once, since such a tab reads only lines. Shell tabs of their own are terminals and run every program."
         }
       }
     }
@@ -743,15 +787,22 @@
     "build": "clojure -M:build release",
     "test": "clojure -M:build test",
     "harness": "clojure -M:build harness",
+    "e2e": "nbb --classpath test/e2e test/e2e/run.cljs",
     "watch": "clojure -M:build watch",
     "vscode:prepublish": "clojure -M:build release",
     "package": "vsce package"
   },
   "devDependencies": {
     "@vscode/vsce": "4.0.0",
+    "@xterm/addon-fit": "0.10.0",
+    "@xterm/xterm": "5.5.0",
     "esbuild": "0.28.2",
+    "nbb": "1.6.215",
     "pdfjs-dist": "6.5.438",
+    "playwright": "1.63.0",
     "three": "0.186.1",
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.3.2",
     "wavescope-mcp": "1.0.14",
     "web-tree-sitter": "0.27.1"
   }

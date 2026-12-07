@@ -1,12 +1,11 @@
 (ns codecloud.languages.shell
-  "Reads shell scripts for their structure, found by keywords, and for
-  the files they source and the project scripts they run, directly or
-  through an interpreter. Also finds the commands Clojure and Babashka
+  "Reads shell scripts for their structure and for the files they source and
+  the project scripts they run. Also finds the commands Clojure and Babashka
   programs run."
   (:require [clojure.string :as string]
             [codecloud.languages.scanner :as scanner]
             [codecloud.languages.structure :as structure
-             :refer [first-index form-span matching-close measure-span rules]]))
+             :refer [first-index matching-close measured-entries rules statement-forms]]))
 
 ;; Structure, by keywords
 
@@ -73,18 +72,12 @@
   "{:definitions :top-level-forms :measured} of a shell script's
   significant tokens, operators merged."
   [tokens text-lines measuring]
-  (let [depths (structure/depths shell-opener? shell-closer? tokens)
+  (let [depths (structure/nesting-depths shell-opener? shell-closer? tokens)
         statement-ranges (shell-items tokens depths)
         entries (into [] (keep #(shell-function tokens depths %)) statement-ranges)]
     {:definitions (mapv #(dissoc % :measure) entries)
-     :top-level-forms (mapv (fn [[start end]]
-                              (form-span text-lines (:line (nth tokens start)) (:line (nth tokens (dec end)))
-                                         (:text (nth tokens start))
-                                         (some #(when (= (:line %) (:line (nth tokens start))) (:name %)) entries)))
-                            statement-ranges)
-     :measured (for [{:keys [measure line end-line] :as entry} entries]
-                 [entry (measure-span (:shell rules) tokens (:start measure) (:end measure) (:nesting measure)
-                                      measuring line end-line)])}))
+     :top-level-forms (statement-forms tokens text-lines entries (fn [start _end] start) statement-ranges)
+     :measured (measured-entries (:shell rules) tokens measuring entries)}))
 
 
 ;; Imports

@@ -8,6 +8,7 @@
             [codecloud.presentation.layout :as layout]
             [codecloud.presentation.opacity :as opacity]
             [codecloud.presentation.page :as page]
+            [codecloud.presentation.page-commands :as page-commands]
             [codecloud.presentation.palette :as palette]
             [codecloud.presentation.scene :as scene]
             [codecloud.presentation.sky-state :as sky-state]
@@ -102,7 +103,7 @@
       (is (= [1 40] ((juxt :columns :rows) short-page)))
       (is (close? (+ (* 2 page/padding) (* 0.45 65)) (:width short-page) 0.000001))
       (is (close? (+ (* 2 page/padding) page/header-height 40) (:height short-page) 0.000001)))
-    (testing "long files wrap into columns and long lines stop at the widest column"
+    (testing "long files wrap into columns, and a row holds no more than the widest column"
       (is (= [3 200 100] ((juxt :columns :rows :code-characters) long-page))))
     (testing "points map back to the lines drawn there"
       (doseq [panel-line [0 1 199 200 401 599]]
@@ -120,6 +121,55 @@
     (is (nil? (page/origin-panel-line files "b.clj" 1))))
   (is (= {:path "solo.clj" :line 1} (page/panel-line-origin [{:path "solo.clj" :line-count 9}] 0)))
   (is (= ["src/app" "" ""] (map source/directory-of ["src/app/core.clj" "build.clj" ""]))))
+
+(deftest long-lines-wrap-onto-rows
+  (let [files [{:path "a.md" :line-count 4 :longest-line 150
+                :wrapped-lines {2 {:breaks [96] :indent 0} 4 {:breaks [90 180] :indent 2}}}]
+        wrapped (page/geometry files 0.5)
+        x-of (fn [row offset] (+ (first (page/row-center wrapped row)) (* 0.5 offset)))]
+    (testing "a wrapped line takes a row for each piece, and the lines below it move down"
+      (is (= [4 7 7 100] ((juxt :line-count :row-count :rows :code-characters) wrapped)))
+      (is (= [0 1 3 4] (map #(page/first-row wrapped %) [0 1 2 3])))
+      (is (= [[0 0] [1 0] [1 1] [2 0] [3 0] [3 1] [3 2]] (map #(page/row-place wrapped %) (range 7))))
+      (is (= (page/row-center wrapped 3) (page/line-center wrapped 2))))
+    (testing "a column draws on the row of its piece, a later row past the line's indent"
+      (is (= [(x-of 2 4) (second (page/row-center wrapped 2))] (page/column-point wrapped 1 100)))
+      (is (= [(x-of 5 12) (second (page/row-center wrapped 5))] (page/column-point wrapped 3 100))))
+    (testing "a span through a wrap draws a piece on each row"
+      (is (= [[[(x-of 1 90) (second (page/row-center wrapped 1))] 6]
+              [[(x-of 2 0) (second (page/row-center wrapped 2))] 14]]
+             (page/column-spans wrapped 1 90 110))))
+    (testing "a point maps back to its line and its column along the line"
+      (let [[x y] (page/row-center wrapped 2)
+            {:keys [panel-line column]} (page/place-at wrapped [(+ x 2.5) y] false)]
+        (is (= 1 panel-line))
+        (is (== 101 column))
+        (is (= 1 (page/line-at wrapped [(+ x 1) y]))))
+      (let [[x y] (page/row-center wrapped 1)]
+        (is (= 95.5 (:column (page/place-at wrapped [(+ x 49.9) y] false)))
+            "a point past a row's end stays on that row")))
+    (let [heights (map :height (page/line-spans wrapped [{:path "a.md" :line-count 4}] "a.md" 2 2))]
+      (is (= 1 (count heights)))
+      (is (== 2 (first heights)) "a wrapped line's span covers every row it takes"))))
+
+(deftest wrapped-lines-draw-in-pieces
+  (let [line {:tokens [[:text "one"] [:space " "] [:text "two"] [:space " "] [:text "three"] [:space " "] [:text "four"]]
+              :number 1 :bracket-depth 0}
+        nested {:tokens [[:space "    "] [:bracket "("] [:text "alpha"] [:space " "] [:bracket "("] [:text "beta"]
+                         [:space " "] [:text "gamma"] [:bracket ")"] [:bracket ")"]]
+                :number 7 :bracket-depth 1}]
+    (is (= [[[:text "one"] [:space " "] [:text "two"] [:space " "]] [[:text "three"] [:space " "]] [[:text "four"]]
+            [[:text "next"]]]
+           (map :tokens (highlight/row-lines {:wraps {0 {:breaks [8 14] :indent 0}}}
+                                             [line {:tokens [[:text "next"]] :number 2 :bracket-depth 0}]))))
+    (is (= [1 nil nil 2] (map :number (highlight/row-lines {:wraps {0 {:breaks [8 14] :indent 0}}}
+                                                           [line {:tokens [] :number 2}])))
+        "only a line's first row shows its number")
+    (let [rows (highlight/row-lines {:wraps {0 {:breaks [10 15] :indent 4}}} [nested])]
+      (is (= [[:space "    "] [:space " "] [:bracket "("] [:text "bet"]] (:tokens (second rows)))
+          "a later row begins with the line's indent")
+      (is (= [1 2 3] (map :bracket-depth rows)) "each row starts at the bracket depth reached there"))
+    (is (= [line] (highlight/row-lines {:wraps {}} [line])) "a page without wraps draws its lines as they are")))
 
 (defn- sample-graph [node-count]
   (let [ids (mapv #(str "app.module" (quot % 6) ".part" %) (range node-count))]
@@ -169,7 +219,20 @@
             [x y z] (positions (:id (first nodes)))
             [warm-x warm-y warm-z] (layout/position warm (:id (first nodes)))]
         (is (every? #(< (Math/abs %) 0.000001) [(- x warm-x) (- y warm-y) (- z warm-z)]))
-        (is (< @(:alpha warm) 0.5))))))
+        (is (< @(:alpha warm) 0.5))))
+    (testing "a reshape keeps every node where it stands and wakes the layout only for real growth"
+      (let [kept (layout/settle! (layout/create-simulation nodes links {}) 900)
+            first-id (:id (first nodes))
+            at-rest (layout/positions kept)]
+        (layout/reshape! kept (map #(update % :radius * 1.02) nodes) {})
+        (is (= at-rest (layout/positions kept)))
+        (is (not (layout/moving? kept)) "a few percent leaves it at rest")
+        (layout/reshape! kept (map #(if (= first-id (:id %)) (update % :radius * 1.25) %) nodes) {})
+        (is (= at-rest (layout/positions kept)))
+        (is (layout/moving? kept) "a page grown by a fifth wakes it")
+        (is (<= @(:alpha kept) 0.2))
+        (layout/settle! kept 900)
+        (is (> (distance (layout/position kept first-id) (at-rest first-id)) 0) "and its neighbors make room")))))
 
 (deftest highlighting-tokens
   (let [[first-line second-line third-line] (highlight/tokenize-lines
@@ -198,6 +261,20 @@
       (is (= [[0 1 8] [1 4 5] [6 4 6]] (highlight/line-runs tokens 10 16))))
     (is (= [[4 1 0]] (highlight/line-runs [[:space "\t"] [:text "x"]] 100 16)))
     (is (= [[0 2 1]] (highlight/line-runs [[:comment ";"] [:comment ";"]] 100 16)))))
+
+(deftest commands-take-variables-into-their-args
+  (is (= "open src/a.clj at 3" (page-commands/command-line "open ${relativeFile} at ${line}" {:relative-file "src/a.clj" :line 3})))
+  (is (= {:connectSequence {:projectType "deps.edn" :projectRootPath ["/work/app"]}}
+         (page-commands/with-variables {:connectSequence {:projectType "${projectType}" :projectRootPath ["${folder}"]}}
+                                       {"projectType" "deps.edn" "folder" "/work/app"}))
+      "a string that is one variable alone takes the value whole")
+  (is (nil? (page-commands/with-variables {:projectType "${projectType}"} {"folder" "/work"}))
+      "a variable without a value leaves the args unfilled")
+  (is (= ["Start in root" "Start in src/app"] [(page-commands/folder-title "Start" "") (page-commands/folder-title "Start" "src/app")])))
+
+(deftest magnification-percents
+  (is (= [50 100 300 137] (map zoom/bounded-percent [12 nil 999 137.2])) "kept within the range, rounded")
+  (is (= 100 (zoom/bounded-percent ##NaN)) "and the usual for what reads as no number"))
 
 (deftest zoom-math
   (is (= [0 1 2 4 5 5] (map zoom/editor-zoom-steps [100 105 125 150 175 200])))
@@ -276,10 +353,10 @@
   (is (= {:prefix "" :leaf "user"} (scene/label-parts {:name "user" :kind :namespace})))
   (is (= {:prefix "scripts/" :leaf "deploy.clj"} (scene/label-parts {:name "scripts/deploy.clj" :kind :script})))
   (let [everything (set (keys (:namespaces small-snapshot)))
-        bases (scene/page-bases small-snapshot :folders everything 0.5)
-        visuals (scene/page-visuals small-snapshot {:focused-id "app.db"} bases)]
+        page-bases (scene/page-bases small-snapshot :folders everything 0.5)
+        visuals (scene/page-visuals small-snapshot {:focused-id "app.db"} page-bases)]
     (testing "a page's look of the moment adds to its bases and keeps them"
-      (is (= bases (update-vals visuals #(dissoc % :color-spec :folder-hue :lifted? :emphasis :dirty?)))))
+      (is (= page-bases (update-vals visuals #(dissoc % :color-spec :folder-hue :lifted? :emphasis :dirty?)))))
     (testing "a clicked page lifts and dims what is unrelated"
       (is (true? (get-in visuals ["app.db" :lifted?])))
       (is (= 0.9 (get-in visuals ["app.core" :emphasis])))
@@ -296,7 +373,7 @@
            (map #(select-keys % [:id :group :parent-group])
                 (filter #(= "app.core" (:id %)) (scene/layout-nodes visuals)))))
     (testing "a page with an unsaved file carries a mark"
-      (is (true? (get-in (scene/page-visuals small-snapshot {:dirty-paths #{"src/app/db.clj"}} bases) ["app.db" :dirty?])))
+      (is (true? (get-in (scene/page-visuals small-snapshot {:dirty-paths #{"src/app/db.clj"}} page-bases) ["app.db" :dirty?])))
       (is (false? (get-in visuals ["app.db" :dirty?]))))
     (testing "a page whose file has a buffer takes the buffer's shape, keeping its columns while edited"
       (let [longer (vec (repeat 60 "(def x 1)"))

@@ -1,0 +1,264 @@
+{"README.md"
+ {:language :markdown,
+  :files ["README.md"],
+  :parse-error? false,
+  :definitions [],
+  :requires [],
+  :external []},
+ "include/backrooms/escape.hpp"
+ {:language :cpp,
+  :files ["include/backrooms/escape.hpp"],
+  :parse-error? false,
+  :definitions
+  [["Walk" :type 1]
+   ["Wait" :type 1]
+   ["Move" :type 1]
+   ["Escape" :type 2]],
+  :requires
+  ["include/backrooms/generator.hpp"
+   "include/backrooms/level.hpp"
+   "src/level.cpp"],
+  :external
+  ["optional" "set" "string" "string_view" "variant" "vector"]},
+ "include/backrooms/generator.hpp"
+ {:language :cpp,
+  :files ["include/backrooms/generator.hpp"],
+  :parse-error? false,
+  :definitions
+  [["Generator" :type 2]
+   ["Generator::Handle" :type 0]
+   ["Generator::promise_type" :type 0]
+   ["Generator::promise_type::get_return_object" :function 0]
+   ["Generator::promise_type::initial_suspend" :function 0]
+   ["Generator::promise_type::final_suspend" :function 0]
+   ["Generator::promise_type::yield_value" :function 0]
+   ["Generator::promise_type::return_void" :function 0]
+   ["Generator::promise_type::unhandled_exception" :function 0]
+   ["Generator::Iterator" :type 0]
+   ["Generator::Iterator::value_type" :type 0]
+   ["Generator::Iterator::difference_type" :type 0]
+   ["Generator::Iterator::Iterator" :function 0]
+   ["Generator::Iterator::operator*" :function 0]
+   ["Generator::Iterator::operator++" :function 0]
+   ["Generator::Iterator::operator==" :function 0]
+   ["Generator::Generator" :function 0]
+   ["Generator::operator=" :function 0]
+   ["Generator::~Generator" :function 0]
+   ["Generator::begin" :function 0]
+   ["Generator::end" :function 0]
+   ["Generator::advance" :function 0]],
+  :requires [],
+  :external
+  ["coroutine"
+   "cstddef"
+   "exception"
+   "iterator"
+   "optional"
+   "type_traits"
+   "utility"]},
+ "include/backrooms/level.hpp"
+ {:language :cpp,
+  :files ["include/backrooms/level.hpp"],
+  :parse-error? false,
+  :definitions
+  [["Theme" :type 1]
+   ["themes" :value 1]
+   ["Glyph" :type 1]
+   ["Level" :type 5]
+   ["Level::theme" :function 0]
+   ["Level::maze" :function 1]
+   ["Level::exit_cell" :function 0]
+   ["Level::water" :function 0]
+   ["Level::smiler" :function 0]],
+  :requires ["include/backrooms/maze.hpp"],
+  :external
+  ["algorithm"
+   "array"
+   "cstdint"
+   "optional"
+   "ostream"
+   "set"
+   "string"
+   "string_view"
+   "vector"]},
+ "include/backrooms/maze.hpp"
+ {:language :cpp,
+  :files ["include/backrooms/maze.hpp"],
+  :parse-error? false,
+  :definitions
+  [["Cell" :type 10]
+   ["Side" :type 1]
+   ["Step" :type 1]
+   ["steps" :value 1]
+   ["start" :value 2]
+   ["Maze" :type 4]
+   ["Maze::width" :function 1]
+   ["Maze::height" :function 1]
+   ["Maze::size" :function 0]
+   ["Maze::cells" :function 0]
+   ["Maze::position" :function 0]
+   ["carve" :function 1]],
+  :requires ["include/backrooms/random.hpp"],
+  :external
+  ["algorithm"
+   "array"
+   "cstdint"
+   "optional"
+   "ranges"
+   "utility"
+   "vector"]},
+ "include/backrooms/notes.hpp"
+ {:language :cpp,
+  :files ["include/backrooms/notes.hpp"],
+  :parse-error? false,
+  :definitions [],
+  :requires [],
+  :external ["string_view"]},
+ "include/backrooms/options.hpp"
+ {:language :cpp,
+  :files ["include/backrooms/options.hpp"],
+  :parse-error? false,
+  :definitions [["Options" :type 4] ["UsageError" :type 3]],
+  :requires [],
+  :external
+  ["cstdint" "optional" "span" "stdexcept" "string" "string_view"]},
+ "include/backrooms/random.hpp"
+ {:language :cpp,
+  :files ["include/backrooms/random.hpp"],
+  :parse-error? false,
+  :definitions
+  [["Random" :type 2]
+   ["Xorshift32" :type 1]
+   ["Xorshift32::Xorshift32" :function 0]
+   ["Xorshift32::next" :function 3]
+   ["Xorshift32::below" :function 2]
+   ["Xorshift32::choice" :function 1]],
+  :requires [],
+  :external ["concepts" "cstdint" "iterator" "ranges" "stdexcept"]},
+ "main.cpp"
+ {:language :cpp,
+  :files ["main.cpp"],
+  :parse-error? false,
+  :definitions
+  [["print" :function 0]
+   ["level_for" :function 0]
+   ["run_noclip" :function 0]
+   ["run_escape" :function 0]
+   ["main" :function 0]],
+  :requires
+  ["include/backrooms/escape.hpp"
+   "include/backrooms/level.hpp"
+   "include/backrooms/options.hpp"
+   "src/backrooms.cppm"
+   "src/escape.cpp"
+   "src/level.cpp"
+   "src/options.cpp"],
+  :external
+  ["cstdlib"
+   "iostream"
+   "iterator"
+   "span"
+   "string"
+   "string_view"
+   "vector"]},
+ "src/backrooms-maze.cppm"
+ {:language :cpp,
+  :files ["src/backrooms-maze.cppm"],
+  :parse-error? false,
+  :definitions [],
+  :requires
+  ["include/backrooms/maze.hpp" "include/backrooms/random.hpp"],
+  :external []},
+ "src/backrooms-play.cppm"
+ {:language :cpp,
+  :files ["src/backrooms-play.cppm"],
+  :parse-error? false,
+  :definitions [],
+  :requires
+  ["include/backrooms/escape.hpp"
+   "include/backrooms/generator.hpp"
+   "include/backrooms/level.hpp"
+   "include/backrooms/notes.hpp"
+   "include/backrooms/options.hpp"
+   "src/backrooms-maze.cppm"
+   "src/escape.cpp"
+   "src/notes.cpp"
+   "src/options.cpp"],
+  :external []},
+ "src/backrooms.cppm"
+ {:language :cpp,
+  :files ["src/backrooms.cppm"],
+  :parse-error? false,
+  :definitions [],
+  :requires ["src/backrooms-maze.cppm" "src/backrooms-play.cppm"],
+  :external []},
+ "src/escape.cpp"
+ {:language :cpp,
+  :files ["src/escape.cpp"],
+  :parse-error? false,
+  :definitions
+  [["water_restores" :value 0]
+   ["Overloaded" :type 0]
+   ["stalk" :function 0]
+   ["move_for" :function 1]
+   ["Escape::Escape" :function 0]
+   ["Escape::draw" :function 2]
+   ["Escape::act" :function 0]
+   ["Escape::ending" :function 0]
+   ["Escape::play" :function 2]],
+  :requires ["include/backrooms/escape.hpp"],
+  :external ["algorithm" "format" "utility"]},
+ "src/level.cpp"
+ {:language :cpp,
+  :files ["src/level.cpp"],
+  :parse-error? false,
+  :definitions
+  [["theme_numbered" :function 0]
+   ["symbol" :function 0]
+   ["Level::Level" :function 0]
+   ["Level::generate" :function 1]
+   ["Level::banner" :function 1]
+   ["Level::summary" :function 0]
+   ["Level::draw" :function 3]
+   ["operator<<" :function 0]],
+  :requires ["include/backrooms/level.hpp"],
+  :external ["algorithm" "format" "iterator" "stdexcept" "utility"]},
+ "src/maze.cpp"
+ {:language :cpp,
+  :files ["src/maze.cpp"],
+  :parse-error? false,
+  :definitions
+  [["bit" :function 0]
+   ["Maze::Maze" :function 0]
+   ["Maze::neighbor" :function 0]
+   ["Maze::is_open" :function 0]
+   ["Maze::through" :function 0]
+   ["Maze::open" :function 0]
+   ["Maze::distances" :function 0]],
+  :requires ["include/backrooms/maze.hpp"],
+  :external ["stdexcept"]},
+ "src/notes.cpp"
+ {:language :cpp,
+  :files ["src/notes.cpp"],
+  :parse-error? false,
+  :definitions [["epilog" :function 2]],
+  :requires ["include/backrooms/notes.hpp"],
+  :external []},
+ "src/options.cpp"
+ {:language :cpp,
+  :files ["src/options.cpp"],
+  :parse-error? false,
+  :definitions
+  [["assign" :function 0]
+   ["Field" :type 0]
+   ["NumericOption" :type 0]
+   ["numeric_options" :value 0]
+   ["whole_number" :function 0]
+   ["parse_options" :function 2]
+   ["usage" :function 2]],
+  :requires
+  ["include/backrooms/notes.hpp"
+   "include/backrooms/options.hpp"
+   "src/notes.cpp"],
+  :external
+  ["algorithm" "array" "charconv" "format" "limits" "type_traits"]}}

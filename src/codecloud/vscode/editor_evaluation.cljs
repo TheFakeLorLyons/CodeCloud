@@ -1,13 +1,14 @@
 (ns codecloud.vscode.editor-evaluation
-  "Evaluation from VS Code's text editors through a cloud's REPL, with
-  the scopes the cloud's own pages have. The cloud's view sends the code
-  to its REPL tab that evaluates, which echoes it, and each result shows
-  after its code in the editor until the file changes."
+  "Evaluation from VS Code's text editors through a cloud's REPL, with the
+  scopes pages have. The REPL tab echoes the code, and each result shows
+  after it in the editor until the file changes."
   (:require [clojure.string :as string]
             [codecloud.model.source :as source]
             [codecloud.presentation.editing-state :as editing-state]
             [codecloud.presentation.repl-state :as repl-state]
-            [codecloud.vscode.api :as api]))
+            [codecloud.vscode.api :as api]
+            [codecloud.vscode.api.documents :as documents]
+            [codecloud.vscode.api.editors :as editors]))
 
 (defn create
   "The editor evaluations of a host, before any."
@@ -22,7 +23,7 @@
 
 (defn- decorations! [results]
   (or (:decorations @results)
-      (let [made (update-vals result-colors api/line-end-decoration-type)]
+      (let [made (update-vals result-colors editors/line-end-decoration-type)]
         (swap! results assoc :decorations made)
         made)))
 
@@ -42,17 +43,17 @@
   "Tells VS Code's keybindings whether the active editor shows a result,
   so Escape takes results away there and nowhere else."
   [results]
-  (let [active-path (:path (api/active-editor-view))]
+  (let [active-path (:path (editors/active-editor-view))]
     (api/set-context! "codecloud.hasInlineResults"
                       (boolean (and active-path (seq (get-in @results [:results active-path])))))))
 
 (defn- show-file! [results file-path]
   (let [by-line (get-in @results [:results file-path])]
     (doseq [[kind decoration-type] (decorations! results)]
-      (api/show-line-ends! file-path decoration-type
-                           (for [[line result] by-line
-                                 :when (= kind (:status result))]
-                             {:line line :text (shown-text result)})))
+      (editors/show-line-ends! file-path decoration-type
+                               (for [[line result] by-line
+                                     :when (= kind (:status result))]
+                                 {:line line :text (shown-text result)})))
     (tell-keybindings! results)))
 
 (defn clear!
@@ -69,7 +70,7 @@
   the file's :path, and the zero-based :result-line where the result
   shows, or {:notice} saying why nothing can."
   [scope]
-  (if-let [{:keys [path text language-id line column anchor-line anchor-column]} (api/active-editor-selection)]
+  (if-let [{:keys [path text language-id line column anchor-line anchor-column]} (editors/active-editor-selection)]
     (if (not= "clojure" language-id)
       {:notice "Only Clojure files evaluate in the REPL."}
       (let [lines (editing-state/text-lines (source/normalize-text text))
@@ -90,14 +91,14 @@
 (defn remember!
   "Gives `request` an id and marks the line where its result will show.
   Returns the request with its :id."
-  [results {:keys [path result-line] :as request}]
+  [results {:keys [path result-line] :as evaluation}]
   (let [number (:requests-made (swap! results update :requests-made inc))
         id (str "editor-" number)]
     (swap! results #(-> %
                         (assoc-in [:pending id] {:path path :line result-line})
                         (assoc-in [:results path result-line] {:id id :status :pending})))
     (show-file! results path)
-    (assoc request :id id)))
+    (assoc evaluation :id id)))
 
 (defn note-reply!
   "Follows a reply the REPL sends the cloud's view: a reply to an
@@ -118,14 +119,14 @@
   its text changes, showing them as an editor comes into view, and
   following the active editor for Escape."
   [results]
-  [(api/on-document-change! (fn [document text-changed?]
-                              (let [file-path (api/document-path document)]
-                                (when (and text-changed? (seq (get-in @results [:results file-path])))
-                                  (swap! results update :results dissoc file-path)
-                                  (show-file! results file-path)))))
-   (api/on-visible-editors-change! (fn []
-                                     (doseq [file-path (keys (:results @results))]
-                                       (show-file! results file-path))))
-   (api/on-active-editor-change! #(tell-keybindings! results))
+  [(documents/on-document-change! (fn [document text-changed?]
+                                    (let [file-path (documents/document-path document)]
+                                      (when (and text-changed? (seq (get-in @results [:results file-path])))
+                                        (swap! results update :results dissoc file-path)
+                                        (show-file! results file-path)))))
+   (editors/on-visible-editors-change! (fn []
+                                         (doseq [file-path (keys (:results @results))]
+                                           (show-file! results file-path))))
+   (editors/on-active-editor-change! #(tell-keybindings! results))
    (api/disposable (fn []
                      (api/dispose! (vals (:decorations @results)))))])

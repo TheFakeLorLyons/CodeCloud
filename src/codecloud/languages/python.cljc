@@ -5,7 +5,7 @@
   (:require [clojure.string :as string]
             [codecloud.languages.scanner :as scanner]
             [codecloud.languages.structure :as structure
-             :refer [body-start bracket-depths first-index form-span head-index measure-span name-like? rules]]))
+             :refer [body-start bracket-depths form-span head-index measured-entries name-like? rules]]))
 
 ;; Structure, by indentation
 
@@ -176,10 +176,7 @@
         entries (python-definition-entries tokens depths statements)]
     {:definitions (into (mapv #(dissoc % :measure) entries) (python-values tokens statements))
      :top-level-forms (python-forms tokens statements text-lines)
-     :measured (for [{:keys [measure line end-line] :as entry} entries
-                     :when measure]
-                 [entry (measure-span (:python rules) tokens (:start measure) (:end measure) (:nesting measure)
-                                      measuring line end-line)])}))
+     :measured (measured-entries (:python rules) tokens measuring entries)}))
 
 
 ;; Imports

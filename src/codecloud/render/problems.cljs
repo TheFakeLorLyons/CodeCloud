@@ -1,8 +1,6 @@
 (ns codecloud.render.problems
-  "Problems VS Code reports in the cloud's files, such as clj-kondo's
-  through Calva or clojure-lsp, marked on the pages showing them with a
-  line under the code each problem covers, in the color of its
-  severity."
+  "Problems VS Code reports in the cloud's files, such as clj-kondo's,
+  underlined on the pages showing them in their severity's color."
   (:require ["three" :as three]
             [codecloud.presentation.color :as color]
             [codecloud.presentation.page :as page]
@@ -46,20 +44,19 @@
                                    line-length (fn [line] (count (get lines line "")))]
                              problem (remove #(= :hint (:severity %)) problems)
                              [line from to] (spans problem line-length)
-                             :when (page/origin-panel-line (:files visual) path (inc line))]
-                         [page-object path line from to (:severity problem)])))]
-    (doseq [[index [{:keys [^js group visual pixels-per-unit opacity]} path line from to severity]] (map-indexed vector placed)]
+                             :when (page/origin-panel-line (:files visual) path (inc line))
+                             ;; A line that wraps underlines each row it reaches.
+                             piece (editing-view/local-line-spans visual path line from to)]
+                         [page-object piece (:severity problem)])))]
+    (doseq [[index [{:keys [^js group visual pixels-per-unit opacity]} [[left y] columns] severity]] (map-indexed vector placed)]
       (let [^js mesh (planes/pooled-mesh! (:marks layer) index)
-            {:keys [character-width code-characters]} (:geometry visual)
-            [left y] (editing-view/local-line-point visual path line from)
-            width (* character-width (- (min to code-characters) (min from code-characters)))
+            {:keys [character-width]} (:geometry visual)
+            width (* character-width columns)
             ;; A third of a pixel short of two pixels thick, and just below
             ;; the letters.
             thickness (max 0.07 (/ 1.66 (max 1 pixels-per-unit)))
             ^js material (.-material mesh)]
-        (when-not (identical? group (.-parent mesh))
-          (when-let [^js parent (.-parent mesh)] (.remove parent mesh))
-          (.add group mesh))
+        (planes/adopt! group mesh)
         (.set (.-position mesh) (+ left (* 0.5 width)) (- y 0.44) 0.03)
         (.set (.-scale mesh) (max 0.001 width) thickness 1)
         (let [[red green blue] (color/oklch->rgb (palette/color-of theme-name (get severity-colors severity :problem-information)))]

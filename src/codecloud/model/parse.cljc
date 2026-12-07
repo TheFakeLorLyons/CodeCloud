@@ -33,7 +33,7 @@
     :features features
     :auto-resolve-ns true
     ;; An alias the file never declared resolves to itself.
-    :auto-resolve (fn [alias] (if (= alias :current) 'user alias))
+    :auto-resolve (fn [alias-name] (if (= alias-name :current) 'user alias-name))
     ;; Tagged literals read as their bare value.
     :readers (fn [_tag] identity)
     ;; Regexes stay data, since a Java pattern can be invalid in JavaScript.
@@ -312,32 +312,32 @@
 (defn- merge-passes
   "One file's facts from the facts of each reading pass."
   [path extension text-lines passes]
-  {:path path
-   :dialect extension
-   :line-count (count text-lines)
-   :longest-line (reduce max 0 (map count text-lines))
-   :namespace (some :namespace passes)
-   :doc (some :doc passes)
-   :requirements (vec (distinct (mapcat :requirements passes)))
-   :class-imports (vec (distinct (mapcat :class-imports passes)))
-   :commands (vec (distinct (mapcat :commands passes)))
-   :definitions (collections/distinct-by :name (mapcat :definitions passes))
-   :method-count (reduce max 0 (map :method-count passes))
-   :references (apply merge-with max (map :references passes))
-   :local-references (apply merge-with max (map :local-references passes))
-   :unresolved (apply merge-with max (map :unresolved passes))
-   :top-level-forms (->> (mapcat :top-level-forms passes)
-                         (collections/distinct-by (juxt :line :column))
-                         (sort-by (juxt :line :column))
+  (merge
+   (source/line-measures text-lines)
+   {:path path
+    :dialect extension
+    :namespace (some :namespace passes)
+    :doc (some :doc passes)
+    :requirements (vec (distinct (mapcat :requirements passes)))
+    :class-imports (vec (distinct (mapcat :class-imports passes)))
+    :commands (vec (distinct (mapcat :commands passes)))
+    :definitions (collections/distinct-by :name (mapcat :definitions passes))
+    :method-count (reduce max 0 (map :method-count passes))
+    :references (apply merge-with max (map :references passes))
+    :local-references (apply merge-with max (map :local-references passes))
+    :unresolved (apply merge-with max (map :unresolved passes))
+    :top-level-forms (->> (mapcat :top-level-forms passes)
+                          (collections/distinct-by (juxt :line :column))
+                          (sort-by (juxt :line :column))
+                          vec)
+    :measured-forms (->> (mapcat :measured-forms passes)
+                         (group-by :line)
+                         vals
+                         (map #(apply max-key :score %))
+                         (sort-by :line)
                          vec)
-   :measured-forms (->> (mapcat :measured-forms passes)
-                        (group-by :line)
-                        vals
-                        (map #(apply max-key :score %))
-                        (sort-by :line)
-                        vec)
-   :flag-counts (apply merge-with max (map :flag-counts passes))
-   :parse-error (some :parse-error passes)})
+    :flag-counts (apply merge-with max (map :flag-counts passes))
+    :parse-error (some :parse-error passes)}))
 
 (defn analyze-file
   "Facts about the Clojure file at `path`, with the cloud file's `flags`

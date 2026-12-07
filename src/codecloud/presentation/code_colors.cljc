@@ -1,8 +1,7 @@
 (ns codecloud.presentation.code-colors
-  "Colors and font styles of code on pages for both skies, CodeCloud's
-  own or an editor theme's. A theme gives each kind of token a color and
-  style through its TextMate rules and the editor's customizations, and
-  each color moves in lightness until it reads on every page's glass."
+  "Colors and font styles of code for both skies, CodeCloud's own or an
+  editor theme's, each color shifted in lightness until it reads on every
+  page's glass."
   (:require [clojure.string :as string]
             [codecloud.presentation.color :as color]
             [codecloud.presentation.palette :as palette]))

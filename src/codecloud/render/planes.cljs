@@ -15,13 +15,29 @@
     mesh))
 
 (defn pooled-mesh!
-  "The `index`th overlay mesh of `pool`, an atom holding a vector, made
-  when the pool holds fewer."
-  [pool index]
-  (or (get @pool index)
-      (let [mesh (overlay-mesh)]
-        (swap! pool conj mesh)
-        mesh)))
+  "The `index`th mesh of `pool`, an atom holding a vector, made by `make`,
+  an overlay mesh unless given, when the pool holds fewer."
+  ([pool index] (pooled-mesh! pool index overlay-mesh))
+  ([pool index make]
+   (or (get @pool index)
+       (let [mesh (make)]
+         (swap! pool conj mesh)
+         mesh))))
+
+(defn adopt!
+  "Moves `mesh` into `group` unless it is there already."
+  [^js group ^js mesh]
+  (when-not (identical? group (.-parent mesh))
+    (when-let [^js parent (.-parent mesh)] (.remove parent mesh))
+    (.add group mesh)))
+
+(defn set-color!
+  "Colors `mesh` at `opacity`, hidden while all but transparent."
+  [^js mesh [red green blue] opacity]
+  (let [^js material (.-material mesh)]
+    (.setRGB (.-color material) red green blue three/SRGBColorSpace)
+    (set! (.-opacity material) opacity)
+    (set! (.-visible mesh) (> opacity 0.003))))
 
 (defn dynamic-attribute
   "A buffer attribute of `attribute-class` holding `item-size` numbers for

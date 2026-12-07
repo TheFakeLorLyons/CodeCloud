@@ -6,13 +6,14 @@
             ["path" :as path]
             [clojure.string :as string]
             [codecloud.io.task :as task]
+            [codecloud.languages.json :as json]
             [codecloud.model.ignore :as ignore]))
 
 (defn absolute-path
   "Joins a root directory and a relative path that uses forward slashes,
   producing a path in the platform's own form."
-  [root-directory relative-path]
-  (apply path/join root-directory (string/split relative-path #"/")))
+  [root-directory relative]
+  (apply path/join root-directory (string/split relative #"/")))
 
 (defn read-text
   "Resolves to the UTF-8 contents of a file, or nil when it cannot be read
@@ -21,11 +22,33 @@
   (-> (.readFile (.-promises fs) file-path "utf8")
       (task/recover (fn [_error] nil))))
 
+(defn read-json-file
+  "Resolves to the data of a JSON file, read with comments and trailing
+  commas as editor settings files hold them, or nil when it cannot be
+  read as JSON."
+  [file-path]
+  (task/then (read-text file-path)
+             (fn [text]
+               (when text
+                 (try
+                   (js->clj (js/JSON.parse text))
+                   (catch :default _error
+                     (json/read-json text)))))))
+
 (defn write-text
   "Writes UTF-8 text to a file, creating parent directories."
   [file-path text]
   (-> (.mkdir (.-promises fs) (path/dirname file-path) #js {:recursive true})
       (task/then (fn [_] (.writeFile (.-promises fs) file-path text "utf8")))))
+
+(defn relative-path
+  "`file-path` relative to `root` with forward slashes, as the view names
+  files, or as it is when it lies outside `root`."
+  [root file-path]
+  (let [relative (path/relative root file-path)]
+    (if (or (string/starts-with? relative "..") (path/isAbsolute relative))
+      file-path
+      (string/replace relative "\\" "/"))))
 
 (defn path-exists? [file-path]
   (.existsSync fs file-path))
@@ -77,10 +100,9 @@
      :ignored-files (vec ignored-files)}))
 
 (defn walk-tree
-  "Resolves to {:files :ignored-folders :ignored-files}, the relative paths
-  under `root-directory` that each .gitignore and `base-rule-sets` keep,
-  and the outermost folders, ending in a slash, and the files they
-  ignore. For roots outside git."
+  "Resolves to {:files :ignored-folders :ignored-files} under
+  `root-directory`, as each .gitignore and `base-rule-sets` decide, ignored
+  folders ending in a slash. For roots outside git."
   [root-directory base-rule-sets]
   (letfn [(walk-directory [relative-directory inherited-rule-sets]
             (let [directory (if (= "" relative-directory)

@@ -1,0 +1,15 @@
+/* On paper only the level remains: no form, notes, or log. */
+@import url("page.css") layer(page);
+
+form#settings,
+aside,
+footer,
+backrooms-level :is(ol, button, dialog) {
+  display: none;
+}
+
+backrooms-level {
+  border: 0;
+  background: none;
+  color: black;
+}

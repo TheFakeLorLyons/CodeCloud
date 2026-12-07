@@ -1,6 +1,6 @@
 (ns codecloud.fixtures
-  "Reads the small repositories under test-resources, the same way on the
-  JVM and on Node."
+  "Reads the repositories under test-resources alike on the JVM and Node,
+  and removes the folders Node tests make."
   (:require [clojure.string :as string]
             [codecloud.languages :as languages]
             [codecloud.model.config :as config]
@@ -50,6 +50,16 @@
   [path]
   #?(:clj (slurp path)
      :cljs (.readFileSync (js/require "fs") path "utf8")))
+
+#?(:cljs
+   (defn remove-folder!
+     "Removes a test's temporary folder. Windows refuses to delete a file
+     still held, as by a stream closing or a virus scan, so this retries a
+     while, and a folder left behind fails no test."
+     [folder]
+     (try
+       (.rmSync (js/require "fs") folder #js {:recursive true :force true :maxRetries 10 :retryDelay 100})
+       (catch :default _ nil))))
 
 (defn expected
   "The facts a fixture states about itself, read from its EDN file under

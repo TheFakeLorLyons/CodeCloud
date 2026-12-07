@@ -1,0 +1,22 @@
+@use "sass:math";
+@use "tokens";
+
+// A cell's glyph and its color, with room for more declarations.
+@mixin glyph($symbol, $color: tokens.$ink) {
+  &::before {
+    content: $symbol;
+    color: $color;
+    @content;
+  }
+}
+
+@mixin calm {
+  @media (prefers-reduced-motion: reduce) {
+    @content;
+  }
+}
+
+// A cell's font size once the map has shrunk by `$step` steps.
+@function cell-size($step) {
+  @return math.div(8 - $step, 8) * 1rem;
+}

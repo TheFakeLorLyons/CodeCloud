@@ -110,7 +110,7 @@
   [id group parent-group node-count {:keys [start-height-share start-depth-share]}]
   (let [;; Room grows with the square root of the node count, as the area
         ;; of a bank of clouds would.
-        spread (+ 20 (* 9 (Math/sqrt node-count)))
+        cloud-spread (+ 20 (* 9 (Math/sqrt node-count)))
         parent-share 0.6
         group-share 0.35
         member-share 0.2
@@ -121,9 +121,9 @@
                   (+ (* parent-share (nth (nth points 0) axis))
                      (* group-share (nth (nth points 1) axis))
                      (* member-share (nth (nth points 2) axis))))]
-    [(* spread (blended 0))
-     (* start-height-share spread (blended 1))
-     (* start-depth-share spread (blended 2))]))
+    [(* cloud-spread (blended 0))
+     (* start-height-share cloud-spread (blended 1))
+     (* start-depth-share cloud-spread (blended 2))]))
 
 (defn- anchored-position
   "Starting point for a node held by an anchor, a hashed point inside the
@@ -172,11 +172,11 @@
   [nodes group-key]
   (zipmap (distinct (map #(or (group-key %) "") nodes)) (range)))
 
-(defn- write-triple! [array index x y z]
+(defn- write-triple! [vertex-array index x y z]
   (let [offset (* 3 index)]
-    (aset array offset (double x))
-    (aset array (+ 1 offset) (double y))
-    (aset array (+ 2 offset) (double z))))
+    (aset vertex-array offset (double x))
+    (aset vertex-array (+ 1 offset) (double y))
+    (aset vertex-array (+ 2 offset) (double z))))
 
 (defn- link-arrays
   "Links between distinct known nodes as flat source, target, and weight
@@ -280,7 +280,7 @@
     (aset forces (+ 2 offset) (+ (aget forces (+ 2 offset)) z))))
 
 (defn- pair-repulsion [group-of first-index second-index repulsion same-group-share other-group-share]
-  (* repulsion (if (= (aget group-of first-index) (aget group-of second-index))
+  (* repulsion (if (== (aget group-of first-index) (aget group-of second-index))
                  same-group-share
                  other-group-share)))
 
@@ -527,6 +527,44 @@
   (when-let [index (get (:index-of simulation) id)]
     (aset (:radii simulation) index (double (/ radius (:unit simulation)))))
   simulation)
+
+(def noticed-growth
+  "How far a node may outgrow its room, as a share of it, before its
+  neighbors move: a few percent, which the gaps between pages absorb."
+  0.03)
+
+(defn growth
+  "How far the most grown of `nodes`, {:id :radius} as create-simulation
+  takes them, outgrew the room it has, as a share of that room."
+  [{:keys [index-of unit radii]} nodes]
+  (reduce (fn [largest {:keys [id radius]}]
+            (let [index (get index-of id)
+                  earlier (when index (aget radii index))]
+              (if (and earlier (pos? earlier))
+                (max largest (/ (- (/ radius unit) earlier) earlier))
+                largest)))
+          0
+          nodes))
+
+(defn reshape!
+  "Gives each of `nodes` the room it claims and each node in `anchors`, {id
+  {:center :radius}}, its anchor, in place. The simulation wakes only as far
+  as a node outgrew its room beyond noticed-growth."
+  [{:keys [index-of unit anchor-centers anchor-radii] :as simulation} nodes anchors]
+  (let [growth-heat 2
+        resize-alpha 0.2
+        grown (growth simulation nodes)]
+    (doseq [{:keys [id radius]} nodes]
+      (set-radius! simulation id radius))
+    (doseq [[id anchor] anchors
+            :let [index (get index-of id)]
+            :when (and index anchor)]
+      (let [{[x y z] :center anchor-radius :radius} (scaled-anchor unit anchor)]
+        (write-triple! anchor-centers index x y z)
+        (aset anchor-radii index (double anchor-radius))))
+    (when (> grown noticed-growth)
+      (reheat! simulation (min resize-alpha (* growth-heat grown))))
+    simulation))
 
 (defn position
   "World [x y z] of node `id`, or nil when the simulation does not hold it."

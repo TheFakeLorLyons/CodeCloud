@@ -1,8 +1,7 @@
 (ns codecloud.presentation.arrangement
-  "Ways to arrange the cloud. The :folders arrangement makes a cloud per
-  folder with pages leaning toward what they use, :relations places pages
-  by their dependencies alone, and the ranked walls set them in reading
-  order, largest first."
+  "Ways to arrange the cloud: :folders, a cloud per folder with pages
+  leaning toward what they use; :relations, by dependencies alone; and
+  ranked walls in reading order, largest first."
   (:require [codecloud.model.source :as source]
             [codecloud.presentation.layout :as layout]))
 

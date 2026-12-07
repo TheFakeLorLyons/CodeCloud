@@ -1,13 +1,7 @@
 (ns codecloud.languages.lexer
-  "One lexer for every language, driven by a lexicon. Strings and
-  comments open at a line's end continue on the next.
-
-  A lexicon holds :spans {:open :close :escape :kind}, :regions, ordered
-  :patterns [kind regex applies?], a :word-kind function, and its
-  :insignificant kinds. A span without :close ends with its line. A
-  region {:open :lexicon :close :open-kind :close-kind} reads with a
-  lexicon of its own, and may leave its close to the outer lexicon,
-  build it from the opening, or open another region on closing.")
+  "One lexer for every language, driven by a lexicon of :spans, :regions,
+  ordered :patterns, a :word-kind function, and :insignificant kinds.
+  Strings and comments open at a line's end continue on the next.")
 
 (defn- at?
   "True when `text` starts at `index` of `line`, checked without copying

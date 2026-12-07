@@ -1,10 +1,7 @@
 (ns codecloud.assistant.conversation
-  "One conversation with CodeCloud's assistant, kept pure, holding the
-  turns sent to the model, the entries the cloud's pane shows, the
-  assistant's system prompt, and the tools it gets from the hub. A turn
-  is {:role :user :text}, {:role :assistant :text :tool-calls}, or {:role
-  :tool :results}. An entry is {:id :version :kind}, its :version
-  counting its changes so the pane redraws only what changed."
+  "One conversation with CodeCloud's assistant, kept pure: the turns sent to
+  the model, the entries the pane shows, the system prompt, and the hub's
+  tools. Each entry's :version counts its changes for redrawing."
   (:require [clojure.string :as string]))
 
 (def most-rounds

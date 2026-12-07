@@ -1,0 +1,5 @@
+{
+  // Nimbus comments run from # to the end of the line.
+  "comments": { "lineComment": "#" },
+  "autoClosingPairs": [{ "open": "\"", "close": "\"" }]
+}

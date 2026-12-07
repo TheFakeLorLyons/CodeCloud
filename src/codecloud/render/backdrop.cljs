@@ -1,8 +1,7 @@
 (ns codecloud.render.backdrop
-  "What the cloud floats in, drawn before the cloud as one pass over the
-  whole screen, each pixel looked up along its view direction. Each kind
-  of backdrop is a module making its own material and keeping it up to
-  date, made the first time an environment shows it."
+  "What the cloud floats in, drawn first as one full-screen pass looked up
+  along each pixel's view direction. Each kind of backdrop is a module
+  making its material the first time an environment shows it."
   (:require ["three" :as three]
             [codecloud.render.plain-view :as plain-view]
             [codecloud.render.room-view :as room-view]

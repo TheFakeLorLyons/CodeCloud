@@ -1,0 +1,148 @@
+/* The look of the Backrooms: yellowed wallpaper, damp carpet, and the
+   fluorescent hum. Each level of the map takes its own colors. */
+
+@layer reset, page, map;
+
+@layer reset {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  body {
+    margin: 0;
+  }
+}
+
+@layer page {
+  :root {
+    --wallpaper: #cbb85a;
+    --carpet: #7d6b3a;
+    --light: #fbf6d8;
+    --ink: #2f2a12;
+    --gap: clamp(0.75rem, 2vw, 1.5rem);
+
+    color: var(--ink);
+    background: var(--wallpaper);
+    font: 1rem/1.5 system-ui, sans-serif;
+    transition: filter 80ms;
+  }
+
+  :root[data-lights="dim"] {
+    filter: brightness(0.82) saturate(0.9);
+  }
+
+  body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(14rem, 20rem);
+    grid-template-areas:
+      "header header"
+      "main aside"
+      "footer footer";
+    gap: var(--gap);
+    max-width: 72rem;
+    margin-inline: auto;
+    padding: var(--gap);
+
+    &.notes {
+      display: block;
+      max-width: 40rem;
+    }
+  }
+
+  header { grid-area: header; }
+  main { grid-area: main; container-type: inline-size; }
+  aside { grid-area: aside; }
+  footer { grid-area: footer; }
+
+  footer nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--gap);
+  }
+
+  form#settings {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem var(--gap);
+    align-items: end;
+
+    & input[type="number"] {
+      inline-size: 9ch;
+    }
+  }
+
+  kbd,
+  code {
+    font-family: ui-monospace, "DejaVu Sans Mono", monospace;
+    background: color-mix(in srgb, var(--light) 60%, transparent);
+    padding-inline: 0.25em;
+  }
+
+  iframe {
+    inline-size: 100%;
+    block-size: 24rem;
+    border: 1px solid var(--carpet);
+  }
+
+  @media (width < 48rem) {
+    body {
+      grid-template-columns: 1fr;
+      grid-template-areas: "header" "main" "aside" "footer";
+    }
+  }
+}
+
+@layer map {
+  backrooms-level {
+    display: block;
+    padding: var(--gap);
+    background: var(--light);
+    border: 2px solid var(--carpet);
+
+    &[data-level="1"] {
+      --light: #ecebe4;
+      --carpet: #5e5b50;
+    }
+
+    &[data-level="2"] {
+      --light: #e8c79a;
+      --carpet: #3b2f27;
+    }
+
+    & pre {
+      margin: 0;
+      font: 1.25rem/1.1 ui-monospace, "DejaVu Sans Mono", monospace;
+      letter-spacing: 0.15em;
+      animation: hum 3s ease-in-out infinite alternate;
+    }
+
+    & ol {
+      max-block-size: 12rem;
+      overflow-y: auto;
+      font-family: ui-monospace, monospace;
+    }
+
+    &:has(dialog[open]) pre {
+      opacity: 0.6;
+    }
+  }
+
+  @container (width < 30rem) {
+    backrooms-level pre {
+      font-size: 0.875rem;
+    }
+  }
+
+  @keyframes hum {
+    from { text-shadow: 0 0 0 transparent; }
+    to { text-shadow: 0 0 0.3em color-mix(in srgb, var(--carpet) 35%, transparent); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    backrooms-level pre {
+      animation: none;
+    }
+  }
+}

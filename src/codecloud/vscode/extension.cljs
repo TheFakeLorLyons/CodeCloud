@@ -1,9 +1,7 @@
 (ns codecloud.vscode.extension
   "Entry point of the VS Code extension, registering the cloud editor for
   *.cld files and CodeCloud's commands."
-  (:require ["fs" :as fs]
-            ["path" :as path]
-            [clojure.string :as string]
+  (:require [clojure.string :as string]
             [codecloud.io.task :as task]
             [codecloud.model.selection :as selection]
             [codecloud.presentation.visibility :as visibility]
@@ -12,29 +10,38 @@
             [codecloud.vscode.agent-edits :as agent-edits]
             [codecloud.vscode.agents :as agents]
             [codecloud.vscode.api :as api]
+            [codecloud.vscode.api.configuration :as configuration]
+            [codecloud.vscode.api.editors :as editors]
+            [codecloud.vscode.api.extensions :as vscode-extensions]
+            [codecloud.vscode.api.folders :as folders]
+            [codecloud.vscode.api.panels :as panels]
+            [codecloud.vscode.api.prompts :as prompts]
             [codecloud.vscode.assistant-host :as assistant-host]
             [codecloud.vscode.cloud-context :as cloud-context]
             [codecloud.vscode.clouds :as clouds]
             [codecloud.vscode.editor-evaluation :as editor-evaluation]
+            [codecloud.vscode.editor-languages :as editor-languages]
             [codecloud.vscode.editor-zoom :as editor-zoom]
             [codecloud.vscode.session :as session]
             [codecloud.vscode.session.command-messages :as command-messages]
             [codecloud.vscode.session.common :as common]
             [codecloud.vscode.session.editing-messages :as editing-messages]
             [codecloud.vscode.session.repl-messages :as repl-messages]
-            [codecloud.vscode.session.window-messages :as window-messages]))
+            [codecloud.vscode.session.window-messages :as window-messages]
+            ["fs" :as fs]
+            ["path" :as path]))
 
 (defonce ^:private running-host (atom nil))
 
 (defn- create-host [^js context]
-  (let [channel (api/output-channel "CodeCloud")]
+  (let [channel (prompts/output-channel "CodeCloud")]
     {:extension-uri (.-extensionUri context)
      :version (some-> context .-extension .-packageJSON .-version)
      :global-state (.-globalState context)
      :workspace-state (.-workspaceState context)
      :secrets (.-secrets context)
      :channel channel
-     :log! (fn [text] (api/append-line! channel (str (.toLocaleTimeString (js/Date.) "en-US") "  " text)))
+     :log! (fn [text] (prompts/append-line! channel (str (.toLocaleTimeString (js/Date.) "en-US") "  " text)))
      :index (clouds/create-index!)
      :sessions (atom {})
      :pending-arrivals (atom {})
@@ -52,6 +59,7 @@
      :background (cloud-context/create)
      :cloud-context cloud-context/current
      :editor-results (editor-evaluation/create)
+     :grammars (editor-languages/create (api/uri-path (api/child-uri (.-extensionUri context) "dist" "onig.wasm")))
      :deliver-arrival! session/deliver-arrival!}))
 
 (defn- all-sessions [host]
@@ -67,22 +75,22 @@
   (let [chosen (argument-path uri)]
     (or (when (and chosen (string/ends-with? (string/lower-case chosen) ".cld")) chosen)
         (:cloud-file @(:active-session host))
-        (some->> (api/active-editor-view) :path (clouds/cloud-file-for (:index host))))))
+        (some->> (editors/active-editor-view) :path (clouds/cloud-file-for (:index host))))))
 
 (defn- edit-cloud-file! [host uri]
   (clouds/after-first-search
    (:index host)
    (fn []
      (if-let [cloud-file (cloud-file-of host uri)]
-       (api/open-as-text! (api/file-uri cloud-file))
-       (api/info-message "Open a cloud first, or choose a .cld file in the explorer.")))))
+       (editors/open-as-text! (api/file-uri cloud-file))
+       (prompts/info-message "Open a cloud first, or choose a .cld file in the explorer.")))))
 
 (defn- create-cloud-file! [host uri]
   (let [chosen (argument-path uri)]
     (task/then (if chosen
                  (task/then (.stat (.-promises fs) chosen)
                             (fn [^js stats] (if (.isDirectory stats) chosen (path/dirname chosen))))
-                 (api/pick-folder (first (api/workspace-folder-paths)) "Create Cloud Here"))
+                 (prompts/pick-folder (first (folders/workspace-folder-paths)) "Create Cloud Here"))
                (fn [directory]
                  (when directory (clouds/create-and-open! host directory nil nil))))))
 
@@ -113,14 +121,14 @@
     (task/then (selection-patterns cloud-file chosen-paths)
                (fn [patterns]
                  (let [memory-key (session/preference-key cloud-file :view-filter)
-                       current (merge visibility/no-filter (api/remembered (:workspace-state host) memory-key))]
-                   (task/then (api/remember! (:workspace-state host) memory-key
-                                             (change-filter current (remove nil? patterns)))
+                       current (merge visibility/no-filter (configuration/remembered (:workspace-state host) memory-key))]
+                   (task/then (configuration/remember! (:workspace-state host) memory-key
+                                                       (change-filter current (remove nil? patterns)))
                               (fn [_]
                                 (doseq [open-session (get @(:sessions host) (clouds/comparison-path cloud-file))]
                                   (session/resend-init! open-session))
                                 (clouds/open-cloud! host cloud-file nil nil))))))
-    (api/info-message "No cloud covers these files yet. Create one with CodeCloud: Enter Cloud View.")))
+    (prompts/info-message "No cloud covers these files yet. Create one with CodeCloud: Enter Cloud View.")))
 
 (defn- filter-from-explorer!
   "Applies explorer entries to the cloud covering them, as the only things
@@ -142,11 +150,11 @@
   (let [{:keys [notice path] :as request} (editor-evaluation/request scope)
         cloud-file (when path (clouds/cloud-file-for (:index host) path))]
     (cond
-      notice (api/info-message notice)
-      (nil? cloud-file) (api/info-message "This file lies in no cloud, so CodeCloud has no REPL for it.")
+      notice (prompts/info-message notice)
+      (nil? cloud-file) (prompts/info-message "This file lies in no cloud, so CodeCloud has no REPL for it.")
       :else (if-let [open-session (session-showing host cloud-file)]
               (repl-messages/evaluate-from-editor! open-session (editor-evaluation/remember! (:editor-results host) request))
-              (task/then (api/info-message "Open this file's cloud to evaluate through its REPL." "Open Cloud")
+              (task/then (prompts/info-message "Open this file's cloud to evaluate through its REPL." "Open Cloud")
                          (fn [choice]
                            (when choice (clouds/open-cloud! host cloud-file nil nil))))))))
 
@@ -154,7 +162,7 @@
   "Stops the evaluations of the REPL tabs of the open cloud holding the
   active editor's file."
   [host]
-  (some->> (api/active-editor-view)
+  (some->> (editors/active-editor-view)
            :path
            (clouds/cloud-file-for (:index host))
            (session-showing host)
@@ -162,34 +170,33 @@
 
 (defn- open-file-in-cloud!
   "Shows a file in a window of the open cloud holding it, offering to open
-  that cloud when it is closed. Returns nil without waiting on the
-  notice it shows, since a notice stays open until dismissed and a page
-  command running this one waits for it to finish."
+  that cloud when closed. Returns nil without waiting on its notice, which
+  stays open until dismissed and would hold up a page command."
   [host file-path]
   (let [cloud-file (when file-path (clouds/cloud-file-for (:index host) file-path))
         open-session (or (when cloud-file (session-showing host cloud-file)) @(:active-session host))
         window (when (and open-session file-path) (window-messages/file-window open-session file-path))]
     (cond
-      (nil? file-path) (api/info-message "Choose a page, document, or image to show in the cloud.")
-      (nil? (windows-state/file-kind file-path)) (api/info-message "CodeCloud's windows show web pages, Markdown, PDFs, and images.")
+      (nil? file-path) (prompts/info-message "Choose a page, document, or image to show in the cloud.")
+      (nil? (windows-state/file-kind file-path)) (prompts/info-message "CodeCloud's windows show web pages, Markdown, notebooks, PDFs, and images.")
       window (window-messages/open-window! open-session window)
-      cloud-file (task/then (api/info-message "Open this file's cloud to show the file in it." "Open Cloud")
+      cloud-file (task/then (prompts/info-message "Open this file's cloud to show the file in it." "Open Cloud")
                             (fn [choice] (when choice (clouds/open-cloud! host cloud-file nil nil))))
-      :else (api/info-message "This file lies in no open cloud's workspace folder."))
+      :else (prompts/info-message "This file lies in no open cloud's workspace folder."))
     nil))
 
 (defn- show-web-page!
   "Asks for a web address and shows it in a window of the cloud in front."
   [host]
   (if-let [open-session (or @(:active-session host) (first (all-sessions host)))]
-    (task/then (api/input-box {:title "Show a Web Page in the Cloud"
-                               :prompt "A port on this computer, such as 1971, or a web address"
-                               :placeholder "1971"
-                               :validate (fn [text] (when-not (windows-state/web-address text) "Enter a port or a web address"))})
+    (task/then (prompts/input-box {:title "Show a Web Page in the Cloud"
+                                   :prompt "A port on this computer, such as 1971, or a web address"
+                                   :placeholder "1971"
+                                   :validate (fn [text] (when-not (windows-state/web-address text) "Enter a port or a web address"))})
                (fn [text]
                  (when-let [address (windows-state/web-address text)]
                    (window-messages/open-window! open-session {:kind :web :source address}))))
-    (api/info-message "Open a cloud first, then show a web page in it.")))
+    (prompts/info-message "Open a cloud first, then show a web page in it.")))
 
 (defn- run-command-for-page!
   "Offers the commands extensions contribute and runs the one picked for
@@ -197,9 +204,27 @@
   when no cloud is in front."
   [host]
   (let [open-session @(:active-session host)]
-    (if (and open-session (api/panel-active? (:panel open-session)))
+    (if (and open-session (panels/panel-active? (:panel open-session)))
       (common/post! open-session (protocol/message :host/pick-page-command {}))
       (command-messages/pick-for-editor!))))
+
+(defn- follow-an-agent!
+  "Brings the cloud in front into view and has it follow the agent that
+  connected last, or else the next to connect."
+  [host]
+  (if-let [open-session (or @(:active-session host) (first (all-sessions host)))]
+    (do (panels/show-panel! (:panel open-session))
+        (common/post! open-session (protocol/message :host/follow-an-agent {})))
+    (prompts/info-message "Open a cloud first, then follow an agent in it.")))
+
+(defn- start-claude-code!
+  "Brings the cloud in front into view and starts Claude Code in a new
+  shell tab of it, which the cloud follows once Claude Code connects."
+  [host]
+  (if-let [open-session (or @(:active-session host) (first (all-sessions host)))]
+    (do (panels/show-panel! (:panel open-session))
+        (common/post! open-session (protocol/message :host/start-agent {})))
+    (prompts/info-message "Open a cloud first, then start Claude Code in it.")))
 
 (defn- commands [host]
   {"codecloud.enter" (fn [& _] (editor-zoom/enter-cloud! host 1))
@@ -219,7 +244,11 @@
    "codecloud.editCloudFile" (fn [& [uri]] (edit-cloud-file! host uri))
    "codecloud.refresh" (fn [& _] (refresh! host))
    "codecloud.connectAgent" (fn [& _] (agents/connect-agent! host))
-   "codecloud.openInCloud" (fn [& [uri]] (open-file-in-cloud! host (or (some-> uri api/uri-path) (:path (api/active-editor-view)))))
+   "codecloud.followAgent" (fn [& _] (follow-an-agent! host))
+   "codecloud.startClaudeCode" (fn [& _] (start-claude-code! host))
+   "codecloud.openInCloud" (fn [& [uri]] (open-file-in-cloud! host (or (some-> uri api/uri-path)
+                                                                         (:path (editors/active-editor-view))
+                                                                         (editors/active-notebook-path))))
    "codecloud.showWebPage" (fn [& _] (show-web-page! host))
    "codecloud.runCommandForPage" (fn [& _] (run-command-for-page! host))
    "codecloud.chooseAssistantModel" (fn [& _] (assistant-host/choose-model! host))
@@ -229,17 +258,28 @@
                              (filter-from-explorer! host clicked selected visibility/hide))
    "codecloud.showEverything" (fn [& _]
                                 (doseq [open-session (all-sessions host)]
-                                  (task/then (api/remember! (:workspace-state host)
-                                                            (session/preference-key (:cloud-file open-session) :view-filter)
-                                                            visibility/no-filter)
+                                  (task/then (configuration/remember! (:workspace-state host)
+                                                                      (session/preference-key (:cloud-file open-session) :view-filter)
+                                                                      visibility/no-filter)
                                              (fn [_] (session/resend-init! open-session)))))})
 
 (defn- with-time-limit [pending milliseconds]
-  (js/Promise.race #js [pending (js/Promise. (fn [resolve _] (js/setTimeout #(resolve nil) milliseconds)))]))
+  (js/Promise.race #js [pending (js/Promise. (fn [fulfill _] (js/setTimeout #(fulfill nil) milliseconds)))]))
+
+(defn- relearn-languages!
+  "Learns VS Code's languages again as extensions or file associations
+  change, and reads every open cloud again with them."
+  [host]
+  (task/then (editor-languages/learn! (:grammars host))
+             (fn [_languages]
+               (doseq [open-session (all-sessions host)]
+                 (session/resend-init! open-session)
+                 (session/refresh! open-session)))))
 
 (defn activate
   "Called when CodeCloud is first needed. Finds the git extension's git
-  before any cloud opens, so history works when git is off the PATH."
+  and learns VS Code's languages before any cloud opens, so history works
+  when git is off the PATH and files in those languages read as pages."
   [^js context]
   (let [host (create-host context)
         push! (fn [item] (.push (.-subscriptions context) item))
@@ -250,19 +290,26 @@
     (api/set-context! "codecloud.zoomedOut" false)
     (let [follow-active-file! (fn []
                                 (api/set-context! "codecloud.inCloud"
-                                                  (boolean (some->> (api/active-editor-view) :path
+                                                  (boolean (some->> (editors/active-editor-view) :path
                                                                     (clouds/cloud-file-for (:index host))))))]
-      (push! (api/on-active-editor-change! follow-active-file!))
+      (push! (editors/on-active-editor-change! follow-active-file!))
       (add-watch (:paths (:index host)) ::in-cloud (fn [_ _ _ _] (follow-active-file!)))
       (follow-active-file!))
-    (-> (with-time-limit (api/git-api) git-wait-milliseconds)
-        (task/recover (fn [_error] nil))
-        (task/then (fn [git]
+    (push! (vscode-extensions/on-extensions-change! #(relearn-languages! host)))
+    (push! (configuration/on-settings-change! (fn [affects?] (when (affects? "files.associations") (relearn-languages! host)))))
+    (-> (task/all [(-> (with-time-limit (folders/git-api) git-wait-milliseconds)
+                       (task/recover (fn [_error] nil)))
+                   (-> (editor-languages/learn! (:grammars host))
+                       (task/recover (fn [error]
+                                       ((:log! host) (str "CodeCloud could not learn VS Code's languages: "
+                                                          (task/error-text error)))
+                                       nil)))])
+        (task/then (fn [[git _languages]]
                      (when git
                        (reset! (:git host) git)
-                       (reset! (:git-executable host) (api/git-path git)))
-                     (push! (api/register-custom-editor! clouds/view-type
-                                                         (fn [document panel] (session/start! host document panel))))
+                       (reset! (:git-executable host) (folders/git-path git)))
+                     (push! (panels/register-custom-editor! clouds/view-type
+                                                            (fn [document panel] (session/start! host document panel))))
                      (doseq [[command-id handler] (commands host)]
                        (push! (api/register-command! command-id handler)))
                      (doseq [item (agents/activate! host)]

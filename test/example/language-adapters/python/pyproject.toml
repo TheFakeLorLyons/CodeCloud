@@ -1,0 +1,12 @@
+[project]
+name = "backrooms-noclip"
+version = "0.1.0"
+description = "Mazes of the Backrooms' yellow rooms, and a game of escaping them."
+requires-python = ">=3.12"
+
+[project.scripts]
+noclip = "backrooms.cli:noclip_main"
+escape = "backrooms.cli:escape_main"
+
+[tool.setuptools.packages.find]
+include = ["backrooms*"]

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Claude Code's stand-in for the VS Code drivers; see claude.cljs.
+root="$(cd "$(dirname "$0")/../../../.." && pwd)"
+exec node "$root/node_modules/nbb/cli.js" --classpath "$root/test/e2e" "$root/test/e2e/fixtures/agent/claude.cljs" "$@"

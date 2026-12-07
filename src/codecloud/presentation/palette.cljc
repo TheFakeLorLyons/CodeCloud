@@ -1,8 +1,7 @@
 (ns codecloud.presentation.palette
-  "Every color of the day and night skies, in Oklch. Pages take glass and
-  edge from their blend, gray without one. Bright red marks parse errors,
-  a deeper red cycles, amber import loops, and black pages in languages
-  CodeCloud reads only as text."
+  "Every color of the day and night skies, in Oklch. Bright red marks parse
+  errors, deeper red cycles, amber import loops, and black pages in
+  languages CodeCloud reads only as text."
   (:require [codecloud.presentation.color :as color]))
 
 (def themes
@@ -30,6 +29,10 @@
          :accent [0.50 0.15 268]
          :selection [0.84 0.08 250]
          :bracket-match [0.80 0.09 195]
+         :inspect-gold [0.60 0.14 78]
+         :inspect-glow [0.84 0.17 88]
+         :find-match [0.62 0.15 150]
+         :find-current [0.52 0.17 148]
          :problem-error [0.56 0.21 27]
          :problem-warning [0.68 0.15 68]
          :problem-information [0.55 0.13 250]
@@ -58,6 +61,10 @@
            :accent [0.80 0.12 268]
            :selection [0.48 0.1 265]
            :bracket-match [0.47 0.08 195]
+           :inspect-gold [0.88 0.15 90]
+           :inspect-glow [0.78 0.17 78]
+           :find-match [0.86 0.14 150]
+           :find-current [0.80 0.19 148]
            :problem-error [0.70 0.19 25]
            :problem-warning [0.83 0.15 78]
            :problem-information [0.74 0.12 250]

@@ -1,9 +1,7 @@
 (ns codecloud.presentation.pairing
-  "Pages beside their companions, as a C header beside its source file or
-  a C++ module's interface beside its implementation.
-  A row of paired pages sits on its root's folder cloud, the root being
-  the page the others name as companion, and the layout places the row
-  as one."
+  "Pages beside their companions, as a C header beside its source or a C++
+  module interface beside its implementation. A row of paired pages sits on
+  its root's folder cloud and is laid out as one."
   (:require [codecloud.presentation.arrangement :as arrangement]))
 
 (def header-modes
@@ -67,8 +65,8 @@
 (defn pairs?
   "True when `arrangement-key` sets paired pages side by side under
   `header-mode`. Ranked walls rank every page alone."
-  [arrangement-key header-mode]
-  (and (= :beside header-mode) (not (arrangement/ranked? arrangement-key))))
+  [arrangement-key chosen-mode]
+  (and (= :beside chosen-mode) (not (arrangement/ranked? arrangement-key))))
 
 ;; Rows
 
@@ -114,27 +112,27 @@
   "`bases` with each page whose companion shows in the same folder set in
   a row with it, marked with :pair-root and :pair-shift. A header in
   another folder stays in its own folder's cloud."
-  [bases]
+  [page-bases]
   (let [root-of (fn [[id base]]
                   (let [root (companion base)
-                        root-base (get bases root)]
+                        root-base (get page-bases root)]
                     (when (and root-base
                                (not= root id)
                                (nil? (companion root-base))
                                (= (:directory base) (:directory root-base)))
                       root)))
-        root-by-satellite (into {} (keep (fn [entry] (when-let [root (root-of entry)] [(key entry) root]))) bases)
+        root-by-satellite (into {} (keep (fn [entry] (when-let [root (root-of entry)] [(key entry) root]))) page-bases)
         satellites-by-root (group-by root-by-satellite (keys root-by-satellite))]
     (reduce-kv (fn [result root satellites]
-                 (let [members (vec (sort-by (fn [id] [(get row-order (file-role (get bases id)) 2) id])
+                 (let [members (vec (sort-by (fn [id] [(get row-order (file-role (get page-bases id)) 2) id])
                                              (cons root satellites)))
-                       geometries (map #(get-in bases [% :geometry]) members)
+                       geometries (map #(get-in page-bases [% :geometry]) members)
                        corner (row-corner geometries)]
                    (reduce (fn [result [id shift]]
                              (update result id assoc :pair-root root :pair-shift shift))
                            (update result root assoc :pair-members members :row-corner corner)
                            (map vector members (row-shifts corner geometries)))))
-               bases
+               page-bases
                satellites-by-root)))
 
 (defn reshaped
@@ -142,11 +140,11 @@
   from the row's top left corner, so the page grows right and down and
   the pages after it make way."
   [visuals]
-  (reduce-kv (fn [result _id {:keys [pair-members row-corner]}]
+  (reduce-kv (fn [result _id {:keys [pair-members] corner :row-corner}]
                (if (and pair-members (some #(get-in visuals [% :base-size]) pair-members))
                  (reduce (fn [result [member shift]] (assoc-in result [member :pair-shift] shift))
                          result
-                         (map vector pair-members (row-shifts row-corner (map #(get-in visuals [% :geometry]) pair-members))))
+                         (map vector pair-members (row-shifts corner (map #(get-in visuals [% :geometry]) pair-members))))
                  result))
              visuals
              visuals))

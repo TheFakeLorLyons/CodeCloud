@@ -1,18 +1,24 @@
 (ns codecloud.vscode.agents
-  "CodeCloud's agent hub inside VS Code, with its token in VS Code's
-  secret storage, its port remembered for each workspace, the settings
-  that start and place it, the status bar item counting agents, VS Code's
-  own agents told of it, where agents work as the clouds show it, and the
-  command that connects any other MCP client."
-  (:require ["crypto" :as crypto]
-            ["os" :as os]
-            ["path" :as path]
+  "The agent hub inside VS Code: its token in secret storage, its port per
+  workspace, its settings and status bar item, and the command registering
+  it with MCP clients, Claude Code included."
+  (:require ["child_process" :as child-process]
             [clojure.string :as string]
             [codecloud.agents.hub :as hub]
+            [codecloud.agents.roster :as roster]
             [codecloud.io.mcp-http :as mcp-http]
             [codecloud.io.task :as task]
             [codecloud.vscode.api :as api]
-            [codecloud.vscode.settings :as settings]))
+            [codecloud.vscode.api.configuration :as configuration]
+            [codecloud.vscode.api.editors :as editors]
+            [codecloud.vscode.api.folders :as folders]
+            [codecloud.vscode.api.prompts :as prompts]
+            [codecloud.vscode.api.secret-store :as secret-store]
+            [codecloud.vscode.api.terminals :as terminals]
+            [codecloud.vscode.settings :as settings]
+            ["crypto" :as crypto]
+            ["os" :as os]
+            ["path" :as path]))
 
 (declare connect-agent!)
 
@@ -41,7 +47,7 @@
   [{:keys [status hub present problem]}]
   {:serving? (= :serving status)
    :url (when (and hub (= :serving status)) (hub/url hub))
-   :agents (mapv #(select-keys % [:name :since]) present)
+   :agents (mapv #(select-keys % [:name :since :status]) present)
    :reporting (settings/agents-reporting)
    :wavescope-bands (settings/agents-wavescope-bands)
    :problem problem})
@@ -52,7 +58,11 @@
 (defn- status-tooltip [{:keys [hub present]}]
   (string/join "\n" (concat [(str "CodeCloud's agent hub at " (hub/url hub))]
                             (if (seq present)
-                              (map #(str (:name %) ", here since " (clock-time (:since %))) present)
+                              (map (fn [{agent-name :name :keys [status since]}]
+                                     (if (= :reconnecting status)
+                                       (str agent-name ", reconnecting")
+                                       (str agent-name ", here since " (clock-time since))))
+                                   present)
                               ["No agent is connected."])
                             ["Click to connect an agent."])))
 
@@ -62,13 +72,14 @@
   (let [{:keys [status present problem status-item] :as current} @agents]
     (when status-item
       (case status
-        :serving (api/show-status! status-item {:text (if (seq present) (str "$(radio-tower) " (count present)) "$(radio-tower)")
-                                                :tooltip (status-tooltip current)
-                                                :command "codecloud.connectAgent"})
-        :failed (api/show-status! status-item {:text "$(radio-tower) $(warning)"
-                                               :tooltip (str "CodeCloud's agent hub did not start: " problem)
-                                               :command "codecloud.connectAgent"})
-        (api/hide-status! status-item)))
+        :serving (prompts/show-status! status-item {:text (let [connected (roster/connected-count present)]
+                                                            (if (pos? connected) (str "$(radio-tower) " connected) "$(radio-tower)"))
+                                                    :tooltip (status-tooltip current)
+                                                    :command "codecloud.connectAgent"})
+        :failed (prompts/show-status! status-item {:text "$(radio-tower) $(warning)"
+                                                   :tooltip (str "CodeCloud's agent hub did not start: " problem)
+                                                   :command "codecloud.connectAgent"})
+        (prompts/hide-status! status-item)))
     (reset! agent-summary (summary current))))
 
 (defn- agents-changed! [host present]
@@ -109,11 +120,11 @@
   reachable keychain the token lasts until VS Code closes."
   [{:keys [secrets log!]}]
   (-> (task/resolved nil)
-      (task/then (fn [_] (api/secret secrets token-key)))
+      (task/then (fn [_] (secret-store/secret secrets token-key)))
       (task/then (fn [stored]
                    (or stored
                        (let [made (fresh-token)]
-                         (task/then (api/store-secret! secrets token-key made) (fn [_] made))))))
+                         (task/then (secret-store/store-secret! secrets token-key made) (fn [_] made))))))
       (task/recover (fn [error]
                       (log! (str "VS Code could not keep the agent token in its secret storage ("
                                  (task/error-text error) "), so the token lasts until VS Code closes."))
@@ -126,7 +137,7 @@
   (let [configured (settings/agents-port)]
     (if (pos? configured)
       configured
-      (or (api/remembered workspace-state port-memory-key) 0))))
+      (or (configuration/remembered workspace-state port-memory-key) 0))))
 
 (defn- wavescope-command
   "How to run the bundled wavescope, with VS Code's own Node, which the
@@ -142,7 +153,7 @@
    :port port
    :token token
    :version (:version host)
-   :roots api/workspace-folder-paths
+   :roots folders/workspace-folder-paths
    :wavescope (wavescope-command host)
    :cloud #(cloud-context host)
    :carets (fn [] @carets)
@@ -157,12 +168,12 @@
   agents know and offers to keep the new one."
   [{:keys [workspace-state] :as host} wanted running]
   (let [keep-label (str "Keep port " (:port running))]
-    (task/then (api/warning-message (str "Port " wanted ", where this workspace's agents reach CodeCloud, is in use, "
-                                         "so the agent hub runs at port " (:port running) " for now.")
-                                    keep-label "Connect an Agent")
+    (task/then (prompts/warning-message (str "Port " wanted ", where this workspace's agents reach CodeCloud, is in use, "
+                                             "so the agent hub runs at port " (:port running) " for now.")
+                                        keep-label "Connect an Agent")
                (fn [choice]
                  (cond
-                   (= keep-label choice) (api/remember! workspace-state port-memory-key (:port running))
+                   (= keep-label choice) (configuration/remember! workspace-state port-memory-key (:port running))
                    (= "Connect an Agent" choice) (connect-agent! host))))))
 
 (defn- listen!
@@ -175,7 +186,7 @@
     (-> (hub/start! (hub-options host token wanted))
         (task/then (fn [running]
                      (when (and (zero? wanted) (not configured?))
-                       (api/remember! workspace-state port-memory-key (:port running)))
+                       (configuration/remember! workspace-state port-memory-key (:port running)))
                      running))
         (task/recover (fn [error]
                         (if (and (= "EADDRINUSE" (.-code error)) (pos? wanted) (not configured?))
@@ -209,9 +220,9 @@
                   (record-caret! host (-> moved
                                           (select-keys [:line :column :anchor-line :anchor-column])
                                           (assoc :file file-path :source :editor :at (js/Date.now)))))]
-    (when-let [current (api/active-editor-selection)]
+    (when-let [current (editors/active-editor-selection)]
       (record! current))
-    (api/on-selection-change! record!)))
+    (editors/on-selection-change! record!)))
 
 ;; Starting and stopping
 
@@ -299,27 +310,27 @@
   disposables to keep with the extension."
   [{:keys [agents] :as host}]
   (let [status-priority 90 ; among items on the right, a higher priority sits further left
-        status-item (api/status-bar-item "codecloud.agents" "CodeCloud agents" status-priority)
+        status-item (prompts/status-bar-item "codecloud.agents" "CodeCloud agents" status-priority)
         offer (api/offer-mcp-server! provider-id #(offer-description host))]
     (swap! agents assoc :status-item status-item :offer offer)
     (start! host)
     (cond-> [status-item
-             (api/on-settings-change! (fn [affects?]
-                                        (cond
-                                          (some affects? ["codecloud.agents.enabled" "codecloud.agents.address" "codecloud.agents.port"])
-                                          (restart! host)
+             (configuration/on-settings-change! (fn [affects?]
+                                                  (cond
+                                                    (some affects? ["codecloud.agents.enabled" "codecloud.agents.address" "codecloud.agents.port"])
+                                                    (restart! host)
 
-                                          ;; Agents keep their connections and list their tools again.
-                                          (some affects? ["codecloud.agents.reporting" "codecloud.agents.wavescopeBands"])
-                                          (do (some-> (:hub @agents) hub/tools-changed!)
-                                              (show-status! host)))))]
+                                                    ;; Agents keep their connections and list their tools again.
+                                                    (some affects? ["codecloud.agents.reporting" "codecloud.agents.wavescopeBands"])
+                                                    (do (some-> (:hub @agents) hub/tools-changed!)
+                                                        (show-status! host)))))]
       offer (conj (:disposable offer)))))
 
 ;; Connecting agents
 
 (defn- copy! [text what-was-copied]
-  (task/then (api/write-clipboard! text)
-             (fn [_] (api/info-message what-was-copied))))
+  (task/then (prompts/write-clipboard! text)
+             (fn [_] (prompts/info-message what-was-copied))))
 
 (defn- claude-code-lines
   "Commands that give Claude Code the hub at its local scope, which keeps
@@ -364,8 +375,10 @@
 (defn- serving-choices [{:keys [hub token]}]
   (let [url (hub/url hub)]
     (concat
-     [{:label "$(terminal) Claude Code" :description "Run claude mcp add in a terminal"
-       :value [:terminal "Claude Code" (claude-code-lines url token)]}
+     [{:label "$(plug) Claude Code" :description "Register the hub with Claude Code for this folder"
+       :value [:register-claude-code]}
+      {:label "$(terminal) Claude Code here" :description "Start Claude Code in a shell tab of the cloud"
+       :value [:start-claude-code]}
       {:label "$(copy) Claude Code" :description "Copy the claude mcp add command"
        :value [:copy (last (claude-code-lines url token))
                "Copied the command that connects Claude Code. Run it in the workspace folder."]}
@@ -400,22 +413,23 @@
 
 (defn- connect-placeholder [{:keys [status present problem]}]
   (case status
-    :serving (if (seq present)
-               (str (count present) (if (= 1 (count present)) " agent" " agents") " connected: "
-                    (string/join ", " (map :name present)))
-               "No agent is connected yet")
+    :serving (let [connected (filter #(= :connected (:status %)) present)]
+               (if (seq connected)
+                 (str (count connected) (if (= 1 (count connected)) " agent" " agents") " connected: "
+                      (string/join ", " (map :name connected)))
+                 "No agent is connected yet"))
     :failed (str "The agent hub did not start: " problem)
     :starting "The agent hub is starting"
     "The agent hub is off"))
 
 (defn- replace-token! [{:keys [agents secrets log!] :as host}]
-  (task/then (api/confirm "Replace the agent hub's token?"
-                          "Every agent connected now is refused until connected again with the new token."
-                          "Replace")
+  (task/then (prompts/confirm "Replace the agent hub's token?"
+                              "Every agent connected now is refused until connected again with the new token."
+                              "Replace")
              (fn [confirmed?]
                (when confirmed?
                  (let [token (fresh-token)]
-                   (-> (api/store-secret! secrets token-key token)
+                   (-> (secret-store/store-secret! secrets token-key token)
                        (task/recover (fn [error]
                                        (log! (str "VS Code could not store the new token (" (task/error-text error)
                                                   "), so it lasts until VS Code closes."))))
@@ -424,29 +438,114 @@
                                     (when-let [running (:hub @agents)]
                                       (hub/set-token! running token))
                                     (told-vscode! host)
-                                    (task/then (api/info-message "Replaced the token. Connect agents again with the new one."
-                                                                 "Connect an Agent")
+                                    (task/then (prompts/info-message "Replaced the token. Connect agents again with the new one."
+                                                                     "Connect an Agent")
                                                (fn [choice]
                                                  (when choice (connect-agent! host))))))))))))
+
+(defn- quoted-for-cmd
+  "`argument` as Windows' command interpreter reads it whole, quoted when
+  it holds a space or a character the interpreter treats specially."
+  [argument]
+  (if (re-find #"[\s\"&|<>^%]" argument)
+    (str "\"" (string/replace argument "\"" "\\\"") "\"")
+    argument))
+
+(defn- run-claude!
+  "Runs Claude Code's command line with `arguments` in the first workspace
+  folder, out of sight, resolving to {:exit :out :err}, :exit nil when it
+  could not start. On Windows the command interpreter runs it."
+  [arguments]
+  (js/Promise.
+   (fn [fulfill _reject]
+     (let [command (settings/agents-claude-command)
+           most-milliseconds 30000
+           options #js {:cwd (first (folders/workspace-folder-paths)) :timeout most-milliseconds :windowsHide true}
+           finish (fn [^js error stdout stderr]
+                    (fulfill {:exit (cond
+                                      (nil? error) 0
+                                      (number? (.-code error)) (.-code error)
+                                      :else nil)
+                              :out (str stdout)
+                              :err (str stderr)}))]
+       (if (= "win32" (.-platform js/process))
+         (child-process/exec (string/join " " (map quoted-for-cmd (cons command arguments))) options finish)
+         (child-process/execFile command (clj->js arguments) options finish))))))
+
+(defn- start-claude-code! []
+  (api/execute-command "codecloud.startClaudeCode"))
+
+(defn- offer-start!
+  "Shows `text` with a button that starts Claude Code in a shell tab of
+  the cloud."
+  [text]
+  (let [start-label "Start Claude Code Here"]
+    (task/then (prompts/info-message text start-label)
+               (fn [choice] (when (= start-label choice) (start-claude-code!))))))
+
+(defn- register-claude-code!
+  "Registers the hub with Claude Code at local scope, keeping the token
+  outside the repository. A matching registration stays and a stale one is
+  replaced; when Claude Code cannot run, offers the command to run by hand."
+  [{:keys [agents]}]
+  (let [{:keys [hub token]} @agents
+        url (hub/url hub)
+        folder (path/basename (or (first (folders/workspace-folder-paths)) ""))
+        command (settings/agents-claude-command)
+        failed! (fn [{:keys [exit err]}]
+                  (let [terminal-label "Run It in a Terminal"
+                        copy-label "Copy the Command"]
+                    (task/then (prompts/warning-message (if (nil? exit)
+                                                          (str "CodeCloud could not run " command ", Claude Code's command. "
+                                                               "Install Claude Code, or name its command in the setting "
+                                                               "codecloud.agents.claudeCommand.")
+                                                          (str "Claude Code did not register the hub: "
+                                                               (or (first (remove string/blank? (string/split-lines err))) "it gave no reason.")))
+                                                        terminal-label copy-label)
+                               (fn [choice]
+                                 (cond
+                                   (= terminal-label choice) (terminals/run-in-terminal! "Claude Code" (first (folders/workspace-folder-paths))
+                                                                                         (claude-code-lines url token))
+                                   (= copy-label choice) (copy! (last (claude-code-lines url token))
+                                                                "Copied the command that connects Claude Code. Run it in the workspace folder."))))))]
+    (prompts/status-message-while!
+     "$(sync~spin) Registering CodeCloud's hub with Claude Code"
+     (-> (run-claude! ["mcp" "get" server-name])
+             (task/then (fn [{:keys [exit out] :as found}]
+                          (cond
+                            (nil? exit) found
+                            (and (zero? exit) (string/includes? out url) (string/includes? out token)) :registered
+                            :else (-> (run-claude! ["mcp" "remove" server-name "--scope" "local"])
+                                      (task/then (fn [_]
+                                                   (run-claude! ["mcp" "add" "--transport" "http" "--scope" "local" server-name url
+                                                                 "--header" (str "Authorization: Bearer " token)])))
+                                      (task/then (fn [{:keys [exit] :as added}] (if (= 0 exit) :added added)))))))
+             (task/then (fn [outcome]
+                          (case outcome
+                            :registered (offer-start! (str "Claude Code already reaches CodeCloud's hub from " folder ". "
+                                                           "Claude Code started there connects as it starts."))
+                            :added (offer-start! (str "Claude Code reaches CodeCloud's hub from " folder " now. "
+                                                      "Claude Code started there connects as it starts."))
+                            (failed! outcome))))))))
 
 (defn- act!
   "Carries out one choice from Connect an Agent."
   [{:keys [channel] :as host} [action & details]]
   (case action
-    :terminal (let [[terminal-name command-lines] details]
-                (api/run-in-terminal! terminal-name (first (api/workspace-folder-paths)) command-lines))
+    :register-claude-code (register-claude-code! host)
+    :start-claude-code (start-claude-code!)
     :copy (let [[text what-was-copied] details]
             (copy! text what-was-copied))
-    :vscode (api/info-message (if (api/mcp-servers-supported?)
-                                (str "VS Code's agents list CodeCloud among their MCP servers. "
-                                     "Start it from MCP: List Servers if it is not running.")
-                                (str "This VS Code is older than 1.101, the first that lets extensions offer MCP servers. "
-                                     "Add the hub by hand with Copy a JSON configuration.")))
+    :vscode (prompts/info-message (if (api/mcp-servers-supported?)
+                                    (str "VS Code's agents list CodeCloud among their MCP servers. "
+                                         "Start it from MCP: List Servers if it is not running.")
+                                    (str "This VS Code is older than 1.101, the first that lets extensions offer MCP servers. "
+                                         "Add the hub by hand with Copy a JSON configuration.")))
     :replace-token (replace-token! host)
-    :log (api/show-channel! channel)
+    :log (prompts/show-channel! channel)
     :settings (api/execute-command "workbench.action.openSettings" "codecloud.agents")
     :restart (restart! host)
-    :enable (api/update-setting! "codecloud" "agents.enabled" true)
+    :enable (configuration/update-setting! "codecloud" "agents.enabled" true)
     nil))
 
 (defn connect-agent!
@@ -454,8 +553,8 @@
   chosen."
   [{:keys [agents] :as host}]
   (let [current @agents]
-    (task/then (api/choose "Connect an agent to CodeCloud"
-                           (connect-placeholder current)
-                           (if (= :serving (:status current)) (serving-choices current) (stopped-choices current)))
+    (task/then (prompts/choose "Connect an agent to CodeCloud"
+                               (connect-placeholder current)
+                               (if (= :serving (:status current)) (serving-choices current) (stopped-choices current)))
                (fn [choice]
                  (when choice (act! host choice))))))

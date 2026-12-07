@@ -69,17 +69,21 @@
                   [:span.tooltip-hint (if editable?
                                         "Click to edit here, or scroll in to open in the editor"
                                         "Scroll in to open in the editor")]
-                  [:span.tooltip-hint (str (if (typing/mac?) "Cmd" "Ctrl") "-click a name to go to its definition")]))
+                  (let [mac? (typing/mac?)
+                        key-name (if mac? "Cmd" "Ctrl")
+                        alt-name (if mac? "Option" "Alt")]
+                    [:span.tooltip-hint (str "Hold " key-name " over a name to see its definition, "
+                                             key-name "-click to go there, and " alt-name "+Left to come back")])))
     :folder (list [:strong (words/name-heading folder)]
                   [:span (let [[singular plural] (or unit-words ["namespace" "namespaces"])]
                            (counting/counted (count (:member-ids folder)) singular plural))]
                   [:span.tooltip-hint "Click to bring closer"])
     nil))
 
-(defn- place-tooltip!
-  "Puts the tooltip beside the pointer, on whichever side keeps it in the
-  window."
-  [^js tooltip [pointer-x pointer-y] [width height]]
+(defn place-beside-pointer!
+  "Puts an overlay of `width` and `height` beside the pointer, on whichever
+  side keeps it in the window."
+  [^js overlay [pointer-x pointer-y] [width height]]
   (let [gap 16
         margin 8
         left (if (> (+ pointer-x gap width) (- (.-innerWidth js/window) margin))
@@ -88,7 +92,7 @@
         top (if (> (+ pointer-y gap height) (- (.-innerHeight js/window) margin))
               (- pointer-y gap height)
               (+ pointer-y gap))]
-    (set! (.. tooltip -style -transform) (str "translate(" (max margin left) "px," (max margin top) "px)"))))
+    (set! (.. overlay -style -transform) (str "translate(" (max margin left) "px," (max margin top) "px)"))))
 
 (defn- fill-ring! [^js dive [pointer-x pointer-y] dive-pressure]
   (let [middle (/ ring-size 2)
@@ -100,16 +104,16 @@
 (defn update-overlays!
   "Shows, moves, or hides the tooltip and dive ring each frame, rebuilding
   the tooltip only when its subject changes."
-  [{tooltip :root tooltip-shown :shown} {dive :root} {:keys [pointer hover dive-pressure editing? menu-open?]}]
+  [{tooltip :root tooltip-shown :shown} {dive :root} {:keys [pointer hover dive-pressure editing? menu-open? inspecting?]}]
   (let [least-shown-pressure 0.02
         diving? (> dive-pressure least-shown-pressure)
-        described (when-not (or diving? menu-open? (and editing? (empty? (:problems hover)))) hover)]
+        described (when-not (or diving? menu-open? inspecting? (and editing? (empty? (:problems hover)))) hover)]
     (when (not= described (:described @tooltip-shown))
       (dom/replace-children! tooltip (some-> described tooltip-content))
       (dom/toggle-class! tooltip "is-open" (some? described))
       (reset! tooltip-shown {:described described :size [(.-offsetWidth tooltip) (.-offsetHeight tooltip)]}))
     (when described
-      (place-tooltip! tooltip pointer (:size @tooltip-shown)))
+      (place-beside-pointer! tooltip pointer (:size @tooltip-shown)))
     (dom/toggle-class! dive "is-open" diving?)
     (when diving?
       (fill-ring! dive pointer dive-pressure))))

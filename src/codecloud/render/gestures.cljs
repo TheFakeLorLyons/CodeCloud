@@ -1,21 +1,26 @@
 (ns codecloud.render.gestures
-  "Pointer and keyboard input, for picking, orbiting, panning, zooming
-  toward the pointer, diving into the editor, carrying pages, and
-  pointing into code to edit it. Keys reach the state through :dispatch!."
-  (:require ["three" :as three]
+  "Pointer and keyboard input: picking, orbiting, panning, zooming, diving
+  into the editor, carrying pages, and stepping along the jump trail."
+  (:require [clojure.string :as string]
+            [codecloud.presentation.edit-session :as edit-session]
             [codecloud.presentation.editing-state :as editing-state]
+            [codecloud.presentation.editor-features :as editor-features]
             [codecloud.presentation.page :as page]
-            [codecloud.presentation.ui-state :as ui-state]
+            [codecloud.presentation.preview-state :as preview-state]
+            [codecloud.presentation.shown :as shown]
             [codecloud.presentation.zoom :as zoom]
             [codecloud.render.camera :as camera]
             [codecloud.render.editing-view :as editing-view]
             [codecloud.render.flights :as flights]
             [codecloud.render.grid :as grid]
+            [codecloud.render.hud :as hud]
+            [codecloud.render.inspect-view :as inspect-view]
             [codecloud.render.navigation :as navigation]
             [codecloud.render.pages :as pages]
             [codecloud.render.placement :as placement]
             [codecloud.render.typing :as typing]
-            [codecloud.render.windows :as windows]))
+            [codecloud.render.windows :as windows]
+            ["three" :as three]))
 
 (defn- dispatch! [app event]
   ((:dispatch! app) event))
@@ -50,12 +55,12 @@
   (body-hit app raycaster (pages/body-meshes (:page-layer app))))
 
 (defn- cell-hit
-  "The page in grid cell `placed` under the pointer, with the code line
+  "The page grid cell `placed` shows under the pointer, with the code line
   there, met on the cell's own layer."
-  [app ^js raycaster {:keys [cell layer]}]
-  (when (= :page (:kind cell))
+  [app ^js raycaster {:keys [item layer]}]
+  (when (= :page (:kind item))
     (.set (.-layers raycaster) layer)
-    (body-hit app raycaster (filter (fn [[_mesh page-object]] (= (:id cell) (:id page-object)))
+    (body-hit app raycaster (filter (fn [[_mesh page-object]] (= (:id item) (:id page-object)))
                                     (pages/body-meshes (:page-layer app))))))
 
 (defn- folder-hit
@@ -162,21 +167,32 @@
       hit (navigation/zoom-about! controller (:point hit) floor-factor)
       :else (navigation/zoom-about! controller (navigation/focus-point-under controller ndc-x ndc-y) factor))))
 
+(defn- zoom-cell!
+  "Zooms grid cell `placed` for a wheel turned with Ctrl held, closing a
+  definition preview Ctrl opened there, as VS Code zooms an editor in place
+  of scrolling its hover."
+  [app placed ^js event]
+  (when (preview-state/shown (:preview @(:state app)))
+    (dispatch! app [:end-preview]))
+  (grid/wheel-zoom! (:grid app) (:index placed) event))
+
 (defn- on-wheel
-  "Scrolls a page in the grid, does nothing elsewhere over the grid, and
-  zooms or dives over the cloud."
+  "Over the grid, zooms a cell with Ctrl or a pinch, or scrolls an open
+  preview or a page; over the cloud, zooms or dives."
   [app ^js event]
   (.preventDefault event)
   (let [{:keys [x y]} (:pointer @(:frame app))
         placed (grid/cell-at app x y)]
     (cond
-      (= :page (get-in placed [:cell :kind])) (grid/scroll-page! app (get-in placed [:cell :id]) (wheel-pixels event))
+      (and placed (or (.-ctrlKey event) (.-metaKey event))) (zoom-cell! app placed event)
+      (hud/scroll-preview! (:hud app) (wheel-pixels event)) nil
+      (= :page (get-in placed [:item :kind])) (grid/scroll-page! app (get-in placed [:item :id]) (wheel-pixels event))
       (grid/covers? app x y) nil
       :else (zoom-or-dive! app event))))
 
 ;; Pointing into code
 
-(defn- readable-code?
+(defn readable-code?
   "True when `hit` lands on code drawn as real text, large enough to point
   into."
   [{:keys [kind page]}]
@@ -189,7 +205,7 @@
 (defn editable-code?
   "True when `hit` lands on readable code in a file the cloud can edit."
   [app {:keys [node origin] :as hit}]
-  (and (readable-code? hit) (ui-state/editable? @(:state app) node (:path origin))))
+  (and (readable-code? hit) (edit-session/editable? @(:state app) node (:path origin))))
 
 (defn- editing-buffer [app]
   (let [{:keys [editing buffers]} @(:state app)]
@@ -202,7 +218,7 @@
   (let [state @(:state app)
         path (:path origin)]
     (or (get-in state [:buffers path])
-        (when-let [source-text (some #(when (= path (:path %)) (:text %)) (ui-state/source-of state id))]
+        (when-let [source-text (some #(when (= path (:path %)) (:text %)) (shown/source-of state id))]
           (assoc (editing-state/buffer source-text) :path path)))))
 
 (defn- begin-editing-at!
@@ -300,19 +316,33 @@
   [^js event]
   (and (or (.-ctrlKey event) (.-metaKey event)) (not (.-altKey event))))
 
-(defn- jump-to-name!
-  "Asks for the definition of the name under `hit`, a point in readable
-  code, returning true when there was a name to ask about."
-  [app {:keys [id node page origin local] :as hit}]
+(defn- word-under
+  "The word under `hit` as the caret's word rule reads it, for a click
+  the lexer finds no name under."
+  [app {:keys [node page origin local] :as hit}]
   (when-let [buffer (buffer-under app hit)]
-    (let [position (editing-view/text-position page local buffer false)
-          language (some #(when (= (:path origin) (:path %)) (:language %)) (:files node))
-          [[line start] [_ end]] (editing-state/word-range buffer position language)
-          written (subs (nth (:lines buffer) line) start end)
-          {:keys [x y]} (:pointer @(:frame app))]
-      (when (re-find #"[A-Za-z_]" written)
-        (dispatch! app [:jump-to-name {:namespace-id id :name written :x x :y y}])
-        true))))
+    (when-let [position (editing-view/text-position page local buffer false)]
+      (let [language (some #(when (= (:path origin) (:path %)) (:language %)) (:files node))
+            [[line start] [_ end]] (editing-state/word-range buffer position language)]
+        (subs (nth (:lines buffer) line) start end)))))
+
+(defn- jump-to-name!
+  "Asks for the definition of the name the inspect key lights under `hit`,
+  returning true when there was one. Language features answer on pages they
+  read, listing uses with Shift. The jump keeps the place it leaves."
+  [app {:keys [id origin references?] :as hit}]
+  (let [place (inspect-view/name-place app hit)
+        written (or (:text place) (word-under app hit))
+        {:keys [x y]} (:pointer @(:frame app))
+        request {:namespace-id id :name written :x x :y y
+                 :from {:path (:path origin) :line (:line origin) :view (flights/view-on-page app id)}}
+        through-editor? (and place (editor-features/reads-through-editor? (:language-id place)))]
+    (when (and written (re-find #"[A-Za-z_]" written))
+      (dispatch! app (cond
+                       (and through-editor? references?) [:list-references (merge request (select-keys place [:path :line :column]))]
+                       through-editor? [:jump-through-editor (merge request (select-keys place [:path :line :column]))]
+                       :else [:jump-to-name request]))
+      true)))
 
 (defn- plane-point
   "Where the pointer's ray meets the plane through `point` facing the
@@ -340,7 +370,7 @@
                 :plane-anchor point
                 :offset (get-in @(:state app) [:moved-pages id] [0 0 0])
                 :start [(.-clientX event) (.-clientY event)]
-                :jump (when (and (jump-modifier? event) (readable-code? hit)) hit)})
+                :jump (when (and (jump-modifier? event) (readable-code? hit)) (assoc hit :references? (.-shiftKey event)))})
         true))))
 
 (defn- carry-to-pointer!
@@ -366,23 +396,59 @@
     (swap! (:frame app) dissoc :carried)
     (dispatch! app [:move-page id offset])))
 
+;; The mouse's back and forward buttons
+
+(defn- trail-button
+  "The step along the trail of jumps that a mouse's back or forward button
+  asks for, or nil for any other button."
+  [^js event]
+  (case (.-button event)
+    3 :go-back
+    4 :go-forward
+    nil))
+
+(defn- on-trail-button
+  "Steps back or forward along the trail of jumps as a mouse's back or
+  forward button comes up, keeping the button's own navigation, and
+  anything listening behind the cloud, from taking it."
+  [app ^js event]
+  (when-let [step (trail-button event)]
+    (.preventDefault event)
+    (.stopPropagation event)
+    (when (= "mouseup" (.-type event))
+      (dispatch! app [step]))))
+
 ;; Pointer
 
-(defn update-pointer! [app ^js event]
+(defn update-pointer!
+  "Keeps the pointer's place, and whether the inspect key is held, from a
+  pointer event."
+  [app ^js event]
   (let [^js bounds (.getBoundingClientRect ^js (.-domElement ^js (:renderer app)))
         x (- (.-clientX event) (.-left bounds))
         y (- (.-clientY event) (.-top bounds))]
-    (swap! (:frame app) update :pointer assoc
-           :x x :y y
-           :inside? true
-           :ndc-x (- (* 2 (/ x (.-width bounds))) 1)
-           :ndc-y (- 1 (* 2 (/ y (.-height bounds))))
-           :moved? true)))
+    (swap! (:frame app) #(-> %
+                             (assoc :inspect-key? (typing/inspect-key? event))
+                             (update :pointer assoc
+                                     :x x :y y
+                                     :inside? true
+                                     :ndc-x (- (* 2 (/ x (.-width bounds))) 1)
+                                     :ndc-y (- 1 (* 2 (/ y (.-height bounds))))
+                                     :moved? true)))))
+
+(defn- note-inspect-key!
+  "Follows the modifier keys going down or up while the pointer rests, so
+  what the inspect key lights shows or goes without the pointer moving."
+  [app ^js event]
+  (when (contains? #{"Control" "Meta" "Alt"} (.-key event))
+    (swap! (:frame app) #(-> %
+                             (assoc :inspect-key? (typing/inspect-key? event))
+                             (assoc-in [:pointer :moved?] true)))))
 
 (defn- on-pointer-down
-  "Starts a selection on the page being edited, a carry with Ctrl or Alt,
-  or a drag that orbits or pans, or over a page in the grid, scrolls it.
-  A press on the grid's gaps does nothing."
+  "Starts a selection on the edited page, a carry with Ctrl or Alt, a drag
+  that orbits or pans, or a scroll over a page in the grid. A press on the
+  grid's gaps or a mouse's back or forward button does nothing here."
   [app ^js event]
   (update-pointer! app event)
   (let [{:keys [x y ndc-x ndc-y]} (:pointer @(:frame app))
@@ -394,7 +460,7 @@
                 (cell-hit app (camera/pointer-ray app ndc-x ndc-y) placed)
                 (page-hit app (camera/pointer-ray app ndc-x ndc-y))))]
     (swap! (:frame app) dissoc :arrival)
-    (when-not (and (nil? placed) (grid/covers? app x y))
+    (when-not (or (trail-button event) (and (nil? placed) (grid/covers? app x y)))
       (.setPointerCapture ^js (.-target event) (.-pointerId event))
       (cond
         (and hit (not (carry-modifier? event)) (on-edited-page? app hit))
@@ -410,18 +476,20 @@
                                          :last [(.-clientX event) (.-clientY event)]
                                          :last-move (js/performance.now)
                                          :moved? false
-                                         :scrolls (get-in placed [:cell :id])
-                                         :jump (when (and hit (jump-modifier? event) (readable-code? hit)) hit)})))))
+                                         :scrolls (get-in placed [:item :id])
+                                         :jump (when (and hit (jump-modifier? event) (readable-code? hit))
+                                                 (assoc hit :references? (.-shiftKey event)))})))))
 
 (defn- pass-to-window-cell!
   "Lets the window in the grid cell under the pointer take it, as an editor
   group takes the pointer in VS Code."
   [app]
   (let [{:keys [x y]} (:pointer @(:frame app))
-        {:keys [cell body]} (grid/cell-at app x y)]
-    (when (and (= :window (:kind cell))
+        {:keys [item body index]} (grid/cell-at app x y)]
+    (when (and (= :window (:kind item))
                (<= (:top body) y))
-      (windows/activate! (:windows app) (:id cell)))))
+      (windows/activate! (:windows app) (:id item))
+      (dispatch! app [:focus-grid-cell index]))))
 
 (defn- on-pointer-move [app ^js event]
   (update-pointer! app event)
@@ -546,6 +614,8 @@
                     ("q" "Q") (dispatch! app [:toggle-assistant])
                     ("g" "G") (dispatch! app [:toggle-grid])
                     ("t" "T") (dispatch! app [:toggle-auto-hide-bars])
+                    ("i" "I") (dispatch! app [:toggle-inspector-hidden])
+                    ("f" "F") (dispatch! app [:toggle-following])
                     ("c" "C") (dispatch! app [:pick-command-for-page-in-hand])
                     "?" (dispatch! app [:toggle-legend])
                     "[" (dispatch! app [:step-spread -1])
@@ -555,6 +625,84 @@
                     ::unhandled)]
       (when-not (= ::unhandled handled)
         (.preventDefault event)))))
+
+(defn- begin-editing-at-top!
+  "Puts the caret at the start of the first file of page `id`, brought
+  closer, for a find opened over it."
+  [app id]
+  (when-let [page-object (pages/page-of (:page-layer app) id)]
+    (let [{:keys [columns rows]} (get-in page-object [:visual :geometry])]
+      (when-let [path (:path (first (get-in @(:state app) [:visible-snapshot :namespaces id :files])))]
+        (navigation/cancel-flight! (:controller app))
+        (dispatch! app [:begin-editing {:namespace-id id :path path :position [0 0] :columns columns :rows rows}])
+        (typing/focus! (:input app))))))
+
+(defn- open-find!
+  "Opens the find over the edited file. With none edited, it first puts the
+  caret on the page in hand, at the pointer or at the top of its first file;
+  a page that cannot be edited says why."
+  [app replace?]
+  (let [{:keys [editing focused-id notices]} @(:state app)
+        {:keys [ndc-x ndc-y inside?]} (:pointer @(:frame app))
+        hit (when (and (nil? editing) inside?) (pick app ndc-x ndc-y))
+        pointed? (and (editable-code? app hit) (or (nil? focused-id) (= focused-id (:id hit))))]
+    (cond
+      editing nil
+      pointed? (begin-editing-at! app hit nil)
+      focused-id (begin-editing-at-top! app focused-id))
+    (let [after @(:state app)]
+      (when (or (:editing after) (identical? notices (:notices after)))
+        (dispatch! app [:open-find {:replace? replace?}])))))
+
+(defn- find-options
+  "The find `event` opens: {:replace? false} for Ctrl+F, Cmd+F on macOS,
+  {:replace? true} for Ctrl+H, Cmd+Option+F on macOS, or nil for any
+  other key."
+  [^js event]
+  (let [mac? (typing/mac?)
+        command? (if mac? (.-metaKey event) (.-ctrlKey event))
+        typed (string/lower-case (.-key event))
+        plain? (and command? (not (.-altKey event)) (not (.-shiftKey event)))]
+    (cond
+      (and plain? (= "f" typed)) {:replace? false}
+      (and plain? (not mac?) (= "h" typed)) {:replace? true}
+      (and mac? command? (.-altKey event) (= "KeyF" (.-code event))) {:replace? true})))
+
+(defn- on-find-keys
+  "Takes the find's keys before VS Code sees them while no field holds the
+  keyboard: Ctrl+F or Ctrl+H opens the find, and F3 steps through the
+  matches while it is open."
+  [app ^js event]
+  (when-not (typing? event)
+    (if-let [{:keys [replace?]} (find-options event)]
+      (do (.preventDefault event)
+          (.stopPropagation event)
+          (open-find! app replace?))
+      (when (and (= "F3" (.-key event)) (get-in @(:state app) [:find :open?]))
+        (.preventDefault event)
+        (.stopPropagation event)
+        (dispatch! app [:find-step (if (.-shiftKey event) :previous :next)])))))
+
+(defn- trail-key
+  "The step along the trail of jumps that `event` asks for, Alt+Left back
+  and Alt+Right forward, or nil, as while the viewer types."
+  [^js event]
+  (when (and (.-altKey event) (not (.-ctrlKey event)) (not (.-metaKey event)) (not (.-shiftKey event))
+             (not (typing? event)))
+    (case (.-key event)
+      "ArrowLeft" :go-back
+      "ArrowRight" :go-forward
+      nil)))
+
+(defn- on-trail-keys
+  "Takes Alt+Left and Alt+Right before anything else in the cloud sees
+  them, VS Code included, whose own keys for going back and forward would
+  leave the cloud for another editor."
+  [app ^js event]
+  (when-let [step (trail-key event)]
+    (.preventDefault event)
+    (.stopPropagation event)
+    (dispatch! app [step])))
 
 (defn- page-command-keys?
   "True for Ctrl+Alt+R, or Cmd+Option+R on macOS, which offer the commands
@@ -566,10 +714,9 @@
          (and (.-ctrlKey event) (not (.-metaKey event))))))
 
 (defn- on-page-command-keys
-  "Takes the page command keys before anything else in the cloud sees
-  them, VS Code included, so neither a pane holding the keyboard nor a
-  keybinding another extension starts with the same keys keeps them from
-  the cloud."
+  "Takes the page command keys before the rest of the cloud and VS Code, so
+  neither a pane holding the keyboard nor another extension's keybinding
+  keeps them."
   [app ^js event]
   (when (page-command-keys? event)
     (.preventDefault event)
@@ -597,4 +744,11 @@
     (.addEventListener canvas "dblclick" #(on-double-click app %))
     (.addEventListener canvas "contextmenu" #(.preventDefault ^js %))
     (.addEventListener js/window "keydown" #(on-page-command-keys app %) true)
-    (.addEventListener js/window "keydown" #(on-key-down app %))))
+    (.addEventListener js/window "keydown" #(on-trail-keys app %) true)
+    (.addEventListener js/window "keydown" #(on-find-keys app %) true)
+    (doseq [event-type ["mousedown" "mouseup" "auxclick"]]
+      (.addEventListener js/window event-type #(on-trail-button app %) true))
+    (.addEventListener js/window "keydown" #(on-key-down app %))
+    (.addEventListener js/window "keydown" #(note-inspect-key! app %))
+    (.addEventListener js/window "keyup" #(note-inspect-key! app %))
+    (.addEventListener js/window "blur" #(swap! (:frame app) assoc :inspect-key? false))))

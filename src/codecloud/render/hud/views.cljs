@@ -1,19 +1,19 @@
 (ns codecloud.render.hud.views
-  "The views panel, whose switches choose how pages and the title read,
-  whose named views, languages, and folder tree turn pages on and off,
-  whose list of windows shows each in the cloud or hides it there, whose
-  list of what the cloud leaves out brings ignored folders and files in,
-  and which saves the selection as a view. The tree is built once per
-  snapshot and its boxes are checked in place, so a box keeps focus and
-  the list keeps its scroll while pages come and go."
+  "The Views panel: display switches, named views, filters by language,
+  file type, and folder, windows shown, and what the cloud leaves out. The tree is built once per snapshot, keeping focus and scroll. A file
+  or folder of the tree goes to its place in the cloud from its right-click
+  menu, or at a click with the inspect key held, which lights its name."
   (:require [codecloud.languages.catalog :as catalog]
             [codecloud.model.ignored :as ignored]
+            [codecloud.presentation.display-settings :as display-settings]
+            [codecloud.presentation.page :as page]
             [codecloud.presentation.scene :as scene]
             [codecloud.presentation.visibility :as visibility]
             [codecloud.presentation.windows-state :as windows-state]
             [codecloud.render.dom :as dom]
             [codecloud.render.hud.dock :as dock]
-            [codecloud.render.icons :as icons]))
+            [codecloud.render.icons :as icons]
+            [codecloud.render.typing :as typing]))
 
 (defn- view-options [dispatch named-views]
   [:section.views-section
@@ -28,18 +28,25 @@
    [:span.visibility-name label]
    [:span.visibility-count]])
 
-(defn- language-section
-  "One box per language present, when the cloud holds several."
+(defn- kind-section [dispatch heading kind-ids]
+  [:section.visibility-section
+   [:h3 heading]
+   [:ul.visibility-list
+    (for [kind-id kind-ids]
+      [:li (toggle-row :data-language (name kind-id) (:label (catalog/language kind-id))
+                       #(dispatch [:toggle-language kind-id]))])]])
+
+(defn- kind-sections
+  "One box per language present, when the cloud holds several, and one per
+  file type present, which hide pages as languages do."
   [dispatch snapshot]
-  (let [languages (sort-by (comp :label catalog/language)
-                           (distinct (map #(:language % :clojure) (vals (:namespaces snapshot)))))]
-    (when (> (count languages) 1)
-      [:section.visibility-section
-       [:h3 "Languages"]
-       [:ul.visibility-list
-        (for [language-id languages]
-          [:li (toggle-row :data-language (name language-id) (:label (catalog/language language-id))
-                           #(dispatch [:toggle-language language-id]))])]])))
+  (let [{file-types true languages false} (->> (vals (:namespaces snapshot))
+                                               (map page/language-of)
+                                               distinct
+                                               (sort-by (comp :label catalog/language))
+                                               (group-by catalog/file-type?))]
+    (list (when (> (count languages) 1) (kind-section dispatch "Languages" languages))
+          (when (seq file-types) (kind-section dispatch "File types" file-types)))))
 
 (defn- page-item [dispatch snapshot namespace-id]
   [:li.tree-page
@@ -77,9 +84,11 @@
     [:button.action-button.is-primary {:type "submit"} "Save view"]]])
 
 (defn- display-section
-  "Switches for how pages read and how much the title says."
+  "Switches for how pages read, how much the title says, how the toolbars
+  show, and whether the inspector shows."
   [dispatch]
-  [:section.views-section.display-section
+  [:section.views-switches.display-section
+   [:h3 "HUD appearance"]
    [:label.visibility-row
     [:input.names-only-toggle {:type "checkbox" :on-change (fn [_event] (dispatch [:toggle-display-mode]))}]
     [:span.visibility-name "Show names only (N)"]]
@@ -91,11 +100,33 @@
     [:span.visibility-name "Color the toolbar's icons"]]
    [:label.visibility-row {:title "Hides the toolbar, the cloud's name, and the timeline until the pointer reaches their edge"}
     [:input.auto-hide-toggle {:type "checkbox" :on-change (fn [_event] (dispatch [:toggle-auto-hide-bars]))}]
-    [:span.visibility-name "Auto-hide the toolbars (T)"]]])
+    [:span.visibility-name "Auto-hide the toolbars (T)"]]
+   [:label.visibility-row {:title "Keeps the details of the page or folder brought closer from showing at all"}
+    [:input.hide-inspector-toggle {:type "checkbox" :on-change (fn [_event] (dispatch [:toggle-inspector-hidden]))}]
+    [:span.visibility-name "Hide the inspector (I)"]]])
+
+(defn- peeking-section
+  "The switch for previewing definitions while the inspect key is held."
+  [dispatch]
+  (let [key-name (if (typing/mac?) "Cmd" "Ctrl")]
+    [:section.views-switches.peeking-section
+     [:h3 "Code peeking"]
+     [:label.visibility-row {:title (str "Holding " key-name " over a name previews its definition at the pointer, "
+                                         "and the wheel scrolls through its file, except over a cell of the grid, "
+                                         "where it zooms the cell. "
+                                         key-name "-click goes to the definition either way.")}
+      [:input.definition-preview-toggle {:type "checkbox" :on-change (fn [_event] (dispatch [:toggle-definition-preview]))}]
+      [:span.visibility-name (str "Preview definitions while " key-name " is held")]]]))
+
+(defn- show-peeking!
+  "Checks the preview switch in place."
+  [^js root state]
+  (when-let [^js preview-toggle (dom/find-in root ".definition-preview-toggle")]
+    (set! (.-checked preview-toggle) (display-settings/definition-preview? state))))
 
 (defn- show-display!
   "Checks the display switches in place, so a toggled box keeps focus."
-  [^js root {:keys [display-mode title-summary-hidden? auto-hide-bars? settings]}]
+  [^js root {:keys [display-mode title-summary-hidden? auto-hide-bars? settings] :as state}]
   (when-let [^js names-toggle (dom/find-in root ".names-only-toggle")]
     (set! (.-checked names-toggle) (= :names display-mode)))
   (when-let [^js summary-toggle (dom/find-in root ".title-summary-toggle")]
@@ -103,7 +134,10 @@
   (when-let [^js colors-toggle (dom/find-in root ".toolbar-colors-toggle")]
     (set! (.-checked colors-toggle) (not= :plain (:toolbar-colors settings))))
   (when-let [^js auto-hide-toggle (dom/find-in root ".auto-hide-toggle")]
-    (set! (.-checked auto-hide-toggle) (true? auto-hide-bars?))))
+    (set! (.-checked auto-hide-toggle) (true? auto-hide-bars?)))
+  (when-let [^js inspector-toggle (dom/find-in root ".hide-inspector-toggle")]
+    (set! (.-checked inspector-toggle) (true? (:inspector-hidden? state))))
+  (show-peeking! root state))
 
 (defn- views-content [dispatch {:keys [snapshot named-views open-folders cloud-name]} tree]
   (list
@@ -112,8 +146,9 @@
     (dock/minimize-button dispatch :views)
     [:button.icon-button {:aria-label "Close" :on-click #(dispatch [:toggle-views-panel])} icons/close]]
    (display-section dispatch)
+   (peeking-section dispatch)
    (view-options dispatch named-views)
-   (language-section dispatch snapshot)
+   (kind-sections dispatch snapshot)
    [:section.visibility-section
     [:h3 "Folders"]
     [:ul.visibility-tree (folder-item dispatch snapshot open-folders cloud-name tree)]]
@@ -136,7 +171,7 @@
   hiding it there and a name flown to by a click, keeping the focus on
   the box it was on."
   [^js root dispatch windows]
-  (let [kind-words {:web "Web page" :html "HTML" :markdown "Markdown" :pdf "PDF" :image "Image"}
+  (let [kind-words {:web "Web page" :html "HTML" :markdown "Markdown" :notebook "Notebook" :pdf "PDF" :image "Image"}
         ^js section (dom/find-in root ".windows-section")
         ^js active (.-activeElement js/document)
         focused-window (when (and active (.contains section active)) (.getAttribute active "data-window"))]
@@ -215,9 +250,8 @@
 
 (defn- show-ignored!
   "Opens or closes the list of what the cloud leaves out and fills it,
-  keeping the focus on the control it was on, or on `refocus`, the
-  [attribute value] of the control focused before the panel was built
-  again."
+  keeping focus where it was or on `refocus`, the [attribute value] of the
+  control focused before the rebuild."
   [^js root dispatch {:keys [ignored-open?] :as state} refocus]
   (let [^js section (dom/find-in root ".ignored-section")
         ^js heading (dom/find-in section ".ignored-heading")
@@ -280,6 +314,63 @@
             ["data-page" "data-folder" "data-language" "data-view" "data-disclosure" "data-ignored"
              "data-ignored-disclosure"]))))
 
+(defn- entry-at
+  "{:page id} or {:folder path} of the tree's row under `target`, or nil
+  off the files and folders."
+  [^js target]
+  (when-let [^js row (some-> target (.closest ".visibility-tree .visibility-row, .visibility-tree .tree-row"))]
+    (when-let [^js toggle (.querySelector row "[data-page], [data-folder]")]
+      (if (.hasAttribute toggle "data-page")
+        {:page (.getAttribute toggle "data-page") :row row}
+        {:folder (.getAttribute toggle "data-folder") :row row}))))
+
+(defn- go-to-event [{:keys [page folder]}]
+  (if page [:go-to-page page] [:go-to-folder folder]))
+
+(defn- light-reachable!
+  "Lights the name of the row under the pointer while the inspect key is
+  held, as a name in code lights, and puts out the one lit before."
+  [reachable ^js row held?]
+  (let [{^js lit :lit} @reachable
+        ^js wanted (when held? row)]
+    (when-not (identical? lit wanted)
+      (some-> lit (dom/toggle-class! "is-reachable" false))
+      (some-> wanted (dom/toggle-class! "is-reachable" true)))
+    (reset! reachable {:row row :lit wanted})))
+
+(defn- listen-for-entries!
+  "Opens the menu of a file or folder right-clicked in the tree, goes to
+  one clicked with the inspect key held, and lights the name under the
+  pointer while that key is held."
+  [^js root dispatch]
+  (let [reachable (atom {:row nil :lit nil})
+        row-of (fn [^js event] (:row (entry-at (.-target event))))
+        follow-key! (fn [^js event] (light-reachable! reachable (:row @reachable) (typing/inspect-key? event)))]
+    (.addEventListener root "contextmenu"
+                       (fn [^js event]
+                         (when-let [{:keys [page folder]} (entry-at (.-target event))]
+                           (.preventDefault event)
+                           (dispatch [:open-menu (cond-> {:from :views :x (.-clientX event) :y (.-clientY event)}
+                                                   page (assoc :kind :page :id page)
+                                                   folder (assoc :kind :folder :path folder))]))))
+    ;; Caught before the row's box sees it, so the click goes to the page
+    ;; or folder instead of showing or hiding it.
+    (.addEventListener root "click"
+                       (fn [^js event]
+                         (when (typing/inspect-key? event)
+                           (when-let [entry (entry-at (.-target event))]
+                             (.preventDefault event)
+                             (.stopPropagation event)
+                             (dispatch (go-to-event entry)))))
+                       true)
+    (.addEventListener root "pointermove" #(light-reachable! reachable (row-of %) (typing/inspect-key? %)))
+    (.addEventListener root "pointerleave" #(light-reachable! reachable nil false))
+    ;; Pressing or letting go of the key while the pointer rests counts too,
+    ;; even while the keyboard is in the panel, which keeps its keys.
+    (.addEventListener js/window "keydown" follow-key! true)
+    (.addEventListener js/window "keyup" follow-key! true)
+    (.addEventListener js/window "blur" #(light-reachable! reachable (:row @reachable) false))))
+
 (defn- rebuild!
   "Builds the panel again, keeping its scroll and the focused control."
   [^js root dispatch state tree]
@@ -298,6 +389,7 @@
             (let [root (dom/element [:aside.hud-views {:aria-label "Views"}])]
               ;; Typing a view's name must not reach the cloud's keys.
               (.addEventListener root "keydown" (fn [^js event] (.stopPropagation event)))
+              (listen-for-entries! root dispatch)
               {:root root :dispatch dispatch :built (atom nil) :tree (atom nil) :shown (atom nil) :listed-windows (atom nil)
                :listed-ignored (atom nil)}))
    :update (fn [{:keys [root dispatch built tree shown listed-windows listed-ignored]}

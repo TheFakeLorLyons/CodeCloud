@@ -1,9 +1,7 @@
 (ns codecloud.vscode.calva
-  "A REPL tab joined to Calva's own REPL through Calva's extension API,
-  so the cloud and Calva's output window share one session. Each
-  function takes a context of {:calva :api :root-directory :post!
-  :read-text :interrupt-all!}, :api being Calva's API, or nil without
-  Calva."
+  "A REPL tab joined to Calva's REPL through its extension API, sharing one
+  session with Calva's output window. Each function takes {:calva :api
+  :root-directory :post! :read-text :interrupt-all!}."
   (:require [clojure.string :as string]
             [codecloud.collections :as collections]
             [codecloud.io.files :as files]
@@ -42,7 +40,7 @@
 (defn- post-output! [{:keys [post!]} fields]
   (post! (protocol/message :host/repl-output fields)))
 
-(defn- sessions
+(defn- calva-sessions
   "Calva's REPL sessions as [{:key :type :routed?}], or nil when its API
   cannot list them."
   [^js api]
@@ -113,7 +111,7 @@
                   (mirror! context message))))
   (subscribe! context "onSessionsChanged"
               (fn [_event]
-                (let [found (sessions api)
+                (let [found (calva-sessions api)
                       joined? (:joined? @calva)]
                   (cond
                     (and joined? found (empty? found))
@@ -132,7 +130,7 @@
   [{:keys [calva api] :as context}]
   (if (nil? api)
     (post-status! context :failed "Calva is not installed, or did not start.")
-    (let [found (sessions api)]
+    (let [found (calva-sessions api)]
       (follow-calva! context)
       (if (and found (empty? found))
         (post-status! context :failed "Calva has no REPL connected yet. Jack in or connect with Calva, and the tab joins it.")
@@ -178,22 +176,22 @@
   "Resolves to {:value :ns} or {:error}, with :unjoined? once Calva is
   gone, for `code` evaluated through Calva in `ns`, its output passed on
   as it comes."
-  [{:keys [calva ^js api] :as context} id code ns {:keys [path file line column]}]
+  [{:keys [calva ^js api] :as context} id code namespace-name {:keys [path file line column]}]
   (if-not (some-> api .-repl)
     (task/resolved {:error "Calva is not running." :unjoined? true})
     (let [^js calva-repl (.-repl api)
           message-id (str "codecloud-" (random-uuid))
           output #js {:stdout #(post-output! context {:id id :out %})
                       :stderr #(post-output! context {:id id :err %})}
-          chosen-session (session-key (sessions api) path)
-          options (cond-> {:ns ns :who who :output output
+          chosen-session (session-key (calva-sessions api) path)
+          options (cond-> {:ns namespace-name :who who :output output
                            :nReplOptions (cond-> {:id message-id}
                                            file (assoc :file file :line line :column column))}
                     chosen-session (assoc :sessionKey chosen-session))]
       (swap! calva assoc-in [:requests id] message-id)
       (-> (if (fn? (.-evaluate calva-repl))
             (.evaluate calva-repl code (clj->js options))
-            (.evaluateCode calva-repl chosen-session code ns output))
+            (.evaluateCode calva-repl chosen-session code namespace-name output))
           (task/then (fn [^js result]
                        (if (.-error result)
                          {:error (str (.-error result))}
@@ -225,13 +223,13 @@
   "Evaluates through Calva the ns form of the file at `path`, then calls
   `continue!`, ending request `id` when the file names no such namespace
   or the form fails."
-  [{:keys [read-text root-directory] :as context} {:keys [id ns path]} continue!]
+  [{:keys [read-text root-directory] :as context} {:keys [id path] namespace-name :ns} continue!]
   (let [end-unloaded! #(end! context id {:status ["done" "namespace-not-found"]})]
     (-> (read-text path)
         (task/then
          (fn [text]
-           (if-let [{ns-code :code :keys [line column]} (some-> text (repl-state/ns-form ns))]
-             (do (post-output! context {:id id :note (repl-state/ns-form-note ns path)})
+           (if-let [{ns-code :code :keys [line column]} (some-> text (repl-state/ns-form namespace-name))]
+             (do (post-output! context {:id id :note (repl-state/ns-form-note namespace-name path)})
                  (task/then (evaluated context id ns-code (repl-state/default-namespace path)
                                        {:path path :file (files/absolute-path root-directory path) :line line :column column})
                             (fn [{:keys [error] :as outcome}]
@@ -244,17 +242,17 @@
   and line when it comes from one. Code for a namespace the REPL has not
   loaded runs again after the ns form of the file the view named."
   [{:keys [root-directory] :as context} {:keys [id code path line column] :as message}]
-  (let [ns (if (string/blank? (:ns message)) (repl-state/default-namespace path) (:ns message))
+  (let [namespace-name (if (string/blank? (:ns message)) (repl-state/default-namespace path) (:ns message))
         place (cond-> {:path path}
                 (and path line) (assoc :file (files/absolute-path root-directory path) :line line :column column))
-        run-code #(evaluated context id code ns place)]
+        run-code #(evaluated context id code namespace-name place)]
     (send-request! context id
                    (fn []
                      (task/then (run-code)
                                 (fn [outcome]
                                   (cond
                                     (or (interrupted? context id) (not (missing-namespace? outcome code))) (finish! context id outcome)
-                                    path (load-ns-form-then! context {:id id :ns ns :path path}
+                                    path (load-ns-form-then! context {:id id :ns namespace-name :path path}
                                                              #(task/then (run-code) (fn [retried] (finish! context id retried))))
                                     :else (end! context id {:status ["done" "namespace-not-found"]}))))))))
 
@@ -317,10 +315,10 @@
         (task/then
          (fn [connection]
            (js/Promise.
-            (fn [resolve _reject]
-              (let [finish! (fn [] (nrepl/close! connection) (resolve nil))
-                    timer (js/setTimeout finish! patience)
-                    finished! (fn [] (js/clearTimeout timer) (finish!))]
+            (fn [fulfill _reject]
+              (let [done! (fn [] (nrepl/close! connection) (fulfill nil))
+                    timer (js/setTimeout done! patience)
+                    finished! (fn [] (js/clearTimeout timer) (done!))]
                 (nrepl/request! connection {:op "ls-sessions"}
                                 (fn [{:keys [sessions] :as reply}]
                                   (when (nrepl/done? reply)

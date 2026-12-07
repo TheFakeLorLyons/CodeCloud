@@ -1,8 +1,7 @@
 (ns codecloud.io.file-server
-  "A read-only web server for one folder, so a window can load an HTML
-  file with the scripts, styles, and images beside it. It listens on the
-  loopback address only, and answers only under a random secret path, so
-  other pages in the browser cannot guess their way in."
+  "A read-only web server for one folder, so a window loads an HTML file
+  with its neighbors. It listens on loopback only, under a random secret
+  path, and serves published documents with ?preview=."
   (:require ["crypto" :as crypto]
             ["fs" :as fs]
             ["http" :as http]
@@ -45,12 +44,21 @@
   (.writeHead response status (clj->js headers))
   (.end response body))
 
-(defn- serve! [root secret ^js request ^js response]
+(defn published-name
+  "The name of the published document request path `request-path` asks
+  for, or nil."
+  [request-path]
+  (some->> (second (re-find #"[?&]preview=([^&#]+)" (or request-path ""))) js/decodeURIComponent))
+
+(defn- serve! [root secret documents ^js request ^js response]
   (let [method (.-method request)
-        file-path (requested-file root secret (.-url request))]
+        file-path (requested-file root secret (.-url request))
+        published (when file-path (get @documents (published-name (.-url request))))]
     (cond
       (not (contains? #{"GET" "HEAD"} method)) (answer! response 405 {"Allow" "GET, HEAD"} "")
       (nil? file-path) (answer! response 404 {"Content-Type" "text/plain"} "Not found")
+      published (answer! response 200 {"Content-Type" "text/html; charset=utf-8" "Cache-Control" "no-store"}
+                         (if (= "HEAD" method) "" published))
       :else (fs/stat file-path
                      (fn [error ^js stats]
                        (let [file-path (if (and (not error) (.isDirectory stats)) (path/join file-path "index.html") file-path)]
@@ -66,16 +74,19 @@
                                             (.pipe (fs/createReadStream file-path) response))))))))))))
 
 (defn start!
-  "Starts serving `root`, resolving to {:url :close!}, :url ending in a
-  slash, under which each file's path relative to `root` names it."
+  "Starts serving `root`, resolving to {:url :close! :documents}, :url
+  ending in a slash, under which each file's path relative to `root` names
+  it, and :documents an atom of published documents by name."
   [root]
   (js/Promise.
-   (fn [resolve reject]
+   (fn [fulfill reject]
      (let [secret-bytes 16
            secret (.toString (.randomBytes crypto secret-bytes) "hex")
-           ^js server (.createServer http (fn [request response] (serve! root secret request response)))]
+           documents (atom {})
+           ^js server (.createServer http (fn [request response] (serve! root secret documents request response)))]
        (.once server "error" reject)
        (.listen server 0 "127.0.0.1"
                 (fn []
-                  (resolve {:url (str "http://127.0.0.1:" (.-port (.address server)) "/" secret "/")
-                            :close! #(.close server)})))))))
+                  (fulfill {:url (str "http://127.0.0.1:" (.-port (.address server)) "/" secret "/")
+                            :close! #(.close server)
+                            :documents documents})))))))

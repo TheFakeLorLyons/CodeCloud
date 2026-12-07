@@ -1,8 +1,7 @@
 (ns codecloud.render.hud.coworkers
-  "The Coworkers pane, listing the agents at work with what each is doing
-  and where, the pins they left for the person, and what they did lately,
-  each a way to fly there; and the chip saying which agent the camera
-  follows."
+  "The Coworkers pane: connected agents with their status, task, place, and
+  subagents, the pins they left, and recent activity, each a way to fly
+  there."
   (:require [codecloud.agents.presence :as agent-presence]
             [codecloud.counting :refer [ago]]
             [codecloud.presentation.color :as color]
@@ -33,20 +32,41 @@
                     (remove :parent agents))
             (filter #(and (:parent %) (not (contains? parent-ids (:parent %)))) agents))))
 
-(defn- agent-row [dispatch {:keys [following]} theme-key {:keys [id parent place doing intent present?] agent-name :name :as agent}]
-  (let [followed? (= following id)]
-    [:li.coworker {:class [(when parent "is-subagent") (when (false? present?) "is-gone")]}
+(def ^:private status-icons
+  "A mark for each way an agent stands, each its own shape so none relies on
+  color alone."
+  (let [mark (fn [& shapes]
+               (into [:svg {:viewBox "0 0 16 16" :width 14 :height 14 :fill "none" :stroke "currentColor"
+                            :stroke-width 1.6 :stroke-linecap "round" :stroke-linejoin "round" :aria-hidden "true"}]
+                     shapes))]
+    {:ready (mark [:circle {:cx 8 :cy 8 :r 6}] [:path {:d "M5.3 8.2l1.8 1.8 3.6-3.8"}])
+     :working (mark [:circle {:cx 8 :cy 8 :r 6 :opacity 0.3}] [:path {:class "status-arc" :d "M8 2a6 6 0 0 1 6 6"}])
+     :idle (mark [:circle {:cx 8 :cy 8 :r 6}] [:path {:d "M6.6 5.6v4.8M9.4 5.6v4.8"}])
+     :reconnecting (mark [:path {:d "M13.5 8a5.5 5.5 0 1 1-1.6-3.9"}] [:path {:d "M12.3 1.8v2.6H9.7"}])
+     :disconnected (mark [:circle {:cx 8 :cy 8 :r 6}] [:path {:d "M5.9 5.9l4.2 4.2M10.1 5.9l-4.2 4.2"}])}))
+
+(defn- agent-row [dispatch {:keys [following]} theme-key now reporting {:keys [id parent place intent doing] agent-name :name :as agent}]
+  (let [followed? (= following id)
+        unnamed? (= agent-presence/unknown-agent-id id)
+        status (presence-state/agent-status agent now)
+        connected? (contains? #{:ready :working :idle} status)]
+    [:li.coworker {:class [(when parent "is-subagent") (str "is-" (name status))]}
      (initials-mark agent theme-key false)
      [:div.coworker-text
-      [:span.coworker-name (if (= agent-presence/unknown-agent-id id) "An agent CodeCloud could not name" agent-name)
-       (when (false? present?) [:span.coworker-note " no longer connected"])]
-      (when doing [:span.coworker-doing doing])
-      (when (and intent (not= intent doing)) [:span.coworker-doing (str "Intends " intent)])
+      [:span.coworker-name (if unnamed? "An agent CodeCloud could not name" agent-name)]
+      (when-not unnamed?
+        [:span.coworker-status {:class (str "is-" (name status))}
+         (get status-icons status)
+         [:span (presence-state/status-words agent status)]])
+      (when (and intent (not= intent doing) (not= :working status))
+        [:span.coworker-doing (str "Intends " intent)])
+      (when (and (nil? parent) (not unnamed?))
+        [:span.coworker-note (presence-state/subagent-words agent reporting)])
       (when place
         [:button.coworker-place {:type "button" :data-focus (str "place:" id)
                                  :on-click #(dispatch [:show-agent id])}
          (str (:path place) (when-not (:whole? place) (str ", line " (:line place))))])]
-     (when place
+     (when (or place (and connected? (not unnamed?)))
        [:button.action-button.coworker-follow {:type "button"
                                                :class (when followed? "is-primary")
                                                :data-focus (str "follow:" id)
@@ -128,25 +148,41 @@
 
 (defn- pane-content [dispatch {:keys [agents presence]} theme-key now]
   (let [{agent-list :agents :keys [pins]} presence
+        listed (presence-state/listed-agents presence)
         agents-by-id (into {} (map (juxt :id identity)) agent-list)
         most-activity 12
-        recent (presence-state/activity presence most-activity)]
+        recent (presence-state/activity presence most-activity)
+        reporting (or (:reporting agents) :full)]
     (list
      [:header.panel-header
       [:h2 "Coworkers"]
       (dock/minimize-button dispatch :coworkers)
       [:button.icon-button {:type "button" :aria-label "Close" :on-click #(dispatch [:toggle-coworkers])} icons/close]]
+     (when (:serving? agents)
+       [:p.coworkers-count (presence-state/connected-words presence)])
      (cond
        (not (:serving? agents))
        [:p.coworkers-empty (if (:problem agents)
                              (str "The agent hub did not start: " (:problem agents))
                              "The agent hub is off, so no agent can connect.")]
 
-       (empty? agent-list)
-       [:p.coworkers-empty "No agent works here yet. Once one connects, its badge shows on the page it works on."]
+       (empty? listed)
+       (let [awaiting? (some? (:awaiting presence))]
+         (list
+          [:p.coworkers-empty "Once an agent connects, it shows here with how it stands, and its badge shows on the page it works on."]
+          [:div.coworkers-starts
+           [:button.action-button.coworkers-start {:type "button" :data-focus "start-claude" :on-click #(dispatch [:start-agent])}
+            icons/repl "Start Claude Code here"]
+           [:button.action-button.coworkers-await {:type "button"
+                                                   :class (when awaiting? "is-primary")
+                                                   :data-focus "await"
+                                                   :aria-pressed (str awaiting?)
+                                                   :on-click #(dispatch (if awaiting? [:stop-following] [:follow-an-agent]))}
+            icons/follow
+            (if awaiting? "Waiting for the next agent" "Follow the next agent to connect")]]))
 
        :else
-       [:ul.coworkers-list (map #(agent-row dispatch presence theme-key %) (in-family-order agent-list))])
+       [:ul.coworkers-list (map #(agent-row dispatch presence theme-key now reporting %) (in-family-order listed))])
      (when (seq pins)
        [:section.coworkers-section
         [:h3 "Pins"]
@@ -168,45 +204,40 @@
     (when (and active (.contains root active))
       (.getAttribute active "data-focus"))))
 
-(defn- refresh-times! [^js root]
-  (let [now (js/Date.now)]
-    (doseq [^js time-element (array-seq (.querySelectorAll root "[data-at]"))]
-      (dom/set-text! time-element (ago now (js/parseInt (.getAttribute time-element "data-at") 10))))))
+(defn- build!
+  "Builds the pane anew from `state`, keeping its scroll and the control
+  that had the keyboard."
+  [^js root dispatch state]
+  (let [;; The overlay takes its colors from the sky drawn now.
+        theme-key (if (= "day" (.getAttribute (.-documentElement js/document) "data-sky")) :day :night)
+        scroll (.-scrollTop root)
+        focus-key (focused-key root)]
+    (dom/replace-children! root (pane-content dispatch state theme-key (js/Date.now)))
+    (set! (.-scrollTop root) scroll)
+    (when focus-key
+      (some-> (some #(when (= focus-key (.getAttribute ^js % "data-focus")) %)
+                    (array-seq (.querySelectorAll root "[data-focus]")))
+              .focus))))
 
 (def panel
   {:id :coworkers
    :mount (fn [dispatch]
             (let [root (dom/element [:aside.hud-coworkers {:aria-label "Coworkers"}])
-                  ;; Times count in minutes, so twice a minute keeps them right.
-                  refresh-milliseconds 30000]
-              (js/setInterval #(when (.contains (.-classList root) "is-open") (refresh-times! root)) refresh-milliseconds)
-              {:root root :dispatch dispatch :built (atom nil)}))
-   :update (fn [{:keys [^js root dispatch built]} {:keys [agents presence] :as state}]
+                  shown-state (atom nil)
+                  ;; An agent counts as working for a minute after it last
+                  ;; did something, so a look every quarter minute keeps its
+                  ;; status and the times right.
+                  refresh-milliseconds 15000]
+              (js/setInterval #(when (and (.contains (.-classList root) "is-open") @shown-state)
+                                 (build! root dispatch @shown-state))
+                              refresh-milliseconds)
+              {:root root :dispatch dispatch :built (atom nil) :shown-state shown-state}))
+   :update (fn [{:keys [^js root dispatch built shown-state]} {:keys [agents presence] :as state}]
              (let [open? (:pane-open? presence)
-                   ;; The overlay takes its colors from the sky drawn now.
-                   theme-key (if (= "day" (.getAttribute (.-documentElement js/document) "data-sky")) :day :night)
+                   theme-key (.getAttribute (.-documentElement js/document) "data-sky")
                    build-key [agents (dissoc presence :pane-open? :noticed-through) theme-key]]
+               (reset! shown-state state)
                (dom/toggle-class! root "is-open" open?)
                (when (and open? (not= build-key @built))
                  (reset! built build-key)
-                 (let [scroll (.-scrollTop root)
-                       focus-key (focused-key root)]
-                   (dom/replace-children! root (pane-content dispatch state theme-key (js/Date.now)))
-                   (set! (.-scrollTop root) scroll)
-                   (when focus-key
-                     (some-> (some #(when (= focus-key (.getAttribute ^js % "data-focus")) %)
-                                   (array-seq (.querySelectorAll root "[data-focus]")))
-                             .focus))))))})
-
-(def following-panel
-  {:id :following
-   :mount (fn [dispatch]
-            {:root (dom/element [:div.hud-following {:role "status"}
-                                 [:span.following-words]
-                                 [:button.action-button {:type "button" :on-click #(dispatch [:stop-following])} "Stop"]])})
-   :update (fn [{:keys [^js root]} {:keys [presence]}]
-             (let [followed (presence-state/agent-named presence (:following presence))]
-               (dom/toggle-class! root "is-open" (some? followed))
-               (when followed
-                 (dom/set-text! (dom/find-in root ".following-words")
-                                (str "Following " (:name followed) (when (:doing followed) (str ", " (:doing followed))))))))})
+                 (build! root dispatch state))))})

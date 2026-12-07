@@ -2,12 +2,12 @@
   "Analyzes a cloud's root as its working tree or at any commit. Facts are
   cached by path and content, so only changed files parse again, and a
   working-tree file whose stamp has not changed is not read again."
-  (:require [codecloud.io.files :as files]
+  (:require [codecloud.io.analysis-workers :as analysis-workers]
+            [codecloud.io.files :as files]
             [codecloud.io.git :as git]
             [codecloud.io.task :as task]
             [codecloud.io.tree-sitter :as tree-sitter]
             [codecloud.languages :as languages]
-            [codecloud.languages.catalog :as catalog]
             [codecloud.model.config :as config]
             [codecloud.model.ignore :as ignore]
             [codecloud.model.ignored :as ignored]
@@ -25,12 +25,13 @@
   6000)
 
 (defn create-analyzer
-  "Analysis state for the directory `root-directory`, reading C and C++
-  with the grammars in `grammar-directory` when given."
-  [{:keys [root-directory git-executable grammar-directory]}]
+  "Analysis state for the directory `root-directory`. Given the bundle's
+  `bundle-directory`, it reads C and C++ with the grammars there and
+  spreads large readings across the threads whose script sits there."
+  [{:keys [root-directory git-executable bundle-directory]}]
   {:root-directory root-directory
    :git-executable (or git-executable "git")
-   :grammar-directory grammar-directory
+   :bundle-directory bundle-directory
    :repository-root (atom ::unknown)
    :working-facts (atom {})
    :history-facts (atom {:recent {} :older {}})
@@ -100,15 +101,6 @@
 (defn- facts-key [path content-key measuring]
   [path content-key measuring])
 
-(defn- parser-for
-  "Resolves to {:parse function} when any of `paths` is read through a
-  syntax tree, {:error message} when the grammars fail to load, and {}
-  when no file needs them or the analyzer has none."
-  [{:keys [grammar-directory]} paths]
-  (if (and grammar-directory (some #(:syntax-tree? (catalog/language-by-name %)) paths))
-    (tree-sitter/load-parser grammar-directory)
-    (task/resolved {})))
-
 (defn- parser-notice [error]
   (when error
     (str "C and C++ pages show includes without definitions, since their grammars did not load: " error)))
@@ -136,19 +128,80 @@
 (defn- unless-skipped [facts]
   (when-not (= ::skipped facts) facts))
 
+(defn- marked
+  "Facts `languages/analyze-file` gave for a text with `content-key`,
+  marked with it, or ::skipped for a file left out."
+  [facts content-key]
+  (if facts (assoc facts :content-key content-key) ::skipped))
+
+(defn- analyzed-here
+  "Facts of `text`, the file at `path`, read on this thread."
+  [path content-key text measuring parse]
+  (marked (languages/analyze-file path text (assoc measuring :parse-tree parse)) content-key))
+
 (defn- facts-for
   "Facts for one file, nil when left out or unreadable, cached or read
   from `text`. `remember!` gets each cache entry used."
   [analyzer path content-key text measuring parse remember!]
   (let [cache-key (facts-key path content-key measuring)
         found (or (cached-facts analyzer cache-key)
-                  (when text
-                    (or (some-> (languages/analyze-file path text (assoc measuring :parse-tree parse))
-                                (assoc :content-key content-key))
-                        ::skipped)))]
+                  (when text (analyzed-here path content-key text measuring parse)))]
     (when found
       (remember! cache-key found)
       (unless-skipped found))))
+
+(defn- analyzed-facts
+  "Resolves to the facts of each of `readings`, files the caches lack. Many
+  files spread across threads, and few, or all when a thread fails, read
+  here, letting the event loop turn every few files. `on-progress` hears
+  now and then how many are done."
+  [{:keys [bundle-directory]} readings measuring parse on-progress]
+  (let [progress-interval 40
+        files-per-turn 16
+        total (count readings)
+        done-count (atom 0)
+        on-analyzed (fn []
+                      (let [finished (swap! done-count inc)]
+                        (when (and on-progress (zero? (mod finished progress-interval)))
+                          (on-progress {:done finished :total total}))))
+        read-here (fn []
+                    (-> (task/map-limited 1
+                                          (fn [few-readings]
+                                            (task/then (task/next-turn)
+                                                       (fn [_]
+                                                         (mapv (fn [{:keys [path content-key text]}]
+                                                                 (on-analyzed)
+                                                                 (analyzed-here path content-key text measuring parse))
+                                                               few-readings))))
+                                          (partition-all files-per-turn readings))
+                        (task/then #(into [] cat %))))]
+    (if (and bundle-directory (analysis-workers/worthwhile? total))
+      (-> (analysis-workers/analyze-all bundle-directory measuring (mapv #(select-keys % [:path :text]) readings) on-analyzed)
+          (task/then #(mapv marked % (map :content-key readings)))
+          (task/recover (fn [_error]
+                          (reset! done-count 0)
+                          (read-here))))
+      (read-here))))
+
+(defn- facts-of-readings
+  "Resolves to the facts of each of `readings`, nil where left out or
+  unreadable. A reading is {:path :content-key :text}, with :facts in
+  place of :text when its file's stamp shows them known, or nil for a
+  file unread. `remember!` gets each cache entry used."
+  [analyzer readings measuring parse remember! on-progress]
+  (let [known (mapv (fn [{:keys [path content-key facts] :as reading}]
+                      (cond-> reading
+                        (and reading (nil? facts)) (assoc :facts (cached-facts analyzer (facts-key path content-key measuring)))))
+                    readings)
+        unknown (filterv #(and (:text %) (nil? (:facts %))) known)]
+    (task/then (analyzed-facts analyzer unknown measuring parse on-progress)
+               (fn [analyzed-list]
+                 (let [fresh (zipmap (map :path unknown) analyzed-list)]
+                   (mapv (fn [{:keys [path content-key facts]}]
+                           (when-let [found (or facts (get fresh path))]
+                             (remember! (facts-key path content-key measuring) found)
+                             (unless-skipped found)))
+                         known))))))
 
 (defn- wanted-facts
   "The facts of `facts-list` the configuration keeps, a file shown though
@@ -159,8 +212,8 @@
 (defn- marked-ignored
   "`facts-list` with the facts of `shown-paths`, files read only because
   the viewer chose to see them, marked :ignored?."
-  [facts-list shown-paths]
-  (let [shown? (set shown-paths)]
+  [facts-list shown]
+  (let [shown? (set shown)]
     (mapv #(if (and % (shown? (:path %))) (assoc % :ignored? true) %) facts-list)))
 
 (defn- remember-snapshot!
@@ -229,13 +282,14 @@
     (task/resolved text)
     (files/read-text (files/absolute-path (:root-directory analyzer) path))))
 
-(defn- working-file-facts
-  "Resolves to the facts of the working tree file at `path`. A file whose
-  stamp is unchanged is not read again, unless its last reading came
-  within seconds of a change, which a coarse clock could hide."
-  [analyzer path measuring open-text parse remember!]
+(defn- working-file-reading
+  "Resolves to the reading of the working tree file at `path`. A file whose
+  stamp is unchanged is not read again, its reading carrying the facts
+  known, unless its last reading came within seconds of a change, which a
+  coarse clock could hide."
+  [analyzer path measuring open-text]
   (if-let [text (open-text path)]
-    (task/resolved (facts-for analyzer path (files/content-key text) text measuring parse remember!))
+    (task/resolved {:path path :content-key (files/content-key text) :text text})
     (let [file-path (files/absolute-path (:root-directory analyzer) path)
           stamped-at (js/Date.now)
           settle-milliseconds 3000]
@@ -243,13 +297,11 @@
        (files/stamp file-path)
        (fn [stamp]
          (let [known (get @(:stamps analyzer) path)
-               known-key (when (and stamp (:settled? known) (= stamp (:stamp known)))
-                           (facts-key path (:content-key known) measuring))
-               known-facts (some->> known-key (cached-facts analyzer))]
+               known-facts (when (and stamp (:settled? known) (= stamp (:stamp known)))
+                             (cached-facts analyzer (facts-key path (:content-key known) measuring)))]
            (cond
              (nil? stamp) nil
-             known-facts (do (remember! known-key known-facts)
-                             (unless-skipped known-facts))
+             known-facts {:path path :content-key (:content-key known) :facts known-facts}
              :else (task/then (files/read-text file-path)
                               (fn [text]
                                 (when text
@@ -258,31 +310,22 @@
                                            {:stamp stamp
                                             :content-key content-key
                                             :settled? (> (- stamped-at (first stamp)) settle-milliseconds)})
-                                    (facts-for analyzer path content-key text measuring parse remember!))))))))))))
+                                    {:path path :content-key content-key :text text})))))))))))
 
 (defn- working-tree-facts
   "Resolves to the facts of each of `paths`, nil where unreadable. The
   cache keeps only the facts this reading used."
   [analyzer configuration paths on-progress open-text parse]
-  (let [total (count paths)
-        done-count (atom 0)
-        progress-interval 40
-        parallel-reads 16
+  (let [parallel-reads 16
         measuring (measuring-options configuration)
         used (atom {})
-        remember! (fn [cache-key facts] (swap! used assoc cache-key facts))
-        read-facts (fn [path]
-                     (task/then (working-file-facts analyzer path measuring open-text parse remember!)
-                                (fn [facts]
-                                  (let [finished (swap! done-count inc)]
-                                    (when (and on-progress (zero? (mod finished progress-interval)))
-                                      (on-progress {:done finished :total total})))
-                                  facts)))]
-    (task/then (task/map-limited parallel-reads read-facts paths)
-               (fn [facts-list]
-                 (reset! (:working-facts analyzer) @used)
-                 (swap! (:stamps analyzer) select-keys paths)
-                 facts-list))))
+        remember! (fn [cache-key facts] (swap! used assoc cache-key facts))]
+    (-> (task/map-limited parallel-reads #(working-file-reading analyzer % measuring open-text) paths)
+        (task/then #(facts-of-readings analyzer % measuring parse remember! on-progress))
+        (task/then (fn [facts-list]
+                     (reset! (:working-facts analyzer) @used)
+                     (swap! (:stamps analyzer) select-keys paths)
+                     facts-list)))))
 
 (defn- working-snapshot
   "The working tree's snapshot of `facts`, the one built last when it read
@@ -312,7 +355,7 @@
      ;; never crowd them out.
      (let [analyzed-paths (vec (take file-limit (concat (sort own) (sort shown))))]
        (task/then
-        (parser-for analyzer analyzed-paths)
+        (tree-sitter/parser-for (:bundle-directory analyzer) analyzed-paths)
         (fn [{:keys [parse error]}]
           (task/then (working-tree-facts analyzer configuration analyzed-paths on-progress (or open-text (constantly nil))
                                          parse)
@@ -333,90 +376,118 @@
                                    (distinct))
                              entries)
         remember! (fn [cache-key facts] (remember-history-facts! analyzer cache-key facts))]
-    (task/then (git/read-blobs git-executable root-directory unparsed-blobs)
-               (fn [texts-by-blob]
-                 (into []
-                       (keep (fn [{:keys [path blob]}]
-                               (facts-for analyzer path blob (get texts-by-blob blob) measuring parse remember!)))
-                       entries)))))
+    (-> (git/read-blobs git-executable root-directory unparsed-blobs)
+        (task/then (fn [texts-by-blob]
+                     (facts-of-readings analyzer
+                                        (mapv (fn [{:keys [path blob]}] {:path path :content-key blob :text (get texts-by-blob blob)})
+                                              entries)
+                                        measuring parse remember! nil)))
+        (task/then #(filterv some? %)))))
+
+(defn- commit-entries
+  "The files of a commit's tree the cloud reads, as {:kept :shown
+  :analyzed}: its own files and those shown though ignored, kept, and the
+  first of them up to the file limit, analyzed."
+  [configuration tree-entries]
+  (let [own? (own-path-predicate configuration)
+        shown? (ignored/shown-predicate (shown-paths configuration))
+        own-entries (filterv #(own? (:path %)) tree-entries)
+        shown-entries (filterv #(and (not (own? (:path %))) (shown? (:path %))) tree-entries)
+        kept-entries (into own-entries shown-entries)]
+    {:kept kept-entries
+     :shown shown-entries
+     :analyzed (vec (take file-limit kept-entries))}))
+
+(defn- commit-snapshot
+  "The snapshot of `commit` built from `facts`, remembered under its sha."
+  [analyzer configuration {:keys [sha subject] committed-at :time} facts]
+  (remember-snapshot! analyzer
+                      (snapshot/build-snapshot facts
+                                               {:id sha
+                                                :label subject
+                                                :time committed-at
+                                                :weights (:weights configuration)
+                                                :include-paths (:include-paths configuration)})))
+
+(defn- analyze-commit-entries
+  "Resolves to {:snapshot :notices} for the entries of `commit` the cloud
+  reads."
+  [analyzer configuration commit {:keys [kept shown analyzed]}]
+  (task/then
+   (tree-sitter/parser-for (:bundle-directory analyzer) (map :path analyzed))
+   (fn [{:keys [parse error]}]
+     (task/then (commit-facts analyzer (measuring-options configuration) analyzed parse)
+                (fn [facts-list]
+                  {:snapshot (commit-snapshot analyzer configuration commit
+                                              (wanted-facts configuration (marked-ignored facts-list (map :path shown))))
+                   :notices (filterv some? [(limit-notice (- (count kept) (count analyzed)))
+                                            (parser-notice error)])})))))
 
 (defn analyze-commit
   "Resolves to {:snapshot :notices} for the files of `commit`, a map from
   the history with :sha, :subject, and :time."
-  [analyzer configuration {:keys [sha subject time]}]
+  [analyzer configuration {:keys [sha] :as commit}]
   (if-let [remembered (remembered-snapshot analyzer sha)]
     (task/resolved {:snapshot remembered :notices []})
-    (let [{:keys [git-executable root-directory]} analyzer
-          own? (own-path-predicate configuration)
-          shown? (ignored/shown-predicate (shown-paths configuration))]
-      (task/then
-       (git/tree-files git-executable root-directory sha)
-       (fn [entries]
-         (let [own-entries (filterv #(own? (:path %)) entries)
-               shown-entries (filterv #(and (not (own? (:path %))) (shown? (:path %))) entries)
-               kept-entries (into own-entries shown-entries)
-               analyzed-entries (vec (take file-limit kept-entries))]
-           (task/then
-            (parser-for analyzer (map :path analyzed-entries))
-            (fn [{:keys [parse error]}]
-              (task/then (commit-facts analyzer (measuring-options configuration) analyzed-entries parse)
-                         (fn [facts-list]
-                           (let [kept-facts (wanted-facts configuration (marked-ignored facts-list (map :path shown-entries)))]
-                             {:snapshot (remember-snapshot! analyzer
-                                                            (snapshot/build-snapshot kept-facts
-                                                                                     {:id sha
-                                                                                      :label subject
-                                                                                      :time time
-                                                                                      :weights (:weights configuration)
-                                                                                      :include-paths (:include-paths configuration)}))
-                              :notices (filterv some? [(limit-notice (- (count kept-entries) (count analyzed-entries)))
-                                                       (parser-notice error)])})))))))))))
+    (task/then (git/tree-files (:git-executable analyzer) (:root-directory analyzer) sha)
+               #(analyze-commit-entries analyzer configuration commit (commit-entries configuration %)))))
+
+(defn- repository-ignored-entries
+  "Resolves to what git and the cloud file leave out of a repository's
+  working tree."
+  [{:keys [git-executable root-directory]} cloud-rules read?]
+  (task/then (task/all [(git/ignored-files git-executable root-directory)
+                        (git/working-tree-files git-executable root-directory)])
+             (fn [[git-ignored files]]
+               (ignored/entries {:git-ignored git-ignored
+                                 :files files
+                                 :cloud-ignored? #(ignore/ignored? cloud-rules %)
+                                 :cloud-folder-ignored? #(ignore/directory-ignored? cloud-rules %)
+                                 :read? read?}))))
+
+(defn- folder-ignored-entries
+  "Resolves to what each .gitignore and the cloud file leave out of a
+  folder outside git. CodeCloud applies the rules itself there, so
+  whatever they leave out, CodeCloud left out."
+  [{:keys [root-directory]} cloud-rules read?]
+  (task/then (files/walk-tree root-directory cloud-rules)
+             (fn [{:keys [files ignored-folders ignored-files]}]
+               (mapv #(assoc % :reason (if (= :git (:reason %)) :cloud (:reason %)))
+                     (ignored/entries {:git-ignored (into ignored-folders ignored-files)
+                                       :files files
+                                       :cloud-ignored? (constantly false)
+                                       :cloud-folder-ignored? (constantly false)
+                                       :read? read?})))))
+
+(defn- top-ignored-entries
+  "Resolves to what the cloud leaves out of its own folder, read through
+  git in a repository and walked otherwise."
+  [analyzer configuration]
+  (let [cloud-rules (configured-rule-sets configuration)
+        read? (config/source-path-predicate configuration)]
+    (task/then (repository-root analyzer)
+               (fn [repository-root-path]
+                 (if repository-root-path
+                   (repository-ignored-entries analyzer cloud-rules read?)
+                   (folder-ignored-entries analyzer cloud-rules read?))))))
 
 (defn ignored-entries
   "Resolves to {:entries :more} for what the cloud leaves out inside
-  `folder`, a path ending in a slash, or \"\" for the cloud's folder, at
-  most a few hundred entries {:path :folder? :reason} and how many more
-  there were. Entries inside a folder left out carry no reason of their
-  own."
+  `folder`, ending in a slash, or \"\" for the cloud's folder: up to a few
+  hundred {:path :folder? :reason} and how many more there were."
   [analyzer configuration folder]
-  (let [{:keys [git-executable root-directory]} analyzer
-        most-listed 400]
+  (let [most-listed 400
+        listed #(ignored/limited % most-listed)]
     (cond
       (not (ignored/valid-path? folder)) (task/resolved {:entries [] :more 0})
 
       (ignored/folder-path? folder)
-      (task/then (files/folder-children root-directory (subs folder 0 (dec (count folder))))
-                 (fn [children] (ignored/limited (ignored/child-entries folder children) most-listed)))
+      (task/then (files/folder-children (:root-directory analyzer) (subs folder 0 (dec (count folder))))
+                 #(listed (ignored/child-entries folder %)))
 
       (not= "" folder) (task/resolved {:entries [] :more 0})
 
-      :else
-      (let [cloud-rules (configured-rule-sets configuration)
-            read? (config/source-path-predicate configuration)]
-        (task/then
-         (repository-root analyzer)
-         (fn [repository-root-path]
-           (if repository-root-path
-             (task/then (task/all [(git/ignored-files git-executable root-directory)
-                                   (git/working-tree-files git-executable root-directory)])
-                        (fn [[git-ignored files]]
-                          (ignored/limited (ignored/entries {:git-ignored git-ignored
-                                                             :files files
-                                                             :cloud-ignored? #(ignore/ignored? cloud-rules %)
-                                                             :cloud-folder-ignored? #(ignore/directory-ignored? cloud-rules %)
-                                                             :read? read?})
-                                           most-listed)))
-             ;; Outside git, CodeCloud applies each .gitignore itself, so
-             ;; whatever the rules leave out, CodeCloud left out.
-             (task/then (files/walk-tree root-directory cloud-rules)
-                        (fn [{:keys [files ignored-folders ignored-files]}]
-                          (ignored/limited (mapv #(assoc % :reason (if (= :git (:reason %)) :cloud (:reason %)))
-                                                 (ignored/entries {:git-ignored (into ignored-folders ignored-files)
-                                                                   :files files
-                                                                   :cloud-ignored? (constantly false)
-                                                                   :cloud-folder-ignored? (constantly false)
-                                                                   :read? read?}))
-                                           most-listed))))))))))
+      :else (task/then (top-ignored-entries analyzer configuration) listed))))
 
 (defn history
   "Resolves to recent commits that changed source files, newest first, or
@@ -439,7 +510,7 @@
         measuring (measuring-options configuration)
         file-entries (get-in snapshot-value [:namespaces namespace-id :files])]
     (task/then
-     (parser-for analyzer (map :path file-entries))
+     (tree-sitter/parser-for (:bundle-directory analyzer) (map :path file-entries))
      (fn [{:keys [parse]}]
        (let [remember! (if (= working-tree (:id snapshot-value))
                          (fn [cache-key facts] (swap! (:working-facts analyzer) assoc cache-key facts))

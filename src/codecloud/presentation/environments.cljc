@@ -1,10 +1,7 @@
 (ns codecloud.presentation.environments
-  "The spaces the cloud floats in. An environment names the backdrop drawn
-  behind the cloud, the light deciding whether pages take their day or
-  night look, how folders gather, and how many frames a second the view
-  draws. The built-in environments come first, then the spaces a person
-  describes in the codecloud.spaces setting, each a room or an endless
-  maze of rooms with walls, floor, and ceiling of its own."
+  "The spaces the cloud floats in, each naming a backdrop, a light deciding
+  day or night looks, how folders gather, and a frame rate. Rooms and mazes
+  from the codecloud.spaces setting follow the built-in ones."
   (:require [clojure.string :as string]
             [codecloud.presentation.color :as color]))
 
@@ -160,10 +157,9 @@
   (some-> (hex-rgb text) color/rgb->hex))
 
 (def ^:private simple-look
-  "The gradient and light of Simple in the color `color-hex` names, the
-  color overhead brightening toward the horizon, with pages in their day
-  look on a light color and their night look on a dark one, or nil when
-  it names none. Kept per color, since every frame asks."
+  "The gradient and light of Simple in the color `color-hex` names, pages in
+  their day look on light colors and night look on dark, or nil without a
+  color. Kept per color, since every frame asks."
   (memoize
    (fn [color-hex]
      (when-let [rgb (hex-rgb color-hex)]

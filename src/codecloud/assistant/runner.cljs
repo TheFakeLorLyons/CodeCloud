@@ -1,9 +1,7 @@
 (ns codecloud.assistant.runner
-  "CodeCloud's assistant at work, asking a provider for its models and its
-  replies, streamed over HTTP, and running a question through the model
-  and the hub's tools until the model answers. Nothing here knows VS
-  Code; codecloud.vscode.assistant-host supplies the provider, the key, and
-  the hub."
+  "CodeCloud's assistant at work, streaming a provider's models and replies
+  over HTTP and running a question through the model and the hub's tools.
+  codecloud.vscode.assistant-host supplies the provider, key, and hub."
   (:require [codecloud.assistant.conversation :as conversation]
             [codecloud.assistant.providers :as providers]
             [codecloud.io.task :as task]))
@@ -49,10 +47,10 @@
         decoder (js/TextDecoder. "utf-8")]
     (letfn [(step []
               (task/then (.read reader)
-                         (fn [^js chunk]
-                           (if (.-done chunk)
+                         (fn [^js received]
+                           (if (.-done received)
                              (on-text (.decode decoder))
-                             (do (on-text (.decode decoder (.-value chunk) #js {:stream true}))
+                             (do (on-text (.decode decoder (.-value received) #js {:stream true}))
                                  (step))))))]
       (step))))
 
@@ -104,18 +102,18 @@
                    id))]
     (letfn [(run-calls! [calls]
               (task/then
-               (reduce (fn [so-far {:keys [id name input] :as call}]
+               (reduce (fn [so-far {:keys [id input] tool-name :name :as call}]
                          (task/then so-far
                                     (fn [results]
                                       (if (stopped?)
-                                        (conj results {:id id :name name :text "The person stopped the question before this ran." :error? true})
-                                        (let [entry-id (begin! conversation/tool-begun call (get titles name))]
-                                          (-> (run-tool! name input)
+                                        (conj results {:id id :name tool-name :text "The person stopped the question before this ran." :error? true})
+                                        (let [entry-id (begin! conversation/tool-begun call (get titles tool-name))]
+                                          (-> (run-tool! tool-name input)
                                               (task/then (fn [result] {:text (result-text result) :error? (true? (get result "isError"))}))
                                               (task/recover (fn [^js error] {:text (str "The tool failed: " (.-message error)) :error? true}))
                                               (task/then (fn [{:keys [text error?] :as outcome}]
                                                            (revise! conversation/tool-ended entry-id outcome)
-                                                           (conj results {:id id :name name :text (conversation/clipped-result text)
+                                                           (conj results {:id id :name tool-name :text (conversation/clipped-result text)
                                                                           :error? error?})))))))))
                        (task/resolved [])
                        calls)

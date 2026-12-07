@@ -5,8 +5,8 @@
   (:require [clojure.string :as string]
             [codecloud.languages.scanner :as scanner]
             [codecloud.languages.structure :as structure
-             :refer [body-start brace-nesting bracket-depths first-index form-span head-index items matching-close
-                     measure-span name-like? opening? rules]]))
+             :refer [brace-nesting bracket-depths first-index head-index items matching-close
+                     measured-entries name-like? opening? rules statement-forms]]))
 
 ;; Structure, by braces
 
@@ -120,16 +120,8 @@
         statement-ranges (items tokens depths)
         entries (into [] (mapcat #(script-item-entries tokens depths %)) statement-ranges)]
     {:definitions (mapv #(dissoc % :measure) entries)
-     :top-level-forms (mapv (fn [[start end]]
-                              (let [head (nth tokens (head-index tokens start end))]
-                                (form-span text-lines (:line (nth tokens start)) (:line (nth tokens (dec end)))
-                                           (:text head)
-                                           (some #(when (= (:line %) (:line (nth tokens start))) (:name %)) entries))))
-                            statement-ranges)
-     :measured (for [{:keys [measure line end-line] :as entry} entries
-                     :when measure]
-                 [entry (measure-span (:javascript rules) tokens (:start measure) (:end measure) (:nesting measure)
-                                      measuring line end-line)])}))
+     :top-level-forms (statement-forms tokens text-lines entries #(head-index tokens %1 %2) statement-ranges)
+     :measured (measured-entries (:javascript rules) tokens measuring entries)}))
 
 
 ;; Imports

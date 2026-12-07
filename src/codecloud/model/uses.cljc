@@ -3,6 +3,7 @@
   use it, through the aliases and refers of Clojure files using a Clojure
   namespace, and by name elsewhere, outside strings and comments."
   (:require [clojure.string :as string]
+            [codecloud.languages.catalog :as catalog]
             [codecloud.languages.lexer :as lexer]
             [codecloud.languages.lexicons :as lexicons]
             [codecloud.model.parse :as parse]
@@ -11,15 +12,16 @@
 
 (defn named-places
   "Where a file's `text` names `identifier` outside strings and comments,
-  one-based. In Clojure an alias may qualify the name, as plot/plot."
+  one-based. Where names carry their namespace, as in Clojure, an alias
+  may qualify the name, as plot/plot."
   [language-id text identifier]
   (let [lines (source/split-lines (source/normalize-text text))
         qualified-ending (str "/" identifier)
-        clojure? (= :clojure language-id)
+        qualified-names? (:qualified-names? (catalog/language language-id))
         names-it? (fn [[kind token-text]]
                     (and (= :text kind)
                          (or (= identifier token-text)
-                             (and clojure? (string/ends-with? token-text qualified-ending)))))]
+                             (and qualified-names? (string/ends-with? token-text qualified-ending)))))]
     (into []
           (comp (map-indexed (fn [line-index tokens]
                                (loop [column 0
@@ -39,7 +41,7 @@
   "True for a page that is a Clojure namespace, whose vars other Clojure
   files reach through their requires."
   [page]
-  (and (= :namespace (:kind page)) (= :clojure (:language page :clojure))))
+  (and (= :namespace (:kind page)) (= :clojure (:language page))))
 
 (defn- module-targets
   "The strings the Clojure file at `path` requires any of `page-paths`
@@ -60,7 +62,7 @@
   Clojure reaches vars through aliases and refers; elsewhere a use names
   the definition."
   [{:keys [path language text]} page definition]
-  (let [file-language (or language :clojure)
+  (let [file-language (or language :plain)
         {definition-name :name declared-path :path declared-line :line} definition
         by-name (fn []
                   (cond->> (named-places file-language text definition-name)

@@ -1,9 +1,7 @@
 (ns codecloud.languages.lexicons
-  "Each language's lexicon for codecloud.languages.lexer, by id. Token
-  kinds are :text :comment :string :keyword :number :constant :special
-  :definition :reader :bracket :discard and :space. Reserved words are
-  :special, defined names :definition, builtin types and property names
-  :keyword, and directives, decorators, and sigil variables :reader."
+  "Each language's lexicon for codecloud.languages.lexer, by id: reserved
+  words :special, defined names :definition, builtin types :keyword, and
+  directives, decorators, and sigil variables :reader."
   (:require [clojure.string :as string]))
 
 (defn- word-set [text]
@@ -607,6 +605,9 @@
    :insignificant #{:space}})
 
 (def by-language
+  "Each kind's lexicon. A file type borrows the lexicon of the language its
+  syntax comes from: EDN Clojure's, JSON JavaScript's, and XML and SVG
+  HTML's."
   {:clojure clojure
    :python python
    :javascript javascript
@@ -625,7 +626,11 @@
    :php php
    :lua lua
    :r r
-   :julia julia})
+   :julia julia
+   :edn clojure
+   :json javascript
+   :xml html
+   :svg html})
 
 (defn lexicon-for [language-id]
   (get by-language language-id plain))

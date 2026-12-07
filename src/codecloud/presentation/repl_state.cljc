@@ -1,16 +1,13 @@
 (ns codecloud.presentation.repl-state
-  "The REPL pane's state. The pane holds tabs, each a REPL joined to an
-  nREPL server or to Calva's REPL, or a shell in one of VS Code's
-  terminals, with a log, a history, and requests of its own, and
-  evaluation from the page being edited, the namespace followed from the
-  page last clicked, and its place and size. Functions take the whole
-  view state and return {:state :effects}, as the handlers of
-  codecloud.presentation.ui-state do."
+  "The REPL pane's state: tabs of nREPL or Calva REPLs and shells, each with
+  log, history, and requests, and the pane's geometry. Functions take the
+  whole view state and return {:state :effects}."
   (:require [clojure.string :as string]
             [codecloud.presentation.editing-state :as editing-state]
             [codecloud.presentation.forms-state :as forms-state]
-            [codecloud.presentation.handling :refer [changed send-effect unchanged with-notice]]
-            [codecloud.presentation.page :as page]))
+            [codecloud.presentation.handling :refer [changed quietly send-effect unchanged with-notice]]
+            [codecloud.presentation.page :as page]
+            [codecloud.presentation.windows-state :as windows-state]))
 
 (def initial
   {:open? false
@@ -35,6 +32,33 @@
   "The session of the tab the pane shows, or nil when there is none."
   [state]
   (session state (get-in state [:repl :active])))
+
+(defn- chosen-tab
+  "`tab` when an event names one, else the tab the pane shows."
+  [state tab]
+  (or tab (get-in state [:repl :active])))
+
+(defn tab-label
+  "A tab's few words, what a REPL runs and its port, Calva for a tab
+  joined to Calva's REPL, or a shell's name."
+  [{:keys [kind status message label port via]}]
+  (cond
+    (= :shell kind) (or label "Shell")
+    (= :calva via) (if (= :connecting status) "Calva…" "Calva")
+    :else
+    (case status
+      :connected (if-let [[_ runtime port-text] (some->> message (re-matches #"(\S+).* on port (\d+)"))]
+                   (str runtime " " port-text)
+                   (str "REPL " port))
+      :connecting "REPL…"
+      "REPL")))
+
+(defn tab-title
+  "A tab's tooltip, the connection's whole message or a shell's folder."
+  [{:keys [kind message cwd label]}]
+  (if (= :shell kind)
+    (str (or label "Shell") (when cwd (str " in " cwd)))
+    (or message "REPL")))
 
 ;; The log
 
@@ -153,12 +177,16 @@
      (connect-tab (cond-> (open-pane state) via (assoc-in (conj (session-path tab) :via) via)) tab))))
 
 (defn new-shell-tab
-  "Opens a shell tab in a new VS Code terminal, or in the open terminal
-  `terminal-id` names."
-  [state terminal-id]
-  (let [[state tab] (opened-tab state :shell)]
-    (changed (open-pane state)
-             (send-effect :view/shell-open (cond-> {:tab tab} terminal-id (assoc :terminal terminal-id))))))
+  "Opens a shell tab in a terminal of its own, or in the open terminal
+  `terminal-id` names. With `start-agent?`, the shell starts Claude Code
+  once it is ready."
+  ([state terminal-id] (new-shell-tab state terminal-id false))
+  ([state terminal-id start-agent?]
+   (let [[state tab] (opened-tab state :shell)]
+     (changed (open-pane state)
+              (send-effect :view/shell-open (cond-> {:tab tab}
+                                              terminal-id (assoc :terminal terminal-id)
+                                              start-agent? (assoc :start-agent? true)))))))
 
 (defn toggle-repl
   "Opens or closes the pane. Opening it without a tab opens a REPL tab,
@@ -179,8 +207,8 @@
     (unchanged state)))
 
 (defn- close-tab
-  "Closes tab `tab`, showing its neighbor, and asks the host to let go of
-  its connection or terminal."
+  "Closes tab `tab`, showing its neighbor, takes it out of the grid, and
+  asks the host to let go of its connection or terminal."
   [state tab]
   (if-not (session state tab)
     (unchanged state)
@@ -188,14 +216,59 @@
           remaining (filterv #(not= tab %) tabs)
           position (.indexOf tabs tab)
           neighbor (get remaining (max 0 (dec position)))
-          first-repl (some #(when (= :repl (get-in sessions [% :kind])) %) remaining)]
-      (changed (-> state
-                   (update-in [:repl :sessions] dissoc tab)
-                   (update :repl assoc
-                           :tabs remaining
-                           :active (if (= tab active) neighbor active)
-                           :evaluating (if (= tab evaluating) first-repl evaluating)))
-               (send-effect :view/repl-close {:tab tab})))))
+          first-repl (some #(when (= :repl (get-in sessions [% :kind])) %) remaining)
+          item {:kind :repl :id tab}
+          pinned? (windows-state/pinned? state item)
+          closed (cond-> (-> state
+                             (update-in [:repl :sessions] dissoc tab)
+                             (update :repl assoc
+                                     :tabs remaining
+                                     :active (if (= tab active) neighbor active)
+                                     :evaluating (if (= tab evaluating) first-repl evaluating)))
+                   pinned? (windows-state/forget-item item))]
+      (changed closed
+               (send-effect :view/repl-close {:tab tab})
+               (when pinned? (windows-state/remember-grid closed))))))
+
+(defn- pin-session
+  "Pins tab `tab`'s session to the grid. When the pane showed it, the pane
+  turns to another session the grid does not show, or closes when none
+  is left."
+  [state tab]
+  (if-let [{:keys [kind]} (session state tab)]
+    (let [{pinned :state :keys [effects]} (windows-state/pin state {:kind :repl :id tab :session kind})
+          in-grid (windows-state/shown-session-ids pinned)
+          others (remove #(or (= tab %) (contains? in-grid %)) (get-in pinned [:repl :tabs]))]
+      {:state (cond
+                (not= tab (get-in pinned [:repl :active])) pinned
+                (seq others) (assoc-in pinned [:repl :active] (last others))
+                :else (assoc-in pinned [:repl :open?] false))
+       :effects effects})
+    (unchanged state)))
+
+(defn revived
+  "{:state :effects} with a fresh session for each grid session missing from
+  `live-tabs`, as after VS Code restarts: a shell for a shell, and for a
+  REPL one connecting to the server the project's port file names."
+  [state live-tabs]
+  (let [live (set live-tabs)
+        ended (for [{:keys [tabs]} (get-in state [:grid :cells])
+                    {:keys [kind id] :as item} tabs
+                    :when (and (= :repl kind) (not (contains? live id)) (nil? (session state id)))]
+                item)
+        ;; New tabs take numbers past every tab the grid names, so none
+        ;; takes the id of an ended session still waiting its turn.
+        numbered (update-in state [:repl :tabs-made] #(reduce max % (map (comp tab-number :id) ended)))]
+    (reduce (fn [{revived-state :state :keys [effects]} {session-kind :session :as item}]
+              (let [shell? (= :shell session-kind)
+                    [opened tab] (opened-tab revived-state (if shell? :shell :repl))
+                    replaced (windows-state/replace-item opened item {:kind :repl :id tab :session session-kind})]
+                {:state (cond-> replaced (not shell?) (connecting tab "Looking for an nREPL server…"))
+                 :effects (conj effects (if shell?
+                                          (send-effect :view/shell-open {:tab tab})
+                                          (send-effect :view/repl-connect {:tab tab})))}))
+            {:state numbered :effects []}
+            ended)))
 
 (defn- toggle-menu
   "Opens or closes the menu of new tabs, asking the host for VS Code's
@@ -218,7 +291,7 @@
   host can load the ns form first."
   [state tab text]
   (let [code (string/trim text)
-        {:keys [status ns ns-path via]} (session state tab)
+        {:keys [status ns-path via] namespace-name :ns} (session state tab)
         target (when (and (not= :connected status) (not= :calva via)) (port-target code))]
     (cond
       (string/blank? code) (unchanged state)
@@ -231,10 +304,10 @@
       (let [[state id] (next-request state)]
         (changed (-> state
                      (update-in (conj (session-path tab) :history) remembered-input code)
-                     (assoc-in (conj (session-path tab) :pending id) {:origin :pane :ns ns})
-                     (with-log tab :input (str (prompt ns) code) id))
+                     (assoc-in (conj (session-path tab) :pending id) {:origin :pane :ns namespace-name})
+                     (with-log tab :input (str (prompt namespace-name) code) id))
                  (send-effect :view/repl-eval (cond-> {:tab tab :id id :code code}
-                                                ns (assoc :ns ns)
+                                                namespace-name (assoc :ns namespace-name)
                                                 ns-path (assoc :path ns-path))))))))
 
 (defn- shell-submit
@@ -266,19 +339,20 @@
                  (send-effect :view/shell-run {:tab tab :id id :command command}))))))
 
 (defn submit
-  "Sends what was typed into the tab the pane shows."
-  [state text]
-  (let [tab (get-in state [:repl :active])]
-    (case (:kind (session state tab))
-      :repl (repl-submit state tab text)
-      :shell (shell-submit state tab text)
-      (unchanged state))))
+  "Sends what was typed into tab `tab`, or the tab the pane shows."
+  ([state text] (submit state text nil))
+  ([state text tab]
+   (let [tab (chosen-tab state tab)]
+     (case (:kind (session state tab))
+       :repl (repl-submit state tab text)
+       :shell (shell-submit state tab text)
+       (unchanged state)))))
 
 (defn- interrupt
-  "Stops what the shown tab runs, a REPL's evaluations or a shell's
-  command, as Ctrl+C in a terminal does."
-  [state]
-  (let [tab (get-in state [:repl :active])
+  "Stops what tab `tab`, or the tab the pane shows, runs, a REPL's
+  evaluations or a shell's command, as Ctrl+C in a terminal does."
+  [state & [tab]]
+  (let [tab (chosen-tab state tab)
         {:keys [kind pending]} (session state tab)]
     (cond
       (and (= :repl kind) (seq pending)) (changed state (send-effect :view/repl-interrupt {:tab tab}))
@@ -295,17 +369,32 @@
                         tabs)]
     (apply changed state (map #(send-effect :view/repl-interrupt {:tab %}) running))))
 
-(defn- connect-shown [state]
-  (let [tab (get-in state [:repl :active])]
+(defn- connect-shown
+  "Connects REPL tab `tab`, or the REPL tab the pane shows."
+  [state & [tab]]
+  (let [tab (chosen-tab state tab)]
     (if (= :repl (:kind (session state tab)))
       (connect-tab state tab)
       (unchanged state))))
 
-(defn- disconnect-shown [state]
-  (let [tab (get-in state [:repl :active])]
+(defn- disconnect-shown
+  "Disconnects REPL tab `tab`, or the REPL tab the pane shows."
+  [state & [tab]]
+  (let [tab (chosen-tab state tab)]
     (if (= :repl (:kind (session state tab)))
       (changed state (send-effect :view/repl-disconnect {:tab tab}))
       (unchanged state))))
+
+(defn- clear-log
+  "Empties the log of tab `tab`, or of the tab the pane shows. A terminal
+  clears its own screen."
+  [state & [tab]]
+  (let [tab (chosen-tab state tab)
+        {:keys [terminal?] :as tab-session} (session state tab)]
+    (cond
+      (nil? tab-session) (unchanged state)
+      terminal? (changed state [:clear-terminal tab])
+      :else (unchanged (assoc-in state (conj (session-path tab) :log) [])))))
 
 ;; Following pages
 
@@ -322,10 +411,9 @@
   (if (string/ends-with? (str path) ".cljs") "cljs.user" "user"))
 
 (defn file-code
-  "What loading the Clojure file at `path` sends, its text, preceded on
-  its first line by an ns form for the default namespace when the file
-  names none, so lines keep their numbers. nbb follows an ns form where
-  in-ns would not move it."
+  "What loading the Clojure file at `path` sends: its text, with an ns form
+  for the default namespace on its first line when it names none, keeping
+  line numbers."
   [path text]
   (if (forms-state/namespace-at (forms-state/read-forms (editing-state/text-lines text)) [0 0])
     text
@@ -394,10 +482,9 @@
     (first (visit [[] #{}] namespace-id))))
 
 (defn evaluation
-  "What evaluating `scope` sends from `buffer`, as {:code :start :end
-  :namespace-name}, or a {:notice} saying why nothing can. The scopes
-  follow Calva's commands; those to the caret close the brackets open
-  there."
+  "What evaluating `scope` sends from `buffer`, {:code :start :end
+  :namespace-name}, or a {:notice} saying why not. Scopes follow Calva's
+  commands; those to the caret close the brackets open there."
   [{:keys [lines caret language path] :as buffer} scope]
   (let [read-forms (delay (forms-state/read-forms lines))
         namespace-at (fn [position]
@@ -547,17 +634,18 @@
     (changed state message)))
 
 (defn- load-following
-  "Loads the namespace the pane follows after everything it requires."
-  [state]
-  (let [{:keys [namespace-id ns path]} (get-in state [:repl :following])
-        tab (get-in state [:repl :active])]
+  "Loads the namespace the pane follows after everything it requires,
+  into REPL tab `tab`, or the tab the pane shows."
+  [state & [tab]]
+  (let [{:keys [namespace-id path] namespace-name :ns} (get-in state [:repl :following])
+        tab (chosen-tab state tab)]
     (if (and namespace-id (= :repl (:kind (session state tab))))
       (let [[state id] (next-request state)
             order (load-order (:working-snapshot state) namespace-id)
             paths (if (seq order) order [path])]
         (changed (-> state
-                     (assoc-in (conj (session-path tab) :pending id) {:origin :pane :ns ns})
-                     (with-log tab :input (str (prompt ns) "Loading " ns " and its requires/dependencies") id))
+                     (assoc-in (conj (session-path tab) :pending id) {:origin :pane :ns namespace-name})
+                     (with-log tab :input (str (prompt namespace-name) "Loading " namespace-name " and its requires/dependencies") id))
                  (send-effect :view/repl-load-files {:tab tab :id id :paths paths})))
       (unchanged (with-notice state "Click a Clojure page first, so the REPL knows which namespace to load.")))))
 
@@ -645,21 +733,21 @@
   "The state after one reply to a REPL request, its output logged, a hint
   for a symbol the cloud defines, and its result on its page. A reply to
   the pane's own request moves the tab into its namespace."
-  [state {:keys [tab id input out err value ns note] :as reply}]
+  [state {:keys [tab id input out err value note] namespace-name :ns :as reply}]
   (let [{:keys [origin result-key] request-ns :ns} (get-in state (conj (session-path tab) :pending id))
         words (set (:status reply))
         hint (when err (unresolved-hint state request-ns err))
-        moved? (and (= :pane origin) (not (string/blank? ns)) (not= ns (:ns (session state tab))))]
+        moved? (and (= :pane origin) (not (string/blank? namespace-name)) (not= namespace-name (:ns (session state tab))))]
     (cond-> state
       note (with-log tab :info note id)
-      input (with-log tab :input (str (prompt ns) input) id)
+      input (with-log tab :input (str (prompt namespace-name) input) id)
       out (with-log tab :out out id)
       err (with-log tab :err err id)
       hint (with-log tab :info hint id)
       value (with-log tab :value value id)
       moved? (update-in (session-path tab) assoc
-                        :ns ns
-                        :ns-path (some-> (get-in state [:working-snapshot :namespaces ns]) clojure-file :path))
+                        :ns namespace-name
+                        :ns-path (some-> (get-in state [:working-snapshot :namespaces namespace-name]) clojure-file :path))
       (contains? words "namespace-not-found")
       (with-log tab :err (str "The REPL has not loaded " (or request-ns "that namespace") " yet. Load its file first.") id)
       (contains? words "interrupted") (with-log tab :info "Interrupted." id)
@@ -670,13 +758,14 @@
 (defn take-shell-status
   "The state with a shell tab's terminal status, its label, and its
   working directory, noting each new message in its log."
-  [state {:keys [tab status label cwd message]}]
+  [state {:keys [tab status label cwd message terminal?]}]
   (let [state (ensure-tab state tab :shell)
         previous (:message (session state tab))]
     (cond-> (update-in state (session-path tab) merge
                        (cond-> {:status status :message message}
                          label (assoc :label label)
-                         cwd (assoc :cwd cwd)))
+                         cwd (assoc :cwd cwd)
+                         (some? terminal?) (assoc :terminal? terminal?)))
       (and message (not= message previous)) (with-log tab :info message nil)
       (contains? #{:closed :failed} status) (assoc-in (conj (session-path tab) :pending) {}))))
 
@@ -731,6 +820,8 @@
                      :shell (new-shell-tab state terminal-id)
                      :calva (new-repl-tab state :calva)
                      (new-repl-tab state)))
+   :start-agent (fn [state] (new-shell-tab state nil true))
+   :pin-session pin-session
    :repl-select-tab select-tab
    :repl-close-tab close-tab
    :repl-menu toggle-menu
@@ -739,24 +830,17 @@
    :repl-submit submit
    :repl-interrupt interrupt
    :interrupt-evaluations interrupt-evaluations
-   :repl-clear (fn [state]
-                 (if-let [tab (get-in state [:repl :active])]
-                   (unchanged (assoc-in state (conj (session-path tab) :log) []))
-                   (unchanged state)))
+   :repl-clear clear-log
    :repl-load-following load-following
    :save-repl-geometry save-geometry
    :evaluate evaluate})
 
 (def message-handlers
-  "Each REPL message's handler that changes only the state, by the host
-  message's :type."
-  {:host/repl-status take-repl-status
-   :host/repl-output take-repl-output
-   :host/shell-status take-shell-status
-   :host/shell-output take-shell-output
-   :host/terminals take-terminals})
-
-(def sending-message-handlers
-  "Each REPL message's handler that sends messages of its own, returning
-  {:state :effects}, by the host message's :type."
-  {:host/evaluate take-evaluation})
+  "Each REPL message's handler, by the host message's :type."
+  {:host/repl-status (quietly take-repl-status)
+   :host/repl-output (quietly take-repl-output)
+   :host/shell-status (quietly take-shell-status)
+   :host/shell-output (quietly take-shell-output)
+   :host/terminals (quietly take-terminals)
+   :host/evaluate take-evaluation
+   :host/start-agent (fn [state _message] (new-shell-tab state nil true))})

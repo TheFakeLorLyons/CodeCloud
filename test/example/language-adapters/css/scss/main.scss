@@ -1,0 +1,31 @@
+// The Backrooms' look in SCSS: the plain CSS's palette, levels, and glyphs,
+// generated from maps of themes and glyphs.
+@use "abstracts" as *;
+@use "levels";
+
+.map {
+  display: grid;
+  grid-template-columns: repeat(var(--columns, 17), 1ch);
+  container: map / inline-size;
+  font-family: $map-font;
+}
+
+.cell {
+  @include glyph(var(--floor-glyph), var(--floor));
+
+  &--wall {
+    @include glyph(var(--wall-glyph), var(--wall));
+  }
+
+  @each $name, $glyph in $glyphs {
+    &--#{$name} {
+      @include glyph($glyph...) {
+        @if $name == smiler {
+          text-shadow: 0 0 0.4em currentColor;
+        } @else if $name == player {
+          font-weight: bold;
+        }
+      }
+    }
+  }
+}

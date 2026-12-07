@@ -86,12 +86,15 @@
    ["Double-click" "Fly there"]
    ["Ctrl or Alt drag" "Move a page"]
    ["Click a window" "Use it until the pointer leaves"]
+   ["Ctrl+scroll on a cell" "Zoom that grid cell"]
+   ["Drag a cell's tab" "Move it to another cell"]
    ["/" "Find"]
    ["N" "Code or names"]
    ["A" "Arrange"]
    ["R" "REPL"]
    ["Q" "Assistant"]
    ["G" "Grid"]
+   ["F" "Follow an agent, or stop following"]
    ["[ ]" "Spacing"]
    ["?" "Legend"]])
 

@@ -82,7 +82,7 @@
   [text]
   (try
     {:value (edamame/parse-string text {:readers (fn [_tag] identity)
-                                        :auto-resolve (fn [alias] alias)})}
+                                        :auto-resolve (fn [alias-name] alias-name)})}
     (catch #?(:clj Exception :cljs :default) error
       {:error (or (ex-message error) (str error))})))
 
@@ -108,13 +108,14 @@
   (and (sequential? value) (every? #(or (keyword? %) (symbol? %) (string? %)) value)))
 
 (defn- language-id-of
-  "The catalog id a cloud file names a language by, such as :cpp for
-  \"C++\" or c++, or nil for a name the catalog does not know."
+  "The id a cloud file names a language or file type by, such as :cpp
+  for \"C++\" or c++, or nil for a name neither the catalog nor VS Code
+  knows."
   [language-name]
   (let [spelled (string/lower-case (name language-name))]
     (some (fn [{:keys [id label tag]}]
             (when (some #(= spelled %) [(name id) (string/lower-case label) tag]) id))
-          catalog/languages)))
+          (catalog/known-kinds))))
 
 (defn- entry-name [entry-key]
   (cond
@@ -195,10 +196,9 @@
            (some? (re-matches #"#[0-9a-fA-F]{6}" value)))))
 
 (defn- color-layer
-  "A validated cloud file layer, shading by a measurement or a flag's
-  matches, {:metric :colors [low high]}, or coloring what patterns match,
-  {:patterns :color}, or nil. A flag's metric is [:flag name], and the
-  key sits in the cloud namespace, apart from the built-in layers."
+  "A validated cloud file layer, shading by a measurement or flag, {:metric
+  :colors [low high]}, or coloring pattern matches, {:patterns :color}, or
+  nil. A flag's metric is [:flag name]."
   [layer-key {:keys [label metric flag colors patterns color] :as entry}]
   (let [layer-name (entry-name layer-key)
         layer-label (or label layer-name)
@@ -295,7 +295,7 @@
                             [(str "CodeCloud does not know the language "
                                   (collections/spoken-list (map pr-str unknown))
                                   ". It knows "
-                                  (collections/spoken-list (map (comp str :id) catalog/languages)) ".")])}))}])
+                                  (collections/spoken-list (map (comp str :id) catalog/kinds)) ".")])}))}])
 
 (defn validate
   "Checks a raw configuration map. Returns {:config cleaned :problems
@@ -360,8 +360,8 @@
 
 (defn source-path-predicate
   "Predicate for the paths read by name, which match :extensions when
-  given and else the known languages, narrowed by :languages.
-  Extensionless files and manifests stay candidates."
+  given and else the known kinds, narrowed by :languages. Extensionless
+  files and manifests stay candidates, and lock files stay out."
   [config]
   (let [listed-extensions (some-> (:extensions config) set)
         wanted-languages (some-> (:languages config) set)
@@ -372,6 +372,7 @@
       (let [language (catalog/language-by-name path)]
         (cond
           (contains? manifests/file-names (source/file-name path)) true
+          (contains? catalog/generated-file-names (source/file-name path)) false
           listed-extensions
           (and (contains? listed-extensions (source/file-extension path))
                (language-wanted? language))
@@ -394,12 +395,12 @@
 
 (defn read-extensions
   "The extensions a configuration reads, for history and file watching,
-  which are those it lists or else those of every language it reads."
+  which are those it lists or else those of every kind it reads."
   [config]
   (or (:extensions config)
       (let [wanted (some-> (:languages config) set)]
         (vec (sort (mapcat :extensions (filter #(or (nil? wanted) (contains? wanted (:id %)))
-                                               catalog/languages)))))))
+                                               (catalog/known-kinds))))))))
 
 (defn- view-key-text
   "How a view's name is written as a map key, a keyword when the name

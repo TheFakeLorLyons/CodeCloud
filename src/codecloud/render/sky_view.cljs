@@ -97,15 +97,15 @@
 (defn- next-visit-time
   "When the next visitor crosses, which is soon after the cloud opens and
   every minute or two after that."
-  [time first?]
+  [clock first?]
   (if first?
-    (+ time (random-between 16 32))
-    (+ time (random-between 55 120))))
+    (+ clock (random-between 16 32))
+    (+ clock (random-between 55 120))))
 
 (defn- new-visit
   "A flock or an airplane crossing the view, of `wanted-kind` when given.
   Birds stay home at night unless sent for."
-  [^js camera time night wanted-kind]
+  [^js camera clock night wanted-kind]
   (let [kind (cond
                wanted-kind wanted-kind
                (or (> night 0.5) (< (js/Math.random) 0.45)) :plane
@@ -119,9 +119,9 @@
     {:kind kind
      :start (view-direction camera start-x (- height drift))
      :end (view-direction camera end-x (+ height drift))
-     :started-at time
+     :started-at clock
      :duration duration
-     :ends-at (+ time (* duration (if (= :plane kind) (+ 1 trail-share) 1)))}))
+     :ends-at (+ clock (* duration (if (= :plane kind) (+ 1 trail-share) 1)))}))
 
 (defn- fade
   "Visibility over a crossing's progress, rising over its first stretch
@@ -133,8 +133,8 @@
 (defn- flock-uniforms
   "The flock's position and its heading along the horizon, 1 toward the
   shader's east and -1 toward its west."
-  [{:keys [start end started-at duration]} time night]
-  (let [progress (/ (- time started-at) duration)
+  [{:keys [start end started-at duration]} clock night]
+  (let [progress (/ (- clock started-at) duration)
         center (blend start end progress)
         [center-x _ center-z] center
         [start-x _ start-z] start
@@ -145,10 +145,10 @@
     {:flock-center center
      :flock-heading heading
      :flock-alpha (* (max 0 (fade progress)) (- 1 night))
-     :flap-time (- time started-at)}))
+     :flap-time (- clock started-at)}))
 
-(defn- plane-uniforms [{:keys [start end started-at duration]} time]
-  (let [progress (/ (- time started-at) duration)
+(defn- plane-uniforms [{:keys [start end started-at duration]} clock]
+  (let [progress (/ (- clock started-at) duration)
         head (blend start end (min 1 progress))
         tail (blend start end (max 0 (- progress trail-share)))
         arriving (min 1 (/ progress 0.05))
@@ -160,17 +160,17 @@
 (defn- advance-visitors!
   "Starts and ends visits as time passes, returning the visit under way,
   or nil."
-  [{:keys [visitors]} ^js camera time night motion]
+  [{:keys [visitors]} ^js camera clock night motion]
   (let [{:keys [next-at visit sent-for]} @visitors]
     (cond
       (zero? motion) (do (reset! visitors {:next-at nil :visit nil}) nil)
-      (and visit (>= time (:ends-at visit))) (do (reset! visitors {:next-at (next-visit-time time false) :visit nil})
+      (and visit (>= clock (:ends-at visit))) (do (reset! visitors {:next-at (next-visit-time clock false) :visit nil})
                                                  nil)
       visit visit
-      (or sent-for (and next-at (>= time next-at))) (let [started (new-visit camera time night sent-for)]
+      (or sent-for (and next-at (>= clock next-at))) (let [started (new-visit camera clock night sent-for)]
                                                       (reset! visitors {:next-at nil :visit started})
                                                       started)
-      (nil? next-at) (do (swap! visitors assoc :next-at (next-visit-time time true)) nil)
+      (nil? next-at) (do (swap! visitors assoc :next-at (next-visit-time clock true)) nil)
       :else nil)))
 
 (defn send-for!
@@ -182,15 +182,15 @@
 (defn update-sky!
   "Points the sky at the main camera, sets the hour, and moves any bird or
   airplane crossing it."
-  [{:keys [^js material] :as sky} ^js camera {:keys [time night dusk motion]}]
+  [{:keys [^js material] :as sky} ^js camera {:keys [night dusk motion] clock :time}]
   (let [^js shader-uniforms (.-uniforms material)
-        visit (advance-visitors! sky camera time night motion)
+        visit (advance-visitors! sky camera clock night motion)
         {:keys [flock-center flock-heading flock-alpha flap-time]} (when (= :flock (:kind visit))
-                                                                       (flock-uniforms visit time night))
+                                                                       (flock-uniforms visit clock night))
         {:keys [plane-head plane-tail plane-alpha]} (when (= :plane (:kind visit))
-                                                      (plane-uniforms visit time))]
+                                                      (plane-uniforms visit clock))]
     (uniforms/look-along! shader-uniforms camera)
-    (uniforms/set-float! shader-uniforms "time" time)
+    (uniforms/set-float! shader-uniforms "time" clock)
     (uniforms/set-float! shader-uniforms "night" night)
     (uniforms/set-float! shader-uniforms "dusk" dusk)
     (uniforms/set-vector! shader-uniforms "sunDirection" (sun-direction night))

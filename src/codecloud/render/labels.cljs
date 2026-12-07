@@ -85,8 +85,7 @@
                                (set! (.. element -style -display) ""))
                              (doseq [[class-name present?] classes]
                                (dom/toggle-class! element class-name present?))
-                             (set! (.. element -style -transform)
-                                   (str "translate(" (js/Math.round x) "px," (js/Math.round y) "px)"))
+                             (set! (.. element -style -transform) (dom/translation x y))
                              (assoc assigned label-key {:element element :content content})))
                          {}
                          placed)]

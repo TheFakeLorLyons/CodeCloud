@@ -1,0 +1,156 @@
+{"README.md"
+ {:language :markdown,
+  :files ["README.md"],
+  :parse-error? false,
+  :definitions [],
+  :requires [],
+  :external []},
+ "backrooms/__init__.py"
+ {:language :python,
+  :files ["backrooms/__init__.py"],
+  :parse-error? false,
+  :definitions [["__all__" :value 0] ["__version__" :value 0]],
+  :requires
+  ["backrooms/game.py" "backrooms/level.py" "backrooms/rng.py"],
+  :external []},
+ "backrooms/__main__.py"
+ {:language :python,
+  :files ["backrooms/__main__.py"],
+  :parse-error? false,
+  :definitions [],
+  :requires ["backrooms/cli.py"],
+  :external []},
+ "backrooms/cli.py"
+ {:language :python,
+  :files ["backrooms/cli.py"],
+  :parse-error? false,
+  :definitions
+  [["whole_number" :function 0]
+   ["parser_for" :function 0]
+   ["level_from" :function 0]
+   ["noclip_main" :function 2]
+   ["escape_main" :function 1]],
+  :requires
+  ["backrooms/game.py" "backrooms/level.py" "backrooms/notes.py"],
+  :external ["__future__" "argparse" "sys" "typing"]},
+ "backrooms/entities/__init__.py"
+ {:language :python,
+  :files ["backrooms/entities/__init__.py"],
+  :parse-error? false,
+  :definitions [["__all__" :value 0]],
+  :requires ["backrooms/entities/smiler.py"],
+  :external []},
+ "backrooms/entities/smiler.py"
+ {:language :python,
+  :files ["backrooms/entities/smiler.py"],
+  :parse-error? false,
+  :definitions [["stalk" :function 0]],
+  :requires ["backrooms/maze.py"],
+  :external []},
+ "backrooms/game.py"
+ {:language :python,
+  :files ["backrooms/game.py"],
+  :parse-error? false,
+  :definitions
+  [["Escape" :type 1]
+   ["Escape.__post_init__" :function 0]
+   ["Escape.draw" :function 0]
+   ["Escape.play" :function 0]
+   ["Escape.ending" :function 0]
+   ["MOVES" :value 0]
+   ["WAIT" :value 0]
+   ["WATER_RESTORES" :value 0]],
+  :requires
+  ["backrooms/entities/__init__.py"
+   "backrooms/level.py"
+   "backrooms/maze.py"],
+  :external ["__future__" "collections.abc" "dataclasses"]},
+ "backrooms/level.py"
+ {:language :python,
+  :files ["backrooms/level.py"],
+  :parse-error? false,
+  :definitions
+  [["Theme" :type 0]
+   ["Theme.__init__" :function 0]
+   ["Theme.numbered" :function 0]
+   ["Level" :type 3]
+   ["Level.generate" :function 0]
+   ["Level.banner" :function 0]
+   ["Level.summary" :function 0]
+   ["Level.draw" :function 0]
+   ["GLYPHS" :value 0]],
+  :requires ["backrooms/maze.py" "backrooms/rng.py"],
+  :external ["__future__" "dataclasses" "enum"]},
+ "backrooms/maze.py"
+ {:language :python,
+  :files ["backrooms/maze.py"],
+  :parse-error? false,
+  :definitions
+  [["Side" :type 6]
+   ["Side.opposite" :function 0]
+   ["Step" :type 0]
+   ["Maze" :type 2]
+   ["Maze.__post_init__" :function 0]
+   ["Maze.__len__" :function 0]
+   ["Maze.position" :function 0]
+   ["Maze.neighbor" :function 0]
+   ["Maze.neighbors" :function 0]
+   ["Maze.open" :function 0]
+   ["Maze.through" :function 0]
+   ["Maze.exits" :function 0]
+   ["Maze.distances" :function 0]
+   ["carve" :function 1]
+   ["START" :value 5]
+   ["STEPS" :value 0]],
+  :requires ["backrooms/rng.py"],
+  :external
+  ["__future__" "collections" "dataclasses" "enum" "typing"]},
+ "backrooms/notes.py"
+ {:language :python,
+  :files ["backrooms/notes.py"],
+  :parse-error? false,
+  :definitions
+  [["note" :function 0]
+   ["almond_water" :function 0]
+   ["smilers" :function 0]
+   ["exits" :function 0]
+   ["lamplight" :function 0]
+   ["epilog" :function 1]
+   ["_shelf" :value 0]
+   ["_read" :value 0]],
+  :requires [],
+  :external
+  ["__future__"
+   "collections.abc"
+   "contextlib"
+   "functools"
+   "textwrap"]},
+ "backrooms/rng.py"
+ {:language :python,
+  :files ["backrooms/rng.py"],
+  :parse-error? false,
+  :definitions
+  [["Xorshift32" :type 2]
+   ["Xorshift32.__init__" :function 0]
+   ["Xorshift32.__repr__" :function 0]
+   ["Xorshift32.next" :function 0]
+   ["Xorshift32.below" :function 0]
+   ["Xorshift32.choice" :function 0]
+   ["MASK" :value 0]
+   ["GOLDEN" :value 0]],
+  :requires [],
+  :external ["__future__"]},
+ "escape.py"
+ {:language :python,
+  :files ["escape.py"],
+  :parse-error? false,
+  :definitions [],
+  :requires ["backrooms/cli.py"],
+  :external ["sys"]},
+ "noclip.py"
+ {:language :python,
+  :files ["noclip.py"],
+  :parse-error? false,
+  :definitions [],
+  :requires ["backrooms/cli.py"],
+  :external []}}

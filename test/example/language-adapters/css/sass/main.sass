@@ -1,0 +1,80 @@
+// The Backrooms' look in indented Sass: the same palette, levels, and glyphs,
+// with indentation where SCSS has braces and semicolons.
+@use "sass:map"
+@use "sass:math"
+@use "palette" as p
+
+// A cell's glyph and its color, with room for more declarations.
+@mixin glyph($symbol, $color: p.$ink)
+  &::before
+    content: $symbol
+    color: $color
+    @content
+
+=calm
+  @media (prefers-reduced-motion: reduce)
+    @content
+
+// A cell's font size once the map has shrunk by `$step` steps.
+@function cell-size($step)
+  @return math.div(8 - $step, 8) * 1rem
+
+@property --dread
+  syntax: "<number>"
+  inherits: false
+  initial-value: 0
+
+.map
+  display: grid
+  grid-template-columns: repeat(var(--columns, 17), 1ch)
+  container: map / inline-size
+  font-family: p.$map-font
+
+.level
+  border: 2px solid p.$carpet
+  background: p.$light
+  color: p.$ink
+  animation: flicker 6s steps(1) infinite
+  transition: --dread 2s
+  box-shadow: inset 0 0 calc(var(--dread) * 3rem) #000
+
+  @each $name, $theme in p.$themes
+    &.level--#{$name}
+      --wall: #{map.get($theme, wall)}
+      --floor: #{map.get($theme, floor)}
+      --wall-glyph: "#{map.get($theme, wall-glyph)}"
+      --floor-glyph: "#{map.get($theme, floor-glyph)}"
+
+  &:has(.cell--smiler:hover)
+    --dread: 1
+
+  +calm
+    animation: none
+
+@keyframes flicker
+  92%
+    filter: brightness(1)
+  94%
+    filter: brightness(0.75)
+  96%
+    filter: brightness(0.9)
+
+// Cells shrink a step for every 10rem the map loses.
+@for $step from 1 through 3
+  @container map (width < #{40 - 10 * $step}rem)
+    .cell
+      font-size: cell-size($step)
+
+.cell
+  +glyph(var(--floor-glyph), var(--floor))
+
+  &--wall
+    +glyph(var(--wall-glyph), var(--wall))
+
+  @each $name, $glyph in p.$glyphs
+    &--#{$name}
+      +glyph($glyph...)
+        @if $name == smiler
+          text-shadow: 0 0 0.4em currentColor
+        @else if $name == player
+          font-weight: bold
