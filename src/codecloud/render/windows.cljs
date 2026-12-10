@@ -1,9 +1,10 @@
 (ns codecloud.render.windows
-  "Windows beside the cloud: live elements below the canvas, placed in 3D by
-  CSS3DRenderer and seen through holes the canvas leaves, so pages in front
-  still cover them. In a grid cell a window lies flat over the body."
+  "Windows beside the cloud: live elements in a flat layer below the canvas,
+  seen through holes the canvas leaves, so pages in front still cover them.
+  A window faces the screen, so a translation and a scale place it, which
+  keeps 3D transforms away from the frames it holds. In a grid cell a
+  window lies over the body."
   (:require ["three" :as three]
-            ["three/examples/jsm/renderers/CSS3DRenderer.js" :refer [CSS3DObject CSS3DRenderer]]
             [codecloud.presentation.markdown :as markdown]
             [codecloud.presentation.windows-state :as windows-state]
             [codecloud.presentation.zoom :as zoom]
@@ -57,26 +58,21 @@
   "The layer of windows, its elements put in `container` below `canvas`,
   and the holes the canvas leaves for them in `scene`."
   [^js container ^js scene ^js canvas dispatch]
-  (let [^js css-renderer (CSS3DRenderer.)
-        ^js root (.-domElement css-renderer)
-        layer {:css-renderer css-renderer
-               :css-scene (three/Scene.)
+  (let [^js root (dom/element [:div.window-layer])
+        layer {:root root
                :scene scene
                :canvas canvas
                :dispatch dispatch
                :app (atom nil)
                :windows (atom {})
+               :shown (atom {})
                :active (atom nil)
                :drag (atom nil)
                :homes (atom nil)
                :pending-flight (atom nil)}]
-    (.add (.-classList root) "window-layer")
     (.insertBefore container root canvas)
     (follow-pointer-away! layer)
     layer))
-
-(defn resize! [{:keys [^js css-renderer]} width height]
-  (.setSize css-renderer width height))
 
 ;; Moving a window by its bar
 
@@ -182,27 +178,24 @@
                              (grid/wheel-zoom! (:grid shown-app) index event)))))
                      #js {:passive false}))
 
-(defn- add-window! [{:keys [windows css-scene ^js scene dispatch] :as layer} {:keys [id] :as window}]
+(defn- add-window! [{:keys [windows ^js root ^js scene dispatch] :as layer} {:keys [id] :as window}]
   (let [^js element (window-element dispatch window)
-        ^js window-object (CSS3DObject. element)
         hole (hole-mesh)]
-    ;; The renderer forbids selecting text in its elements, and a window's
-    ;; text should select as a browser's does.
-    (set! (.. element -style -userSelect) "")
     (follow-bar-drags! layer id (dom/find-in element ".window-bar"))
     (follow-cell-zoom! layer id element)
-    (.add ^js css-scene window-object)
+    (.appendChild root element)
     (.add scene hole)
-    (swap! windows assoc id (assoc window :element element :object window-object :hole hole))))
+    (swap! windows assoc id (assoc window :element element :hole hole))))
 
-(defn- remove-window! [{:keys [windows ^js css-scene ^js scene active] :as layer} window-id]
-  (when-let [{:keys [^js object ^js hole ^js element]} (get @windows window-id)]
+(defn- remove-window! [{:keys [windows shown ^js scene active] :as layer} window-id]
+  (when-let [{:keys [^js hole ^js element]} (get @windows window-id)]
     (when (= window-id @active) (deactivate! layer))
     (some-> (dom/find-in element ".window-body") .-pdfDocument .destroy)
-    (.remove css-scene object)
+    (.remove element)
     (.remove scene hole)
     (.dispose ^js (.-material hole))
-    (swap! windows dissoc window-id)))
+    (swap! windows dissoc window-id)
+    (swap! shown dissoc window-id)))
 
 ;; Content
 
@@ -335,44 +328,57 @@
         (reset! homes {:at now :positions computed :for-windows window-keys})
         computed))))
 
-(defn- place-in-cloud!
-  "Stands a window at `position` facing the camera at the reading scale,
-  with its hole behind it in the canvas."
-  [{:keys [^js object ^js hole ^js element kind]} position ^js camera units-per-pixel]
+(defn- place-hole!
+  "Stands a window's hole at `position` facing the camera at the reading
+  scale, so the canvas shows the window wherever nothing nearer is drawn."
+  [{:keys [^js hole kind]} position ^js camera units-per-pixel]
   (let [[width height] (get windows-state/window-sizes kind)
         [x y z] position]
-    (set! (.. element -style -width) (str width "px"))
-    (set! (.. element -style -height) (str height "px"))
-    (.set (.-position object) x y z)
-    (.copy (.-quaternion object) (.-quaternion camera))
-    (.setScalar (.-scale object) units-per-pixel)
     (set! (.-visible hole) true)
     (.set (.-position hole) x y z)
     (.copy (.-quaternion hole) (.-quaternion camera))
     (.set (.-scale hole) (* width units-per-pixel) (* height units-per-pixel) 1)))
 
-(defn- place-in-cell!
-  "Lays a window flat over a grid cell's body, just ahead of the camera,
-  magnified by `zoom`: its page lays out smaller and draws larger. The
-  canvas leaves the body clear, so the window needs no hole."
-  [app {:keys [^js object ^js hole ^js element]} {:keys [left top width height]} zoom]
-  (let [zoom (or zoom 1)
-        {viewport-width :width viewport-height :height} (camera/viewport app)
-        {:keys [^js right ^js up ^js forward]} (camera/basis app)
-        ^js eye (.-position ^js (:camera app))
-        depth 2
-        span (/ 1 (zoom/pixels-per-unit depth navigation/field-of-view viewport-height))
-        across (* span (- (+ left (* 0.5 width)) (* 0.5 viewport-width)))
-        rise (* span (- (* 0.5 viewport-height) (+ top (* 0.5 height))))]
-    (set! (.. element -style -width) (str (/ width zoom) "px"))
-    (set! (.. element -style -height) (str (/ height zoom) "px"))
-    (.set (.-position object)
-          (+ (.-x eye) (* depth (.-x forward)) (* across (.-x right)) (* rise (.-x up)))
-          (+ (.-y eye) (* depth (.-y forward)) (* across (.-y right)) (* rise (.-y up)))
-          (+ (.-z eye) (* depth (.-z forward)) (* across (.-z right)) (* rise (.-z up))))
-    (.copy (.-quaternion object) (.-quaternion ^js (:camera app)))
-    (.setScalar (.-scale object) (* span zoom))
-    (set! (.-visible hole) false)))
+(defn- drawn-scale
+  "CSS pixels on screen for each of a window's own at `depth` from the
+  camera."
+  [app depth]
+  (/ (zoom/pixels-per-unit depth navigation/field-of-view (camera/viewport-height app))
+     (camera/reading-pixels app)))
+
+(defn- frame-in-cloud
+  "Where a window of `kind` floating at `position` shows: the top left
+  corner of its own size in CSS pixels and how much it is scaled, or nil
+  behind the camera. Facing the screen, it projects to an upright
+  rectangle, as its hole does."
+  [app position kind]
+  (let [{:keys [^js forward]} (camera/basis app)
+        depth (camera/depth-along (:camera app) forward position)]
+    (when (pos? depth)
+      (let [[width height] (get windows-state/window-sizes kind)
+            scale (drawn-scale app depth)
+            [center-x center-y] (camera/screen-point app position)]
+        {:left (- center-x (* 0.5 scale width)) :top (- center-y (* 0.5 scale height))
+         :width width :height height :scale scale :depth depth}))))
+
+(defn- frame-in-cell
+  "Where a window over a grid cell's body shows, magnified by the cell's
+  `zoom`: its page lays out smaller and draws larger. The canvas leaves the
+  body clear, so the window needs no hole, and it stays over every window
+  in the cloud."
+  [{:keys [left top width height]} zoom]
+  (let [zoom (or zoom 1)]
+    {:left left :top top :width (/ width zoom) :height (/ height zoom) :scale zoom :depth 0}))
+
+(defn- unshrunk
+  "The frame of a window holding the pointer. One drawn smaller than its
+  own pixels lays its page out at the size it shows instead, since
+  Chromium in VS Code loses the drags of a page under a shrinking
+  transform."
+  [{:keys [width height scale] :as frame}]
+  (if (< scale 1)
+    (assoc frame :width (* scale width) :height (* scale height) :scale 1)
+    frame))
 
 (defn world-size
   "A window's width and height in world units in the cloud."
@@ -414,14 +420,16 @@
             hidden? (and (nil? cell) (:hidden? (windows-state/window-of state window-id)))
             dragged (when (= window-id (:id @drag)) (:moved-to @drag))
             home (get home-of window-id)
-            position (when (and home (not hidden?)) (mapv + home (or dragged offset [0 0 0])))]
+            position (when (and home (not hidden?)) (mapv + home (or dragged offset [0 0 0])))
+            placement (cond
+                        cell {:cell (:body cell) :zoom (:zoom cell)}
+                        position {:position position})]
         (dom/toggle-class! element "is-pinned" (some? cell))
         (dom/toggle-class! element "is-hidden" hidden?)
-        (swap! windows update window-id assoc :position position :pinned? (some? cell))
-        (cond
-          cell (place-in-cell! app entry (:body cell) (:zoom cell))
-          position (place-in-cloud! entry position camera units-per-pixel)
-          :else (set! (.-visible ^js (:hole entry)) false))))
+        (swap! windows update window-id assoc :position position :pinned? (some? cell) :placement placement)
+        (if (and position (nil? cell))
+          (place-hole! entry position camera units-per-pixel)
+          (set! (.-visible ^js (:hole entry)) false))))
     (when-let [window-id @pending-flight]
       (when (or (fly-now! layer app window-id) (not (contains? @windows window-id)))
         (reset! pending-flight nil)))))
@@ -442,7 +450,6 @@
   [{:keys [windows]} app]
   (let [{:keys [^js forward]} (camera/basis app)
         ^js camera (:camera app)
-        {:keys [height]} (camera/viewport app)
         readable-bar-pixels 24
         bar-pixels 40
         label-gap 3]
@@ -450,7 +457,7 @@
           :when (and position (not pinned?))
           :let [depth (camera/depth-along camera forward position)]
           :when (pos? depth)
-          :let [scale (/ (zoom/pixels-per-unit depth navigation/field-of-view height) (camera/reading-pixels app))
+          :let [scale (drawn-scale app depth)
                 [x y] (camera/screen-point app position)
                 half-height (* 0.5 scale (second (get windows-state/window-sizes kind)))]
           :when (< (* scale bar-pixels) readable-bar-pixels)]
@@ -473,5 +480,27 @@
       (when-let [^js found (first (array-seq (.intersectObjects raycaster (into-array (keys hole-ids)) false)))]
         {:kind :window :id (get hole-ids (.-object found)) :distance (.-distance found)}))))
 
-(defn render! [{:keys [^js css-renderer css-scene]} ^js camera]
-  (.render css-renderer css-scene camera))
+(defn render!
+  "Shows each window where it falls with the camera drawn this frame,
+  nearer windows over farther ones, and touches an element's style only
+  when its place changed."
+  [{:keys [windows shown active]} app]
+  (doseq [[window-id {:keys [^js element kind] {:keys [cell zoom position]} :placement}] @windows]
+    (let [frame (cond-> (cond
+                          cell (frame-in-cell cell zoom)
+                          position (frame-in-cloud app position kind))
+                  (= window-id @active) (some-> unshrunk))
+          style (when-let [{:keys [left top width height scale depth]} frame]
+                  [(str width "px") (str height "px")
+                   (str "translate(" left "px, " top "px) scale(" scale ")")
+                   (str (- (js/Math.round depth)))])]
+      (when (not= style (get @shown window-id))
+        (swap! shown assoc window-id style)
+        (let [^js element-style (.-style element)]
+          (if-let [[width height transform stacking] style]
+            (do (set! (.-width element-style) width)
+                (set! (.-height element-style) height)
+                (set! (.-transform element-style) transform)
+                (set! (.-zIndex element-style) stacking)
+                (set! (.-visibility element-style) ""))
+            (set! (.-visibility element-style) "hidden")))))))

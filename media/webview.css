@@ -4518,10 +4518,14 @@ body {
 .window-layer {
   position: absolute;
   inset: 0;
+  overflow: hidden;
   pointer-events: none;
 }
 
 .cloud-window {
+  position: absolute;
+  top: 0;
+  left: 0;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--panel-edge);
@@ -4531,6 +4535,8 @@ body {
   font-size: 14px;
   line-height: 1.45;
   overflow: hidden;
+  transform-origin: 0 0;
+  pointer-events: auto;
 }
 
 .cloud-window.is-active {

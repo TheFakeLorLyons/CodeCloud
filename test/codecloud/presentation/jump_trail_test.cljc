@@ -31,6 +31,21 @@
           (is (= [[plant normalize] [in-normalize plant]] (map (juxt :from :to) (:jumps branched))))
           (is (nil? (jump-trail/forward-place branched))))))))
 
+(deftest go-tos-from-a-view-join-the-trail
+  (let [overview {:camera {:target [0 0 0] :distance 50}}
+        soil {:namespace-id "orchard.soil" :label "soil.clj"}
+        orchard {:folder "src/orchard" :label "src/orchard"}
+        walked (-> jump-trail/initial (jump-trail/jumped overview soil) (jump-trail/jumped soil orchard))]
+    (testing "a view, a page, and a folder chain along one trail"
+      (is (= soil (jump-trail/back-place walked)))
+      (is (= overview (jump-trail/back-place (jump-trail/stepped-back walked))))
+      (is (= orchard (jump-trail/forward-place (jump-trail/stepped-back walked)))))
+    (testing "a go-to to the folder it left joins nothing"
+      (is (= jump-trail/initial (jump-trail/jumped jump-trail/initial orchard (assoc orchard :label "elsewhere")))))
+    (testing "a go-to from a view on a page to that page joins the trail"
+      (let [on-soil {:namespace-id "orchard.soil" :view {:local [0 1 2] :distance 9}}]
+        (is (= [[on-soil soil]] (map (juxt :from :to) (:jumps (jump-trail/jumped jump-trail/initial on-soil soil)))))))))
+
 (deftest jumps-to-where-they-began-stay-off-the-trail
   (is (= jump-trail/initial (jump-trail/jumped jump-trail/initial (assoc normalize :name nil) normalize))))
 

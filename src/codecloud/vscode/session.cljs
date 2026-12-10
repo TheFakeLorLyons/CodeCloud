@@ -250,9 +250,10 @@
       (reset! (:active-session host) nil))))
 
 (defn stop!
-  "Ends a session when its panel closes, with its REPL connections, and
-  lets go of its shells' terminals."
-  [{:keys [state disposables] :as session}]
+  "Ends a session when its panel closes, with its REPL connections, lets
+  go of its shells' terminals, and keeps its conversation with the
+  assistant for the cloud's next tab."
+  [{:keys [host cloud-file chat state disposables] :as session}]
   (swap! state assoc :disposed? true)
   (doseq [[_ timer] (:timers @state)] (js/clearTimeout timer))
   (api/dispose! (:source-watchers @state))
@@ -264,10 +265,19 @@
   (shells/release-all! (repl-messages/shell-context session))
   (window-messages/stop! session)
   (assistant-host/close! (agent-messages/assistant-context session))
+  (swap! (:conversations host) assoc (clouds/comparison-path cloud-file) (assistant-host/conversation-of chat))
   (unregister! session))
 
 (defn- same-path? [first-path second-path]
   (= (clouds/comparison-path first-path) (clouds/comparison-path second-path)))
+
+(defn- take-kept-conversation!
+  "The conversation the cloud's last tab left, taken so no other tab of the
+  cloud shares it."
+  [{:keys [conversations]} cloud-file]
+  (let [cloud-key (clouds/comparison-path cloud-file)
+        [kept] (swap-vals! conversations dissoc cloud-key)]
+    (get kept cloud-key)))
 
 (defn start!
   "Starts a session for a cloud file shown in `panel`, a webview panel VS
@@ -287,7 +297,7 @@
                  :repls (atom {})
                  :calva-tabs (atom {})
                  :shells (shells/create)
-                 :chat (assistant-host/create-chat)
+                 :chat (assistant-host/create-chat (take-kept-conversation! host cloud-file))
                  :disposables (atom [])}
         add! (fn [item] (swap! (:disposables session) conj item))
         settle-milliseconds 300]
@@ -305,9 +315,11 @@
     (add! (tab-messages/follow-tabs! session))
     (doseq [item (shells/watch! (repl-messages/shell-context session))]
       (add! item))
+    (panels/keep-preview-tab! panel document)
     (add! (panels/on-panel-view-state! panel (fn [changed-panel]
                                                (when (panels/panel-active? changed-panel)
-                                                 (reset! (:active-session host) session))
+                                                 (reset! (:active-session host) session)
+                                                 (panels/keep-preview-tab! changed-panel document))
                                                ;; Coming back into view after the cloud opened a
                                                ;; file, the view draws back from that file's page.
                                                (let [visible? (panels/panel-visible? changed-panel)]

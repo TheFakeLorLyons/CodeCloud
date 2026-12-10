@@ -69,6 +69,17 @@
 (defn on-panel-view-state! [^js panel handler]
   (.onDidChangeViewState panel (fn [_] (handler panel))))
 
+(defn keep-preview-tab!
+  "Keeps the tab of the active `panel` showing `document` when it opened as
+  a preview, which the next file opened from the explorer would take."
+  [^js panel ^js document]
+  (let [^js tab (.. api/vscode -window -tabGroups -activeTabGroup -activeTab)
+        ^js input (some-> tab .-input)]
+    (when (and (.-active panel) tab (.-isPreview tab)
+               (instance? (.-TabInputCustom api/vscode) input)
+               (= (.toString (.-uri input)) (.toString (.-uri document))))
+      (api/execute-command "workbench.action.keepEditor"))))
+
 (defn panel-view-column [^js panel]
   (.-viewColumn panel))
 

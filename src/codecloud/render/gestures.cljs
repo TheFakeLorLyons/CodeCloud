@@ -723,6 +723,32 @@
     (.stopPropagation event)
     (dispatch! app [:pick-command-for-page-in-hand])))
 
+(defn departure
+  "The camera's view as a go-to flies it off, for the trail of jumps to
+  return to: kept on the page in the middle of the view, however that page
+  moves after, or else where the camera looks."
+  [app]
+  (let [{:keys [kind id]} (pick app 0 0)
+        view (when (#{:code :namespace} kind) (flights/view-on-page app id))]
+    (if view
+      {:namespace-id id :view view}
+      (flights/camera-place app))))
+
+(defn- whole-cloud-keys?
+  "True for Ctrl+Alt+H, which shows the whole cloud as Home does, for
+  keyboards whose Home key sits under Num Lock."
+  [^js event]
+  (and (= "KeyH" (.-code event)) (.-ctrlKey event) (.-altKey event)
+       (not (.-shiftKey event)) (not (.-metaKey event)) (not (.-repeat event)) (not (typing? event))))
+
+(defn- on-whole-cloud-keys
+  "Takes Ctrl+Alt+H before VS Code sees it."
+  [app ^js event]
+  (when (whole-cloud-keys? event)
+    (.preventDefault event)
+    (.stopPropagation event)
+    (dispatch! app [:frame-all])))
+
 (defn attach!
   "Listens for input on the cloud's canvas and the window."
   [app]
@@ -745,6 +771,7 @@
     (.addEventListener canvas "contextmenu" #(.preventDefault ^js %))
     (.addEventListener js/window "keydown" #(on-page-command-keys app %) true)
     (.addEventListener js/window "keydown" #(on-trail-keys app %) true)
+    (.addEventListener js/window "keydown" #(on-whole-cloud-keys app %) true)
     (.addEventListener js/window "keydown" #(on-find-keys app %) true)
     (doseq [event-type ["mousedown" "mouseup" "auxclick"]]
       (.addEventListener js/window event-type #(on-trail-button app %) true))

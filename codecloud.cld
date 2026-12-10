@@ -7,7 +7,8 @@
          :view ["src/codecloud/presentation/" "src/codecloud/render/"]
          :host ["src/codecloud/io/" "src/codecloud/vscode/" "src/codecloud/cli.cljs"]
          :tests ["test/"]
-         :my_default {:ignore ["/.github/" "/.vscode/" "/grammars/" "/media/" "/script/" "/syntaxes/" "/test/e2e/" "/test/codecloud/"]}}
+         :my_default {:ignore ["/.github/" "/.vscode/" "/grammars/" "/media/" "/script/" "/syntaxes/" "/test/e2e/" "/test/codecloud/"]}
+         :minimal {:ignore ["/.github/" "/.vscode/" "/grammars/" "/media/" "/script/" "/syntaxes/" "/test/e2e/" "/test/codecloud/" "/deps.edn" "/test/README.md" "/test/example/README.md" "/test/example/language-adapters/c/" "/test/example/language-adapters/clojure/" "/test/example/language-adapters/css/" "/test/example/language-adapters/html/" "/test/example/language-adapters/javascript/" "/test/example/language-adapters/python/" "/test/example/language-adapters/shell/" "/test/example/language-adapters/typescript/" "/language-configuration.json" "/CHANGELOG.md"]}}
  :flags {:todo ["TODO" "FIXME" "HACK"]}
  :weights {:functions 1.0
            :references 1.0

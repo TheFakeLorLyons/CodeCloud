@@ -179,7 +179,7 @@
       (run-effect! app effect))))
 
 (defn- run-effect! [app [effect-kind payload]]
-  (when (contains? #{:fly-to :fly-to-line :return-to :frame-all :frame-directory :arrive} effect-kind)
+  (when (contains? #{:fly-to :fly-to-line :return-to :fly-to-view :fly-to-window :frame-all :frame-directory :arrive} effect-kind)
     (placement/presettle! app)
     ;; A flight takes the camera as the viewer's own moves do, so a
     ;; refit asked for before it never pulls the camera away after.
@@ -203,6 +203,8 @@
     ;; Back or forward along the jumps, framed as the jump itself framed
     ;; its definition.
     :return-to (flights/return-to! app payload 0.85 1.1)
+    :fly-to-view (flights/fly-to-view! app payload 1.1)
+    :note-departure (dispatch! app [:departed {:from (gestures/departure app) :to payload}])
     :reveal-line (flights/reveal-line! app payload)
     :focus-find (hud/focus-find! (:hud app) payload)
     :focus-editor (typing/focus! (:input app))
@@ -549,7 +551,7 @@
     (.render renderer backdrop-scene backdrop-camera)
     (.render renderer (:scene app) (:camera app))
     (grid/render-cells! app)
-    (windows/render! (:windows app) (:camera app))))
+    (windows/render! (:windows app) app)))
 
 (defn- draw-frame! [app now]
   (let [clock (advance-clock! app now)]
@@ -669,7 +671,6 @@
         sharpest-pixel-ratio 2]
     (.setPixelRatio ^js (:renderer app) (min sharpest-pixel-ratio (or js/window.devicePixelRatio 1)))
     (.setSize ^js (:renderer app) width height false)
-    (windows/resize! (:windows app) width height)
     (set! (.-aspect camera) (/ width height))
     (.updateProjectionMatrix camera)
     (swap! (:frame app) assoc :viewport {:width width :height height})))

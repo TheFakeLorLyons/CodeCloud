@@ -80,8 +80,9 @@
                        (dom/toggle-class! button "is-hidden" (nil? place))
                        (when place
                          (dom/set-text! (dom/find-in button ".trail-name")
-                                        (or (:name place) (str (source/file-name (:path place)) ":" (:line place))))
-                         (.setAttribute button "title" (str words " " (place-description place) " (" alt-name "+" arrow-name ")")))))]
+                                        (or (:label place) (:name place) (str (source/file-name (:path place)) ":" (:line place))))
+                         (.setAttribute button "title" (str words " " (or (:description place) (place-description place))
+                                                            " (" alt-name "+" arrow-name ")")))))]
     (dom/toggle-class! (dom/find-in root ".jump-trail") "is-open" (boolean (or back forward)))
     (show-step! ".trail-back" back "Back to" "Left")
     (show-step! ".trail-forward" forward "Forward to" "Right")))

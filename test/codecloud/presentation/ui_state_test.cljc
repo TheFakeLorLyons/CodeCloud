@@ -862,6 +862,39 @@
         (is (not-any? #(= :return-to (first %)) stepped-effects))
         (is (= 0 (get-in stepped [:jump-trail :at])))))))
 
+(deftest views-pane-go-tos-join-the-trail
+  (let [loaded (:state (run-events [[:host {:type :host/snapshot :snapshot trail-snapshot}]]))
+        util-place {:namespace-id "orchard.util" :label "util.clj" :description "util.clj"}
+        view {:target [1 2 3] :distance 40}
+        {gone-effects :effects} (ui-state/handle loaded [:go-to-page "orchard.util"])
+        joined (:state (ui-state/handle loaded [:departed {:from {:camera view} :to util-place}]))
+        {back :state back-effects :effects} (ui-state/handle joined [:go-back])]
+    (testing "a file the Views pane goes to notes the camera's view before it flies"
+      (is (= [:note-departure util-place] (first gone-effects)))
+      (is (some #{[:fly-to "orchard.util"]} gone-effects)))
+    (testing "the view noted and the file join the trail"
+      (is (= [{:from {:camera view :label "Earlier view" :description "the earlier view"} :to util-place}]
+             (get-in joined [:jump-trail :jumps]))))
+    (testing "a step back flies to the view the go-to left"
+      (is (some #{[:fly-to-view view]} back-effects))
+      (is (= 0 (get-in back [:jump-trail :at]))))
+    (testing "a step forward flies to the file again, noting no new departure"
+      (let [forward-effects (:effects (ui-state/handle back [:go-forward]))]
+        (is (some #{[:fly-to "orchard.util"]} forward-effects))
+        (is (not-any? #(= :note-departure (first %)) forward-effects))))
+    (testing "a view left on a page is named for its file and returned to on that page"
+      (let [on-page {:namespace-id "orchard.core" :view {:local [0 0] :distance 30}}
+            from-page (:state (ui-state/handle loaded [:departed {:from on-page :to util-place}]))
+            left (assoc on-page :label "core.clj" :description "core.clj")]
+        (is (= left (get-in from-page [:jump-trail :jumps 0 :from])))
+        (is (some #{[:return-to left]} (:effects (ui-state/handle from-page [:go-back]))))))
+    (testing "a folder gone to joins the trail and frames again going forward"
+      (let [folder-place (second (first (:effects (ui-state/handle loaded [:go-to-folder "src/orchard"]))))
+            folder-joined (:state (ui-state/handle loaded [:departed {:from {:camera view} :to folder-place}]))
+            stepped-back (:state (ui-state/handle folder-joined [:go-back]))]
+        (is (= {:folder "src/orchard" :label "src/orchard" :description "the folder src/orchard"} folder-place))
+        (is (some #{[:frame-directory "src/orchard"]} (:effects (ui-state/handle stepped-back [:go-forward]))))))))
+
 (deftest featured-commands-run-in-a-folder
   (let [featured {:title "Start a REPL" :command "calva.jackIn" :args {:root ["${folder}"]}}
         {:keys [effects]} (ui-state/handle ui-state/initial-state [:run-folder-command featured "src/app"])]

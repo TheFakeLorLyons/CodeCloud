@@ -54,6 +54,9 @@
      :agent-summary (atom {:serving? false :url nil :agents [] :problem nil})
      :presence-summary (atom {:agents [] :pins []})
      :assistant-settings (assistant-host/create (.-globalState context))
+     ;; Each cloud's conversation with the assistant as its last tab left it,
+     ;; by cloud file, kept while VS Code runs.
+     :conversations (atom {})
      :agent-edits (agent-edits/create)
      :carets (atom {:latest nil :by-file {}})
      :background (cloud-context/create)

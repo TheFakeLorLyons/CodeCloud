@@ -2,6 +2,7 @@
   "Reads and gestures that work alike on the harness page and on the frame
   of VS Code's webview."
   (:require [clojure.string :as string]
+            [codecloud.e2e.wait :as wait]
             [promesa.core :as p]))
 
 (defn evaluate
@@ -51,6 +52,38 @@
 
 (defn center [{:keys [x y width height]}]
   [(+ x (/ width 2)) (+ y (/ height 2))])
+
+(defn laid-out-width
+  "Resolves to the width `frame`'s page lays out at once it comes within two
+  pixels of `width`, as a held window's page does a frame after the click,
+  or to its width after three seconds."
+  [frame width]
+  (let [;; Chromium drops a wheel turned while a frame's new size is still
+        ;; reaching its drawing, which takes well under this.
+        settle-milliseconds 300]
+    (p/let [settled (wait/until #(p/let [laid-out (evaluate frame "() => innerWidth")]
+                                   (when (< (js/Math.abs (- laid-out width)) 2) laid-out))
+                                3000)
+            _ (p/delay settle-milliseconds)]
+      (or settled (evaluate frame "() => innerWidth")))))
+
+(defn scroll-and-select!
+  "Turns the wheel over the middle of `area` on `page`, then drags across
+  it, resolving to how far `frame`, the page shown there, scrolled and the
+  text the drag selected in it."
+  [page frame {:keys [x y width height] :as area}]
+  (let [^js mouse (.-mouse page)
+        [middle-x middle-y] (center area)]
+    (p/let [_ (evaluate frame "() => { scrollTo(0, 0); getSelection().removeAllRanges(); }")
+            _ (.move mouse middle-x middle-y)
+            _ (.wheel mouse 0 300)
+            scrolled (wait/until #(p/let [top (evaluate frame "() => scrollY")] (when (pos? top) top)) 3000)
+            _ (.move mouse (+ x (* 0.2 width)) (+ y (* 0.3 height)))
+            _ (.down mouse)
+            _ (.move mouse (+ x (* 0.8 width)) (+ y (* 0.6 height)) #js {:steps 8})
+            _ (.up mouse)
+            selected (evaluate frame "() => String(getSelection())")]
+      {:scrolled scrolled :selected selected})))
 
 (defn click!
   ([frame selector] (.click (.first (.locator frame selector))))

@@ -1,9 +1,13 @@
 (ns harness-windows
-  (:require [clojure.string :as string]
+  (:require ["path" :as path]
+            [clojure.string :as string]
             [codecloud.e2e.browser :as browser]
             [codecloud.e2e.check :as check :refer [check!]]
             [codecloud.e2e.dom :as dom]
             [codecloud.e2e.harness :as harness]
+            [codecloud.e2e.job :as job]
+            [codecloud.e2e.process :as process]
+            [codecloud.e2e.static-server :as static-server]
             [codecloud.e2e.wait :as wait]
             [promesa.core :as p]))
 
@@ -31,6 +35,29 @@
     (check! "a Markdown file opens in a window" (some? markdown) markdown)
     (check! "the window renders the Markdown" (and (some? rendered) (pos? bold)) {:heading rendered :bold bold})
     (check! "the window's bar names the file" (some #(string/includes? % "guide.md") title) title)))
+
+(defn- flight-kept
+  "Asks for a refit, as a change of arrangement does, then flies to the
+  Markdown window before the refit comes due, which once pulled the camera
+  back to the whole cloud."
+  [page]
+  (p/let [{window-id :id} (window-of page :markdown)
+          body-selector (str ".cloud-window[data-window=\"" window-id "\"] .window-body")
+          _ (harness/dispatch! page [:frame-all])
+          _ (harness/still! page)
+          among-all (dom/box page body-selector)
+          _ (harness/dispatch! page [:set-header-mode :alone])
+          _ (harness/dispatch! page [:fly-to-window window-id])
+          ;; A refit comes due 700 ms after it is asked for.
+          _ (wait/pause 1500)
+          _ (harness/still! page)
+          flown (dom/box page body-selector)
+          _ (harness/dispatch! page [:set-header-mode :beside])
+          _ (wait/pause 1500)
+          _ (harness/still! page)]
+    (check! "a flight to a window keeps the camera when a refit asked for before it comes due"
+            (> (:width flown) (* 2 (:width among-all)))
+            {:among-all (:width among-all) :flown (:width flown)})))
 
 (defn- pdf [page]
   (p/let [_ (harness/deliver! page {:type :host/open-window :kind :pdf :source "harvest.pdf"})
@@ -61,6 +88,49 @@
           _ (.press (.locator page ".windows-menu .windows-address-form input") "Enter")
           web (wait/until #(window-of page :web) 5000)]
     (check! "a port alone stands for a page on localhost" (= "http://localhost:1971/status" (:source web)) (:source web))))
+
+(defn- held-page
+  "Shows a long page from another site, then checks that the wheel and a
+  drag reach it once its window holds the pointer, in the cloud and in a
+  grid cell, and that a held window lays its page out at the size it
+  shows."
+  [page]
+  (p/let [port (process/free-port)
+          {:keys [server]} (static-server/start! (path/join (job/root) "test-resources" "windows") port)
+          _ (check/on-finish! #(.close server))
+          _ (harness/dispatch! page [:toggle-windows-menu])
+          _ (harness/state-becomes! page [:windows-menu-open?] true?)
+          _ (.fill (.locator page ".windows-menu .windows-address-form input") (str port "/long.html"))
+          _ (.press (.locator page ".windows-menu .windows-address-form input") "Enter")
+          {window-id :id} (wait/until #(p/let [found (harness/state-at page [:windows])]
+                                         (some (fn [window] (when (string/includes? (str (:source window)) "long.html") window)) found))
+                                      5000)
+          frame (wait/until #(some (fn [frame] (when (string/includes? (.url frame) "/long.html") frame)) (vec (.frames page))) 10000)
+          _ (wait/until #(p/let [rows (dom/evaluate frame "() => document.querySelectorAll('p').length")] (pos? rows)) 10000)
+          _ (harness/dispatch! page [:fly-to-window window-id])
+          _ (harness/still! page)
+          window-selector (str ".cloud-window[data-window=\"" window-id "\"]")
+          body (dom/box page (str window-selector " .window-body"))
+          [x y] (dom/center body)
+          _ (.click (.-mouse page) x y)
+          held (wait/until #(dom/has-class? page window-selector "is-active") 2000)
+          laid-out (dom/laid-out-width frame (:width body))
+          in-cloud (dom/scroll-and-select! page frame body)
+          _ (harness/dispatch! page [:pin {:kind :window :id window-id}])
+          cell (wait/until #(dom/box page ".hud-grid .grid-cell .grid-cell-body") 5000)
+          [cell-x cell-y] (dom/center cell)
+          ;; A pointer moving over a cell's window hands it the pointer.
+          _ (.move (.-mouse page) 4 cell-y)
+          _ (.move (.-mouse page) cell-x cell-y #js {:steps 4})
+          in-cell (dom/scroll-and-select! page frame cell)
+          _ (harness/dispatch! page [:unpin {:kind :window :id window-id}])
+          _ (harness/dispatch! page [:close-window window-id])]
+    (check! "a click on a page's window hands it the pointer" held)
+    (check! "a held window lays its page out at the size it shows" (< (js/Math.abs (- laid-out (:width body))) 2)
+            {:laid-out laid-out :shown (:width body)})
+    (check! "the wheel scrolls a page from another site in its window" (some? (:scrolled in-cloud)) in-cloud)
+    (check! "a drag selects the page's text" (seq (:selected in-cloud)) in-cloud)
+    (check! "the wheel and a drag reach the page in a grid cell too" (and (:scrolled in-cell) (seq (:selected in-cell))) in-cell)))
 
 (defn- hiding [page]
   (p/let [{markdown-id :id} (window-of page :markdown)
@@ -102,9 +172,11 @@
            page (harness/open! chromium {:data "orchard" :sky "night"})
            _ (harness/still! page)]
      (p/do (menu page)
+           (flight-kept page)
            (pdf page)
            (html page)
            (port-alone page)
+           (held-page page)
            (hiding page)
            (pinning page)
            (closing page)

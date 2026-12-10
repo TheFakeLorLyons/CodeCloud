@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.5, pre-alpha
+
+### 0.4.5
+
+BUGFIXES: 
+- Windows could fail to activate given a disparity between their layer, and
+  the codecloud frame if the VSCode zoom level became too much larger (>150%)
+- Views 'go-tos' (when you ctrl+click a file or folder to view it) now jump
+  back and forth with the forward and back mouse buttons.
+- Ctrl+Alt+H shows the whole cloud, as Home does.
+- Fixed an issue where agent conversations were lost if the cloud needed
+  to be reloaded.
+- Previews keep their tab until VS Code closes.
+- Tests cover each, with a stand-in OpenAI-compatible model in the
+  vscode-basics job.  
+Impl details:
+- `test-resources/windows/long.html` gives the windows a page long enough to scroll. The `harness-windows` job checks that a click hands a window the pointer, that a held window lays its page out at the size it shows, that the wheel and a drag reach a page from another site in the cloud and in a grid cell, and that a flight to a window keeps the camera when a refit asked for before it comes due. The `vscode-windows` job opens a second VS Code drawn at 150%, through `codecloud.e2e.vscode`'s new `:scale`, and checks that a held window lays its page out at the size it shows and that the wheel and a drag reach its page, checks that fail without the change. Both jobs open the page through the cloud's address field, and `codecloud.e2e.dom` turns the wheel and drags for them.
+- A file or folder jumped to via the Views Pane (using Ctrl+click or **Go to it in the cloud**), joins the trail of jumps as ctrl+clicking a definition does. Alt+Left or the mouse's back button returns to the view it left, and Alt+Right or the forward button goes to it again. Leaving a view on a page returns measured from that page, so it holds when the layout moves after the go-to, and a view left elsewhere returns as the camera stood.
+- Unit tests cover the Views pane's jumps along the navigation trail and the steps back and forward from them. The `harness-panes` job checks that each file and folder gone to joins the trail and that the steps return to the views they left, and the `harness-cloud` job checks Ctrl+Alt+H. The `vscode-basics` job serves a stand-in OpenAI-compatible model, chooses it through the pickers, and checks that the conversation outlasts its cloud's tab and that a cloud opened from the explorer keeps its tab when another file opens after it, checks that fail without the changes. `codecloud.e2e.vscode` puts the text for the palette, quick open, and going to a line into the quick input's field directly, as its new `answer-input!` does for an input box, since keys typed at the window work the cloud's shortcuts whenever its webview takes the focus back, and gains `pick-choice!`, which `run-command!` now uses.
+
 ## 0.4.4, pre-alpha
 
 ### 0.4.4

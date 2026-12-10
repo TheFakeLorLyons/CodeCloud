@@ -82,10 +82,7 @@
 
 (defn- making [editor page frame folder]
   (p/let [_ (dom/click! frame ".new-file-button")
-          _ (vscode/quick-input-asking! page "The file's path within the cloud's folder")
-          _ (.press (.-keyboard page) "Control+a")
-          _ (.type (.-keyboard page) "src/demo/fresh.cljc" #js {:delay 10})
-          _ (.press (.-keyboard page) "Enter")
+          _ (vscode/answer-input! page "The file's path within the cloud's folder" "src/demo/fresh.cljc")
           made (wait/until #(fs/existsSync (path/join folder "src/demo/fresh.cljc")) 15000)
           logged (wait/until #(log-has? editor "Made src/demo/fresh.cljc") 10000)
           _ (wait/pause 3000)]

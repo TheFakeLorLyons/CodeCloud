@@ -93,7 +93,7 @@ A driver is a script under `drivers/` around `check/run!`, plus a row in `codecl
 (harness-job "harness-example" "harness_example.cljs" 30)
 ```
 
-A VS Code driver works the same way through `codecloud.e2e.vscode`, with `launch!`, `enter-cloud!`, `run-command!`, and `cloud-frame` for the webview. `launch!` takes `:extension-paths`, folders of further extensions to load beside CodeCloud, as `vscode-features` loads `fixtures/provider`. To ignore a failure, use `.catch`: on nbb, `p/catch` rethrows an error thrown inside `p/let` or `p/do` when its handler returns nil.
+A VS Code driver works the same way through `codecloud.e2e.vscode`, with `launch!`, `enter-cloud!`, `run-command!`, `answer-input!` for VS Code's input boxes, and `cloud-frame` for the webview. Text for the palette, quick open, and input boxes goes into their field directly, since keys typed at the window work the cloud's shortcuts whenever its webview takes the focus back. `launch!` takes `:extension-paths`, folders of further extensions to load beside CodeCloud, as `vscode-features` loads `fixtures/provider`. To ignore a failure, use `.catch`: on nbb, `p/catch` rethrows an error thrown inside `p/let` or `p/do` when its handler returns nil.
 
 ## Not covered
 

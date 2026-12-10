@@ -27,7 +27,7 @@ Forever free, forever open source, forever opposed to exploitation and oligarchy
 
 | | |
 | --- | --- |
-| Version | 0.4.4, pre-alpha |
+| Version | 0.4.5, pre-alpha |
 | Languages highlighted | 19, and in VS Code every language its extensions color |
 | Languages read in depth* | 9 |
 | Arrangements** | 7 |
@@ -129,7 +129,7 @@ Markdown, EDN, JSON, YAML, TOML, CSV, XML, SVG, Mermaid, and text files join the
 | Drag the gap between grid cells | Resize the cells beside it, each column's rows on their own; double-click it to even them |
 | Ctrl+scroll over a grid cell (Cmd on macOS) | Zoom that cell alone, from half the editor's size to three times it |
 | Ctrl-click or Cmd-click a name | Fly to its definition |
-| Alt+Left and Alt+Right, or the mouse's back and forward buttons | Go back along the jumps to definitions, or forward again |
+| Alt+Left and Alt+Right, or the mouse's back and forward buttons | Go back along the jumps to definitions, files, and folders, or forward again |
 | Hold Ctrl or Cmd over readable code | Light a name gold and preview its definition, or light a bracket's partner, a keyword's form, or a literal's collection |
 | Scroll while a preview shows | Scroll through the previewed file, the preview growing to the window's height first; over a grid cell, the wheel zooms the cell and the preview closes |
 | Click readable code | Edit in place; Esc closes the find, clears results and notices, then stops |
@@ -153,7 +153,7 @@ Markdown, EDN, JSON, YAML, TOML, CSV, XML, SVG, Mermaid, and text files join the
 | `/`, `N`, `A`, `R`, `Q`, `G`, `T`, `C`, `I`, `F`, `?` | Search, names only, arrange panel, REPL, assistant, grid, auto-hide the toolbars, a command for the page in hand, hide the inspector, follow an agent or stop, legend |
 | `[` and `]` | Close the cloud up or open it out |
 | The sky button | Click for the next environment, or rest the pointer on it and pick one from the list |
-| Home | Show the whole cloud |
+| Home, or Ctrl+Alt+H | Show the whole cloud |
 | Left and right arrows, Space | Step through history, play it |
 | Ctrl+- and Ctrl+= (Cmd on macOS) | Zoom from a file into its cloud and back |
 
@@ -185,7 +185,7 @@ Hold Ctrl, or Cmd on macOS, over readable code and the token under the pointer l
 
 Other tokens light what belongs with them. A bracket glows with its partner, a keyword lights the form it names, such as its value in a map, and a reader mark lights the form it marks. A number, string, or other literal lights the brackets of the collection holding it and the name of the call it feeds, and a name defined nowhere in the cloud, such as a library's or a local's, draws stronger. In Clojure, a name is found through its namespace's aliases and refers, so `str/join` finds nothing when `str` stands for `clojure.string`, and a local of the same name as a definition elsewhere stays a local. Brackets and names light in every language, and other languages find names as Ctrl-click does.
 
-Each jump to a definition joins a trail, walked as a browser walks its history. Alt+Left, the mouse's back button, or the back step under the cloud's name flies back to the view the jump left, and Alt+Right, the forward button, or the forward step takes the jump again, so a run of jumps two, three, or more deep can be walked back and forward. Each step is named for the function or line it goes to. A new jump from partway back drops the jumps ahead of it, as a browser drops its forward pages.
+Each jump to a definition joins a trail, walked as a browser walks its history, and so does each file or folder the Views pane goes to. Alt+Left, the mouse's back button, or the back step under the cloud's name flies back to the view the jump left, and Alt+Right, the forward button, or the forward step takes the jump again, so a run of jumps two, three, or more deep can be walked back and forward. Each step is named for the function, line, file, or folder it goes to. A new jump from partway back drops the jumps ahead of it, as a browser drops its forward pages.
 
 The preview draws its code at the zoom of the grid cell the name is in, and at the editor's size over the cloud. **Preview definitions while Ctrl is held**, under **Code peeking** in the Views pane, or the `codecloud.definitionPreview` setting, turns the preview off while the glow, Ctrl-click, and the trail stay.
 
@@ -221,6 +221,8 @@ A window floats in the cloud beside the code and shows a web page or a file from
 | Image | PNG, JPEG, GIF, WebP, AVIF, BMP, and SVG | When the file changes |
 
 A Markdown or notebook window shows a page the window's local server serves at the file's own address, so pictures beside the file load. The page runs only the scripts extensions add to Markdown previews, as they ship, and tells them when its content changes, as VS Code's preview does.
+
+A click on a window hands it the pointer until the pointer leaves it. A window drawn smaller than its own size lays its page out at the size it shows while it holds the pointer, so its scroll bars, text, and links answer as in a browser at any display scale.
 
 A window for a server on this computer waits while nothing answers at its port yet, trying each second for five minutes, so a window opened beside the command that starts its server shows the page once the server is up. A web address in the REPL pane's output is a link, and a click shows its page in a window.
 
@@ -474,6 +476,7 @@ The measurements are `:lines`, `:functions`, `:definitions`, `:references`, `:de
 | 0.4.2 | The agent hub and its tools, agents shown at work, the assistant, Calva-style editing, evaluation, and REPL sharing, the dock, Simple and the Backrooms, and color layers by flag |
 | 0.4.3 | Windows of web pages, HTML, Markdown, PDFs, and images, the grid, commands for a page, toolbars that hide, Ctrl+Alt+R in the cloud, and the Ignored list |
 | 0.4.4 | The inspect key with definitions previewed at the pointer and jumps walked back and forward, find and replace, tabs and a zoom for each grid cell, terminals in the REPL pane and the grid, agents followed as they connect, the test suite, file types as pages, Markdown and notebook windows rendered by VS Code, and every language VS Code knows read as pages with its grammars and language features |
+| 0.4.5 | Windows whose pages answer the pointer at any display scale, the Views pane's files and folders on the trail of jumps, Ctrl+Alt+H for the whole cloud, and conversations that outlast their cloud's tab |
 
 | TODOs | State |
 | --- | --- |
@@ -515,7 +518,7 @@ The measurements are `:lines`, `:functions`, `:definitions`, `:references`, `:de
 | wavescope in C and C++ projects | Workspace-wide landmarks skip C and C++ files; one file at a time works |
 | ChatGPT's app | Reaches only MCP servers on the internet, so OpenAI's models reach the hub through Codex |
 | Credit for changes | A guess from which agent read the file last; while an agent is connected, a rename or a replace across files made in VS Code can count as an agent's change, as can a change made outside VS Code, in a terminal or another editor; a write under unsaved changes glows the whole file |
-| The assistant's conversation | Lasts while its cloud stays open; closing the cloud or VS Code ends it |
+| The assistant's conversation | Lasts while VS Code runs; a cloud opened again goes on with the conversation its last tab left, and closing VS Code ends it |
 | The editor's hovers, definitions, and uses | Asked only on pages CodeCloud reads without an adapter, whose language extension VS Code runs; a page's colors and definitions follow its saved and unsaved text, yet a language server that starts after half a minute answers once the file changes |
 | Languages CodeCloud does not list | Read as pages in VS Code alone; the command line reads them from the EDN list `--languages` names, and the browser harness from its bundle. Their pages have no lines between them until an adapter reads them, a grammar's tokens color them without bracket pair colors, and a file that VS Code matches only by a pattern of several dots, such as `*.d.zig`, or by a glob in braces stays out |
 | Extensions' Markdown preview scripts and styles | Run inside the window's page as written into it, so one that loads further files relative to itself can miss them, and one that calls VS Code's preview API finds none |
@@ -536,7 +539,7 @@ The build calls the ClojureScript compiler directly and bundles with esbuild. It
 npm install
 clojure -M:build release            # dist/extension.js, dist/analysis-worker.js, dist/webview.js, and dist/wavescope.mjs
 clojure -M:build test               # tests on Node
-npx vsce package                    # codecloud-0.4.4.vsix
+npx vsce package                    # codecloud-0.4.5.vsix
 clojure -M:build cli harness        # command-line analyzer and browser harness
 node dist/cli.js summary path/to/project
 node dist/cli.js bundle path/to/project --history 20   # then open dev/index.html?data=project

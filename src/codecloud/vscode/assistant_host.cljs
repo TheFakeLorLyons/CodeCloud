@@ -196,11 +196,12 @@
 ;; A cloud's conversation
 
 (defn create-chat
-  "A cloud's conversation with the assistant before the first question,
-  holding the conversation itself, replaced whole when the person starts
-  over, and what runs it."
-  []
-  (atom {:conversation (atom conversation/empty-conversation)
+  "A cloud's conversation with the assistant, holding the conversation
+  itself, replaced whole when the person starts over, and what runs it.
+  The conversation goes on in `kept`, the one the cloud's last tab left,
+  when there is one."
+  [kept]
+  (atom {:conversation (or kept (atom conversation/empty-conversation))
          :run nil
          :controller nil
          :stopped? false
@@ -209,6 +210,12 @@
          :tools nil
          :last-post 0
          :post-timer nil}))
+
+(defn conversation-of
+  "The atom holding `chat`'s conversation, which the cloud's next tab takes
+  over, so a question stopped as the tab closed still ends in it."
+  [chat]
+  (:conversation @chat))
 
 (defn- hub-serving? [{:keys [agents]}]
   (= :serving (:status @agents)))

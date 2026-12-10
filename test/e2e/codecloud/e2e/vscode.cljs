@@ -60,12 +60,13 @@
 (defn- launch-arguments
   "VS Code's parser takes the word after a switch it does not know as that
   switch's value, so Chromium's switches come first and the folder last."
-  [{:keys [port user-directory extensions-directory logs-directory extension-paths folder]}]
+  [{:keys [port user-directory extensions-directory logs-directory extension-paths folder scale]}]
   (concat [(str "--remote-debugging-port=" port)]
           ;; Without a keyring, secret storage needs Chromium's basic store.
           (when linux? ["--no-sandbox" "--password-store=basic"])
           (when-not (job/gpu?) ["--use-angle=swiftshader" "--enable-unsafe-swiftshader" "--ignore-gpu-blocklist"])
           ["--disable-component-update"]
+          (when scale [(str "--force-device-scale-factor=" scale)])
           [(str "--user-data-dir=" user-directory)
            (str "--extensions-dir=" extensions-directory)
            (str "--logsPath=" logs-directory)
@@ -83,12 +84,13 @@
               500))
 
 (defn launch!
-  "Opens `folder` with `settings` over the defaults, `env` added, and the
-  extensions in the folders `extension-paths` loaded beside CodeCloud,
-  resolving to {:page :directory :logs :settings-file}."
+  "Opens `folder` with `settings` over the defaults, `env` added, the
+  extensions in the folders `extension-paths` loaded beside CodeCloud, and
+  the screen drawn at `scale` when given, resolving to {:page :directory
+  :logs :settings-file}."
   ([folder] (launch! folder {}))
   ([folder settings] (launch! folder settings {}))
-  ([folder settings {:keys [env extension-paths]}]
+  ([folder settings {:keys [env extension-paths scale]}]
    (p/let [directory (path/join (job/work-directory) (str "vscode-" (js/Date.now)))
            ;; VS Code's socket lives in the user folder, and a socket path
            ;; must stay under about a hundred characters.
@@ -106,7 +108,7 @@
                                  (launch-arguments {:port port :user-directory user-directory
                                                     :extensions-directory extensions-directory
                                                     :logs-directory logs-directory :extension-paths extension-paths
-                                                    :folder folder})
+                                                    :folder folder :scale scale})
                                  {:env (cond-> (or env {}) display-name (assoc "DISPLAY" display-name))
                                   :log-file (path/join directory "vscode.log")})
            _ (check/on-finish! #(process/kill-tree! child))
@@ -133,16 +135,28 @@
 (defn quick-pick-rows [page]
   (dom/texts page ".quick-input-widget .monaco-list-row"))
 
+(defn- quick-input-field [page]
+  (.locator page ".quick-input-widget .quick-input-box input"))
+
 (defn- open-quick-input!
-  "Presses `key-name` until the quick input shows. The cloud's webview may
-  hold the keys, which a click on the status bar takes back."
-  [page key-name]
+  "Presses `key-name` until the quick input shows, a click on the status
+  bar taking the keys back from the cloud's webview between tries, then
+  puts `text` at the field's caret, after a prefix such as the palette's
+  `>`, resolving to whether the field took it. The text goes into the
+  field directly, since keys typed at the window work the cloud's
+  shortcuts whenever its webview takes the focus back."
+  [page key-name text]
   (p/loop [attempts 3]
     (p/let [_ (front! page)
             _ (.press (.-keyboard page) key-name)
             shown (wait/until #(dom/visible? page ".quick-input-widget input") 3000)]
       (cond
-        shown true
+        shown (let [field (quick-input-field page)
+                    patience-milliseconds 3000]
+                (p/catch (p/let [prefix (dom/evaluate field "field => field.value.slice(0, field.selectionStart)")
+                                 _ (.fill field (str prefix text) #js {:timeout patience-milliseconds})]
+                           true)
+                         (constantly false)))
         (pos? attempts) (p/do (dom/evaluate page "() => document.activeElement && document.activeElement.blur()")
                               (.catch (.click (.locator page ".part.statusbar") #js {:position #js {:x 700 :y 10}})
                                       (constantly nil))
@@ -173,13 +187,34 @@
                  (and shown (some (fn [text] (string/includes? text wanted)) found)))
               15000))
 
+(defn answer-input!
+  "Answers the box asking `wanted` with `text` in place of any value it
+  offers, resolving to whether the box showed. The field takes the text
+  directly, since the cloud's webview may hold the keys."
+  [page wanted text]
+  (p/let [asking (quick-input-asking! page wanted)]
+    (when asking
+      (let [field (quick-input-field page)]
+        (p/do (.fill field text)
+              (.press field "Enter")
+              true)))))
+
+(defn pick-choice!
+  "Picks the row holding `choice` in the quick pick showing, resolving to
+  whether one showed within ten seconds. A choice's words may sit in its
+  description, which the filter ignores, so the whole row's text is
+  searched."
+  [page choice]
+  (p/let [rows (wait/until #(p/let [rows (quick-pick-rows page)] (when (some (fn [row] (string/includes? row choice)) rows) rows)) 10000)
+          index (first (keep-indexed (fn [index row] (when (string/includes? row choice) index)) rows))]
+    (when index (pick-row! page index))))
+
 (defn- run-palette-entry!
   "Runs the palette entry titled exactly `title`; a longer title may be
   listed first."
   [page title]
   (p/loop [attempts 3]
-    (p/let [_ (open-quick-input! page "F1")
-            _ (.type (.-keyboard page) title #js {:delay 5})
+    (p/let [_ (open-quick-input! page "F1" title)
             index (wait/until #(p/let [labels (dom/texts page ".quick-input-widget .monaco-list-row .label-name")]
                                  (first (keep-indexed (fn [index label] (when (= title (string/trim label)) index)) labels)))
                               10000)
@@ -201,11 +236,7 @@
      (run-palette-entry! page title)
      (p/loop [attempts 3]
        (p/let [_ (run-palette-entry! page title)
-               ;; A choice's words may sit in its description, which the
-               ;; filter ignores, so the whole row's text is searched.
-               rows (wait/until #(p/let [rows (quick-pick-rows page)] (when (some (fn [row] (string/includes? row choice)) rows) rows)) 10000)
-               index (first (keep-indexed (fn [index row] (when (string/includes? row choice) index)) rows))
-               picked (when index (pick-row! page index))]
+               picked (pick-choice! page choice)]
          (cond
            picked true
            (pos? attempts) (p/do (.press (.-keyboard page) "Escape")
@@ -235,8 +266,7 @@
   [page relative-path]
   (let [file-name (path/basename relative-path)]
     (p/loop [attempts 3]
-      (p/let [_ (open-quick-input! page "Control+P")
-              _ (.type (.-keyboard page) relative-path #js {:delay 5})
+      (p/let [_ (open-quick-input! page "Control+P" relative-path)
               index (wait/until #(file-row page relative-path) 10000)
               _ (if index (pick-row! page index) (.press (.-keyboard page) "Escape"))
               opened (when index (wait/until #(dom/present? page (str ".tab.active[aria-label*='" file-name "']")) 10000))]
@@ -246,10 +276,9 @@
           :else false)))))
 
 (defn go-to-line! [page line]
-  (p/do (open-quick-input! page "Control+g")
-        (.type (.-keyboard page) (str line) #js {:delay 10})
+  (p/do (open-quick-input! page "Control+g" (str line))
         (wait/pause 300)
-        (.press (.-keyboard page) "Enter")))
+        (.press (quick-input-field page) "Enter")))
 
 (defn line-end-texts
   "What the editors write after line ends, where evaluation results show."

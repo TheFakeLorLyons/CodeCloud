@@ -2,7 +2,7 @@
   "name": "codecloud",
   "displayName": "CodeCloud",
   "description": "See a codebase as pages of real code floating among folder clouds, colored by folder or language, and zoom between the cloud and the editor.",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "publisher": "CodeCloud",
   "author": "Lorelai Lyons",
   "license": "MIT",

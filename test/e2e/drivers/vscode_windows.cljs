@@ -12,7 +12,7 @@
             [codecloud.e2e.wait :as wait]
             [promesa.core :as p]))
 
-(def ^:private window-files ["page.html" "page.css" "page.js" "harvest.pdf"])
+(def ^:private window-files ["page.html" "page.css" "page.js" "harvest.pdf" "long.html"])
 
 (defn- copy-window-files!
   "Copies the window fixtures into `directory`, the page also as index.html."
@@ -66,9 +66,7 @@
 (defn- web-page [page frame site]
   (p/let [port (process/free-port)
           _ (vscode/run-command! page "CodeCloud: Show a Web Page in the Cloud")
-          _ (vscode/quick-input-asking! page "A port on this computer")
-          _ (.type (.-keyboard page) (str port) #js {:delay 10})
-          _ (.press (.-keyboard page) "Enter")
+          _ (vscode/answer-input! page "A port on this computer" (str port))
           waiting (wait/until #(p/let [found (dom/texts frame ".cloud-window .window-message")]
                                  (some (fn [text] (when (string/includes? text (str port)) text)) found))
                               15000)
@@ -78,6 +76,52 @@
           ran (when framed (script-ran framed))]
     (check! "a port alone opens a window that waits for its server" (some? waiting) waiting)
     (check! "the window shows the page once the server answers" (some? ran) ran)))
+
+(defn- still-box
+  "The box of `selector` in `frame` once it holds still for a second, so a
+  flight of the cloud's camera has ended, even on a machine slow enough to
+  stall one for a moment."
+  [frame selector]
+  (let [sample-milliseconds 500]
+    (wait/until #(p/let [first-box (dom/box frame selector)
+                         _ (p/delay sample-milliseconds)
+                         second-box (dom/box frame selector)
+                         _ (p/delay sample-milliseconds)
+                         third-box (dom/box frame selector)]
+                   (when (and third-box (= first-box second-box third-box)) third-box))
+                20000)))
+
+(defn- held-page
+  "Shows a long page from the site in a window of a second VS Code drawn at
+  150%, where Chromium once lost every drag into a shrunk window, clicks
+  the window, and checks that the wheel and a drag reach the page."
+  [folder site]
+  (p/let [editor (vscode/launch! folder {} {:scale 1.5})
+          page (:page editor)
+          cloud (vscode/enter-cloud! page)
+          port (process/free-port)
+          {:keys [server]} (static-server/start! site port)
+          _ (check/on-finish! #(.close server))
+          _ (dom/click! cloud ".windows-button")
+          address (.locator cloud ".windows-menu .windows-address-form input")
+          _ (.fill address (str port "/long.html"))
+          _ (.press address "Enter")
+          frame (vscode/frame-at page (str port "/long.html"))
+          _ (wait/until #(p/let [rows (dom/evaluate frame "() => document.querySelectorAll('p').length")] (pos? rows)) 15000)
+          body-selector ".cloud-window:has(iframe[src*='long.html']) .window-body"
+          ;; The cloud flies to a new window, so its place counts once it
+          ;; holds still, and again once the window holds the pointer.
+          [x y] (p/then (still-box cloud body-selector) dom/center)
+          _ (.click (.-mouse page) x y)
+          held (wait/until #(dom/present? cloud ".cloud-window.is-active:has(iframe[src*='long.html'])") 3000)
+          body (still-box cloud body-selector)
+          laid-out (dom/laid-out-width frame (:width body))
+          {:keys [scrolled selected] :as reached} (dom/scroll-and-select! page frame body)]
+    (check! "a click on a web page's window hands it the pointer" (some? held))
+    (check! "the held window lays its page out at the size it shows" (< (js/Math.abs (- laid-out (:width body))) 2)
+            {:laid-out laid-out :shown (:width body)})
+    (check! "the wheel scrolls the page in its window" (some? scrolled) reached)
+    (check! "a drag selects the page's text with VS Code drawing at 150%" (seq selected) reached)))
 
 (check/run!
  (fn []
@@ -94,4 +138,5 @@
            (html-window page)
            (p/let [cloud (vscode/enter-cloud! page)]
              (p/do (pdf-window page cloud folder)
-                   (web-page page cloud site)))))))
+                   (web-page page cloud site)))
+           (held-page folder site)))))

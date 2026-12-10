@@ -61,13 +61,27 @@
           (p/let [after-escape (harness/state-becomes! page [:focused-id] nil?)]
             (check! "Escape lets the page go" (nil? after-escape) after-escape)))))
 
-(defn- framing [page]
-  (p/let [_ (.press (.-keyboard page) "Home")
+(defn- framed-whole?
+  "Presses `pressed` and resolves to whether every page then shows."
+  [page pressed]
+  (p/let [_ (.press (.-keyboard page) pressed)
           _ (wait/pause 300)
           _ (harness/still! page)
           ids (harness/state-at page [:visible-ids])
           screens (p/all (map #(harness/screen-of page %) ids))]
-    (check! "Home frames the whole cloud again" (every? on-screen? screens))))
+    (every? on-screen? screens)))
+
+(defn- framing [page]
+  (p/let [home (framed-whole? page "Home")
+          _ (harness/dispatch! page [:double-click-namespace "orchard.harvest"])
+          _ (wait/pause 300)
+          _ (harness/still! page)
+          ids (harness/state-at page [:visible-ids])
+          screens (p/all (map #(harness/screen-of page %) ids))
+          close-up? (not-every? on-screen? screens)
+          other-keys (framed-whole? page "Control+Alt+h")]
+    (check! "Home frames the whole cloud again" home)
+    (check! "so does Ctrl+Alt+H, for a Home key under Num Lock" (and close-up? other-keys) {:close-up? close-up?})))
 
 (defn- history [page]
   (p/let [commits (harness/state-at page [:commits])

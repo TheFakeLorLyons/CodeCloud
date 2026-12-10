@@ -10,9 +10,11 @@
             [codecloud.presentation.editor-features :as editor-features]
             [codecloud.presentation.handling :refer [changed quietly send-effect unchanged with-notice]]
             [codecloud.presentation.jump-trail :as jump-trail]
+            [codecloud.presentation.page :as page]
             [codecloud.presentation.presence-state :as presence-state]
             [codecloud.presentation.preview-state :as preview-state]
             [codecloud.presentation.repl-state :as repl-state]
+            [codecloud.presentation.scene :as scene]
             [codecloud.presentation.search :as search]
             [codecloud.presentation.shown :as shown]
             [codecloud.presentation.visibility :as visibility]
@@ -40,13 +42,62 @@
         [state source-effect] (shown/request-sources (repl-state/follow-page settled namespace-id) [namespace-id])]
     (apply changed state (concat lift-effects [source-effect [:fly-to namespace-id]]))))
 
-(defn- go-to-page
-  "Flies to page `namespace-id`, showing it first when the view hides it,
-  as a file of the Views pane asks."
+(defn- page-flight
+  "Flies to page `namespace-id`, showing it first when the view hides it."
   [state namespace-id]
   (let [[shown-state filter-effect] (shown/revealed state [namespace-id])
         {flown :state effects :effects} (fly-to-namespace shown-state namespace-id)]
     (apply changed flown filter-effect effects)))
+
+(defn- frame-directory [state directory]
+  (let [[settled lift-effects] (shown/set-down-everything (assoc state :menu nil))]
+    (apply changed settled (conj lift-effects [:frame-directory directory]))))
+
+(defn- folder-framing
+  "Frames folder `directory`, showing its pages first when the view hides
+  every one."
+  [state directory]
+  (let [page-ids (visibility/pages-under (:snapshot state) directory)
+        [shown-state filter-effect] (if (some (shown/visible-ids state) page-ids)
+                                      [state nil]
+                                      (shown/revealed state page-ids))
+        {framed :state effects :effects} (frame-directory shown-state directory)]
+    (apply changed framed filter-effect effects)))
+
+(defn- departing
+  "`outcome`, a handler's state and effects, with the camera's view noted
+  first, so the flight after it joins the trail of jumps toward `place`."
+  [outcome place]
+  (update outcome :effects #(into [[:note-departure place]] %)))
+
+(defn- page-file-name [state namespace-id]
+  (source/file-name (:path (page/primary-file (get-in state [:snapshot :namespaces namespace-id])))))
+
+(defn- go-to-page
+  "Flies to page `namespace-id` as a file of the Views pane asks, the
+  flight joining the trail of jumps."
+  [state namespace-id]
+  (let [file-name (page-file-name state namespace-id)]
+    (departing (page-flight state namespace-id)
+               {:namespace-id namespace-id :label file-name :description file-name})))
+
+(defn- go-to-folder
+  "Frames folder `directory` as a folder of the Views pane asks, the
+  flight joining the trail of jumps."
+  [state directory]
+  (let [{:keys [prefix leaf]} (scene/directory-label directory (:cloud-name state))
+        folder-name (str prefix leaf)]
+    (departing (folder-framing state directory)
+               {:folder directory :label folder-name :description (str "the folder " folder-name)})))
+
+(defn- departed
+  "Joins the trail with the go-to from `from`, the view the renderer noted
+  as the camera left it, to `to`."
+  [state {:keys [from to]}]
+  (let [on-page (some->> (:namespace-id from) (page-file-name state))]
+    (unchanged (update state :jump-trail jump-trail/jumped
+                       (assoc from :label (or on-page "Earlier view") :description (or on-page "the earlier view"))
+                       to))))
 
 (defn- click-folder
   "Lifts the clicked folder, or sets it down when lifted."
@@ -235,7 +286,7 @@
 ;; Back and forward along the trail of jumps
 
 (defn- travel
-  "Flies to `place`, back or forward along the trail of jumps, `trail`
+  "Goes to `place`, back or forward along the trail of jumps, `trail`
   being the trail after the step. A page the filter hides shows again,
   and a page gone from the cloud is named in a notice."
   [state place trail]
@@ -243,12 +294,17 @@
         state (-> state
                   (assoc :menu nil :jump-trail trail)
                   (update :preview preview-state/released :pointer))]
-    (if-not (contains? (get-in state [:snapshot :namespaces]) namespace-id)
-      (unchanged (with-notice state (str (source/file-name (:path place)) " is no longer in the cloud.")))
-      (let [[shown filter-effect] (shown/revealed state [namespace-id])
-            [settled lift-effects] (shown/set-down-everything shown)
-            [requested source-effect] (shown/request-sources settled [namespace-id])]
-        (apply changed requested (concat [filter-effect] lift-effects [source-effect [:return-to place]]))))))
+    (cond
+      (:camera place) (let [[settled lift-effects] (shown/set-down-everything state)]
+                        (apply changed settled (conj lift-effects [:fly-to-view (:camera place)])))
+      (:folder place) (folder-framing state (:folder place))
+      (not (contains? (get-in state [:snapshot :namespaces]) namespace-id))
+      (unchanged (with-notice state (str (or (:label place) (source/file-name (:path place))) " is no longer in the cloud.")))
+      (not (or (:line place) (:view place))) (page-flight state namespace-id)
+      :else (let [[shown filter-effect] (shown/revealed state [namespace-id])
+                  [settled lift-effects] (shown/set-down-everything shown)
+                  [requested source-effect] (shown/request-sources settled [namespace-id])]
+              (apply changed requested (concat [filter-effect] lift-effects [source-effect [:return-to place]]))))))
 
 (defn- go-back
   "Returns to where the last jump left, when a jump lies behind."
@@ -287,21 +343,6 @@
                  source-effect))
       (unchanged released))))
 
-(defn- frame-directory [state directory]
-  (let [[settled lift-effects] (shown/set-down-everything (assoc state :menu nil))]
-    (apply changed settled (conj lift-effects [:frame-directory directory]))))
-
-(defn- go-to-folder
-  "Frames folder `directory`, showing its pages first when the view hides
-  every one, as a folder of the Views pane asks."
-  [state directory]
-  (let [page-ids (visibility/pages-under (:snapshot state) directory)
-        [shown-state filter-effect] (if (some (shown/visible-ids state) page-ids)
-                                      [state nil]
-                                      (shown/revealed state page-ids))
-        {framed :state effects :effects} (frame-directory shown-state directory)]
-    (apply changed framed filter-effect effects)))
-
 (def handlers
   (merge editor-feature-handlers
          {:hover (quietly (fn [state namespace-id] (assoc state :hovered-id namespace-id)))
@@ -318,6 +359,7 @@
           :visit-namespace visit-namespace
           :go-to-page go-to-page
           :go-to-folder go-to-folder
+          :departed departed
           :click-empty click-empty
           :escape escape
           :show-definition show-definition

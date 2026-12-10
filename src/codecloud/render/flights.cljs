@@ -141,6 +141,17 @@
         true)
     false))
 
+(defn camera-place
+  "Where the camera looks and how far it stands, for the trail of jumps to
+  return to when no page lies in the middle of the view."
+  [{:keys [controller]}]
+  {:camera {:target (navigation/target-position controller) :distance (navigation/distance controller)}})
+
+(defn fly-to-view!
+  "Flies back to `view`, a point and a distance camera-place kept."
+  [app {:keys [target distance]} duration]
+  (navigation/fly-to! (:controller app) target distance duration))
+
 (defn return-to!
   "Goes back to `place`, a file and line a jump left: scrolls the grid cell
   holding it, or flies to the view the camera kept there, or to the line at

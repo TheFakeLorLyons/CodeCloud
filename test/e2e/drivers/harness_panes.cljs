@@ -57,6 +57,7 @@
 
 (defn- going-to [page]
   (p/let [row-of #(.locator page (str ".hud-views .visibility-row:has([" %1 "='" %2 "'])"))
+          trail-before (harness/state-at page [:jump-trail :at])
           page-items (menu-items-of page (row-of "data-page" "orchard.soil"))
           _ (dom/click-text! page ".hud-menu.is-open .menu-item" "Go to it in the cloud")
           soil (flown-to! page "orchard.soil")
@@ -88,6 +89,16 @@
           dev-flight (wait/until #(harness/flying? page) 3000 50)
           dev-shown (harness/state-becomes! page [:visible-ids] #(= (count before) (count %)))
           _ (harness/still! page)
+          trail-after (harness/state-at page [:jump-trail :at])
+          _ (harness/dispatch! page [:go-back])
+          _ (harness/still! page)
+          bees-back (harness/screen-of page "orchard.bees")
+          _ (harness/dispatch! page [:go-back])
+          _ (harness/still! page)
+          soil-back (harness/screen-of page "orchard.soil")
+          _ (harness/dispatch! page [:go-forward])
+          _ (harness/still! page)
+          bees-forward (harness/screen-of page "orchard.bees")
           _ (dom/click-text! page ".hud-views .view-option" "Everything")]
     (check! "a file's menu in the Views pane offers to go to it first"
             (string/includes? (str (first page-items)) "Go to it in the cloud") page-items)
@@ -99,7 +110,11 @@
     (check! "Ctrl+click on a hidden file shows its page" (contains? revealed "orchard.bees"))
     (check! "and flies to it" (and bees (harness/near-center? bees)) bees)
     (check! "Ctrl+click on a hidden folder shows its pages and frames it" (and dev-flight (= (count before) (count dev-shown)))
-            [(count before) (count dev-shown)])))
+            [(count before) (count dev-shown)])
+    (check! "each file and folder gone to joins the trail of jumps" (= 3 (- trail-after trail-before)) [trail-before trail-after])
+    (check! "a step back from the folder returns to the view it left" (and bees-back (harness/near-center? bees-back)) bees-back)
+    (check! "and another to the view the file before it left" (and soil-back (harness/near-center? soil-back)) soil-back)
+    (check! "a step forward goes to the file again" (and bees-forward (harness/near-center? bees-forward)) bees-forward)))
 
 (defn- flying-after-everything
   "Everything asks for the whole cloud to be framed a moment later, which
