@@ -41,9 +41,9 @@
 
 (defn- layer-row
   "A color layer's checkbox and preview."
-  [dispatch contexts {layer-key :key :keys [label] :as layer}]
+  [dispatch contexts {layer-key :key :keys [label alone?] :as layer}]
   [:li
-   [:label.layer-row
+   [:label.layer-row {:title (when alone? "While on, it colors the pages by itself")}
     [:input.layer-toggle {:type "checkbox"
                           :data-layer (str layer-key)
                           :on-change #(dispatch [:toggle-color-layer layer-key])}]
@@ -51,8 +51,9 @@
     (swatches/preview layer (get contexts layer-key))]])
 
 (defn- color-section
-  "Color layer checkboxes, built-in first, then the cloud file's, and
-  with folder clouds in view, whether they take their folders' colors."
+  "Color layer checkboxes, built-in first, then the cloud file's, whether
+  Ctrl+Shift hides new code while Changes is on, and with folder clouds in
+  view, whether they take their folders' colors."
   [dispatch {:keys [layer-registry layer-contexts arrangement]}]
   (let [cloud-file-layer? #(= "cloud" (namespace (:key %)))
         [built-in declared] ((juxt remove filter) cloud-file-layer? layer-registry)]
@@ -61,6 +62,10 @@
       [:h3 "Color by"]
       [:button.text-button.default-layers {:on-click #(dispatch [:set-color-layers nil])} "Defaults"]]
      [:ul.layer-list (map #(layer-row dispatch layer-contexts %) built-in)]
+     [:label.layer-row.tint-row.committed-row
+      {:title "Holding Ctrl+Shift over a changed page shows it as last committed. Unchecked, its new code stays in view after the old."}
+      [:input.committed-hides-new-toggle {:type "checkbox" :on-change #(dispatch [:toggle-committed-hides-new])}]
+      [:span.layer-name "Ctrl+Shift hides new code"]]
      (when (seq declared)
        (list [:h4.layer-group "Cloud file"]
              [:ul.layer-list (map #(layer-row dispatch layer-contexts %) declared)]))
@@ -70,12 +75,16 @@
         [:span.layer-name "Tinted clouds"]])]))
 
 (defn- show-layers!
-  "Checks the boxes in place, so a toggled box keeps focus, and offers
-  Defaults while the layers differ from them."
+  "Checks the boxes in place, so a toggled box keeps focus, shows whether
+  Ctrl+Shift hides new code only while Changes is on, and offers Defaults
+  while the layers differ from them."
   [^js root state]
   (let [enabled (into #{} (map str) (:active-layers state))]
     (doseq [^js toggle (array-seq (.querySelectorAll root ".layer-toggle"))]
       (set! (.-checked toggle) (contains? enabled (.getAttribute toggle "data-layer"))))
+    (when-let [committed-row (dom/find-in root ".committed-row")]
+      (dom/toggle-class! committed-row "is-hidden" (not (contains? (:active-layers state) :changes)))
+      (set! (.-checked ^js (dom/find-in root ".committed-hides-new-toggle")) (:committed-hides-new? state)))
     (when-let [^js tint-toggle (dom/find-in root ".cloud-tint-toggle")]
       (set! (.-checked tint-toggle) (:tint-clouds? state)))
     (when-let [defaults-button (dom/find-in root ".default-layers")]

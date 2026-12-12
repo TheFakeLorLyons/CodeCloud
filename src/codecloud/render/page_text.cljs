@@ -148,8 +148,8 @@
                       (let [{:keys [first-line end-line center-x center-y width height]}
                             (tile-span geometry column tile-index)
                             {:keys [texture]} (building frame
-                                                        #(text/tile-texture editor-font geometry lines first-line
-                                                                            end-line level code-colors theme-name))
+                                                        #(text/tile-texture editor-font geometry lines first-line end-line
+                                                                            level code-colors theme-name))
                             ^js mesh (flat-mesh texture)]
                         (when existing (dispose-flat-mesh! (:mesh existing)))
                         (.set (.-position mesh) center-x center-y 0)

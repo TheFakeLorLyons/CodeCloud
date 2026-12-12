@@ -298,3 +298,36 @@
       (is (same-colors? teal (layers/target-color layers/built-in contexts [:folder "src/app/ui"])))
       (is (= (get-in (layers/prepare layers/built-in app-snapshot) [:folder :colors ["src" "app" "model"]])
              (layers/target-color layers/built-in contexts [:folder "src/app/model"]))))))
+
+(deftest the-changes-layer-shows-the-diff-by-itself
+  (let [snapshot (snapshot-of (page "app.still" "src/app/still.clj")
+                              (page "app.touched" "src/app/touched.clj" :metrics {:lines 10 :changed-lines 1})
+                              (page "app.rewritten" "src/app/rewritten.clj" :language :plain
+                                    :metrics {:lines 90 :changed-lines 80}))
+        contexts (layers/prepare layers/built-in snapshot)
+        context (:changes contexts)
+        {:keys [low high low-label high-label]} ((:legend layers/changes-layer) context)
+        color-of (fn [id] (layers/layer-color layers/changes-layer context (get-in snapshot [:namespaces id])))
+        lightness (fn [id] (first (:night (color-of id))))]
+    (testing "from charcoal for an unchanged page to green for the most changed, whatever its language"
+      (is (= ["unchanged" "most changed"] [low-label high-label]))
+      (is (same-color? (:night low) (:night (color-of "app.still"))))
+      (is (same-color? (:night high) (:night (color-of "app.rewritten"))))
+      (is (< (second (:night low)) 0.02) "charcoal has next to no color"))
+    (testing "one changed line already stands clear of an unchanged page"
+      (is (< (+ (lightness "app.still") (* 0.3 (- (first (:night high)) (first (:night low)))))
+             (lightness "app.touched")
+             (lightness "app.rewritten"))))
+    (testing "it says how much changed"
+      (is (= ["unchanged" "1 line changed" "80 lines changed"]
+             (map #((:describe layers/changes-layer) context (get-in snapshot [:namespaces %]))
+                  ["app.still" "app.touched" "app.rewritten"]))))
+    (testing "while it is on, the other layers color nothing"
+      (is (= (colors-with [:changes] snapshot) (colors-with [:folder :dependents :changes] snapshot)))
+      (is (not= (colors-with [:changes] snapshot) (colors-with [:folder :dependents] snapshot)))
+      (is (= #{:changes} (layers/coloring-keys layers/built-in #{:folder :changes})))
+      (is (= #{:folder} (layers/coloring-keys layers/built-in #{:folder})))
+      (is (layers/colored-alone? layers/built-in #{:folder :changes}))
+      (is (not (layers/colored-alone? layers/built-in #{:folder}))))
+    (testing "it is off until turned on"
+      (is (not-any? #{:changes} (layers/default-keys snapshot))))))

@@ -1,6 +1,9 @@
 (ns codecloud.render.hud.legend
   "What the colors, marks, and lines in view stand for, and the keys."
   (:require [codecloud.collections :as collections]
+            [codecloud.presentation.layers :as layers]
+            [codecloud.presentation.line-marks :as line-marks]
+            [codecloud.presentation.palette :as palette]
             [codecloud.presentation.scene :as scene]
             [codecloud.render.dom :as dom]
             [codecloud.render.hud.swatches :as swatches]
@@ -54,6 +57,19 @@
    (when (pos? (:parse-errors totals 0))
      (key-row [:span.swatch.swatch-parse-error "⚠"] "Parse error"))))
 
+(defn- line-mark-rows
+  "Rows for the boxes behind changed lines, while a page in view has
+  changes since the last commit."
+  [{:keys [namespaces]}]
+  (when (some #(pos? (get-in % [:metrics :changed-lines] 0)) (vals namespaces))
+    (for [[kind words] [[:added "Added lines"]
+                        [:changed "Changed lines, deeper where they changed"]
+                        [:removed "Removed lines: a seam, or shown by Ctrl+Shift with Changes on"]]
+          :let [color-key (get line-marks/color-keys kind)]]
+      (key-row [:span.swatch.swatch-mark {:style {"--day-color" (palette/hex-of :day color-key)
+                                                  "--night-color" (palette/hex-of :night color-key)}}]
+               words))))
+
 (defn- line-rows [snapshot active-layers]
   (let [edges (scene/drawn-edges snapshot)
         quiet? #(contains? scene/quiet-edge-kinds (:kind %))
@@ -85,6 +101,7 @@
    ["Ctrl+Alt+C Shift+Enter" "Load/evaluate current file and its requires/dependencies"]
    ["Double-click" "Fly there"]
    ["Ctrl or Alt drag" "Move a page"]
+   ["Ctrl+Shift over a changed page" "See it as last committed, with Changes on"]
    ["Click a window" "Use it until the pointer leaves"]
    ["Ctrl+scroll on a cell" "Zoom that grid cell"]
    ["Drag a cell's tab" "Move it to another cell"]
@@ -106,11 +123,13 @@
     [:button.icon-button {:aria-label "Close the legend" :on-click #(dispatch [:toggle-legend])}
      icons/close]]
    (when (seq layer-contexts)
-     (for [layer layer-registry
-           :when (contains? active-layers (:key layer))]
-       (layer-legend dispatch layer (get layer-contexts (:key layer)))))
+     (let [coloring (layers/coloring-keys layer-registry active-layers)]
+       (for [layer layer-registry
+             :when (contains? coloring (:key layer))]
+         (layer-legend dispatch layer (get layer-contexts (:key layer))))))
    [:dl.legend-marks
     (mark-rows snapshot)
+    (line-mark-rows snapshot)
     (line-rows snapshot active-layers)]
    [:table.legend-keys
     [:tbody (for [[gesture action] key-rows]

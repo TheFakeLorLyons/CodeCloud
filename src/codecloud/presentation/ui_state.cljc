@@ -11,6 +11,7 @@
             [codecloud.presentation.asking :as asking]
             [codecloud.presentation.assistant-state :as assistant-state]
             [codecloud.presentation.commit-history :as commit-history]
+            [codecloud.presentation.committed-view :as committed-view]
             [codecloud.presentation.display-settings :as display-settings]
             [codecloud.presentation.edit-session :as edit-session]
             [codecloud.presentation.editing-state :as editing-state]
@@ -64,6 +65,8 @@
    :page-colors {}
    :folder-hues {}
    :tint-clouds? true
+   :committed-view nil
+   :committed-hides-new? true
    :color-overrides {}
    :color-chooser nil
    :spread 1.0
@@ -122,7 +125,7 @@
   a new session in place of each the grid held that ended with VS Code,
   `sessions` naming those the host still has."
   [state {:keys [settings theme-kind sky-mode simple-color spaces cloud-name editor-font display-mode view-filter
-                 arrangement header-mode color-layers color-overrides totals-open? tint-clouds?
+                 arrangement header-mode color-layers color-overrides totals-open? tint-clouds? committed-hides-new?
                  inspector-minimized? inspector-hidden? repl-geometry dock title-summary-hidden? auto-hide-bars? windows grid
                  shown-ignored sessions intents] cloud-spread :spread}]
   (let [chosen-layers (when (sequential? color-layers) (vec (filter keyword? color-layers)))
@@ -146,6 +149,7 @@
                                :inspector-hidden? (true? inspector-hidden?)
                                :dock (panes/dock-layout dock)
                                :tint-clouds? (not (false? tint-clouds?))
+                               :committed-hides-new? (not (false? committed-hides-new?))
                                :color-layers chosen-layers
                                :color-overrides chosen-colors
                                :view-filter shown-filter
@@ -296,6 +300,7 @@
    view-filters/handlers
    search/handlers
    commit-history/handlers
+   committed-view/handlers
    edit-session/handlers
    new-files/handlers
    agents/handlers

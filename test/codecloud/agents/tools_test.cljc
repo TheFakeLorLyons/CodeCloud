@@ -34,6 +34,17 @@
     (doseq [tool-name (remove tools/band-tools (keys originals))]
       (is (= (get originals tool-name) (get by-name tool-name)) tool-name))))
 
+(deftest a-folder-search-names-its-files-from-the-workspace
+  (let [search-answer {"positions" [{"position" 3 "label" "defn greet (app/core.clj)" "filename" "app/core.clj"}
+                                    {"position" 7 "label" "a line with no file"}]
+                       "truncated" false}]
+    (is (= {"positions" [{"position" 3 "label" "defn greet (src/app/core.clj)" "filename" "src/app/core.clj"}
+                         {"position" 7 "label" "a line with no file"}]
+            "truncated" false}
+           (tools/positions-under search-answer "src")))
+    (is (= search-answer (tools/positions-under search-answer ""))
+        "a search of the workspace itself already names them so")))
+
 (deftest a-summary-lists-its-lines-in-order
   (testing "peaks listed strongest first, with gaps marked in that order, as wavescope gives them"
     (is (= (string/join "\n" ["[220-227] ..."

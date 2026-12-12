@@ -176,6 +176,13 @@
                      (.then (fn [_]
                               (is (= [["done" "connection-closed"]] (keep :status (replies-to posted "l1"))))
                               (is (not-any? :note (replies-to posted "l1")) "the file cut off does not count as loaded")
+                              (once #(some (fn [{:keys [status]}] (= :disconnected status)) @posted))))
+                     (.then (fn [_]
+                              (is (= [["done" "connection-closed"] :disconnected]
+                                     (keep (fn [{:keys [status]}]
+                                             (when (or (= :disconnected status) (= ["done" "connection-closed"] status)) status))
+                                           @posted))
+                                  "the request ends before the view hears the connection closed")
                               (is (= 1 (count (sent requests "load-file"))))))))))))
 
 (deftest a-value-cut-short-says-so
@@ -242,3 +249,144 @@
                       (doseq [{:keys [^js server]} @servers] (.close server))
                       (fixtures/remove-folder! folder)
                       (done)))))))
+
+;; Loading files
+
+(defn- loading-server
+  "A server for `checked`. Key `replies-by-path` by `work-path` paths; a file
+  left out loads cleanly."
+  [replies-by-path]
+  (fn [{:keys [op file-path]} reply! _socket]
+    (case op
+      "describe" (reply! {:versions {:clojure {:version-string "1.12.0"}} :status ["done"]})
+      "load-file" (doseq [reply (get replies-by-path file-path [{:value "nil"} {:status ["done"]}])]
+                    (reply! reply))
+      (reply! {:status ["done"]}))))
+
+(defn- work-path [file-path]
+  (path/join "/work" file-path))
+
+(defn- messages-told
+  "Compare with `=` to pin their order; other keys on each reply are dropped."
+  [posted request-id]
+  (vec (keep (fn [reply] (not-empty (select-keys reply [:note :out :err :value :status])))
+             (replies-to posted request-id))))
+
+(deftest files-load-in-order-then-say-how-many
+  (async done
+    (let [posted (atom [])
+          context (tab posted {"src/a.clj" "(ns a)" "src/b.clj" "(def b 2)"})]
+      (checked done context
+               (loading-server {(work-path "src/a.clj") [{:out "from a\n"} {:value "nil"} {:status ["done"]}]})
+               (fn [{:keys [port requests]}]
+                 (-> (connected context posted port)
+                     (.then (fn [_]
+                              (repl-host/load-files! context {:id "l1" :paths ["src/a.clj" "src/b.clj"]})
+                              (ended posted "l1")))
+                     (.then (fn [_]
+                              (is (= [{:out "from a\n"}
+                                      {:note "Loaded src/a.clj"}
+                                      {:note "Loaded src/b.clj"}
+                                      {:value "Loaded 2 files" :status ["done"]}]
+                                     (messages-told posted "l1")))
+                              (is (= [(work-path "src/a.clj") (work-path "src/b.clj")]
+                                     (map :file-path (sent requests "load-file"))))
+                              (is (= "(ns a)" (:file (first (sent requests "load-file"))))
+                                  "a file naming its namespace goes as it is")
+                              (is (= #{} (:pending @(:repl context))))))))))))
+
+(deftest a-file-that-fails-ends-the-load
+  (async done
+    (let [posted (atom [])
+          context (tab posted {"src/a.clj" "(ns a)" "src/b.clj" "(ns b)"})]
+      (checked done context
+               (loading-server {(work-path "src/a.clj") [{:err "boom\n"} {:status ["eval-error"]} {:status ["done"]}]})
+               (fn [{:keys [port requests]}]
+                 (-> (connected context posted port)
+                     (.then (fn [_]
+                              (repl-host/load-files! context {:id "l1" :paths ["src/a.clj" "src/b.clj"]})
+                              (ended posted "l1")))
+                     (.then (fn [_]
+                              (is (= [{:err "boom\n"} {:status ["done" "eval-error"]}] (messages-told posted "l1")))
+                              (is (= 1 (count (sent requests "load-file"))) "the file after it is not sent")))))))))
+
+(deftest a-file-that-cannot-be-read-ends-the-load
+  (async done
+    (let [posted (atom [])
+          context (tab posted {"src/a.clj" "(ns a)"})
+          unreadable-context (assoc context :read-text (fn [_] (js/Promise.reject (js/Error. "disk trouble"))))]
+      (checked done context
+               (loading-server {})
+               (fn [{:keys [port requests]}]
+                 (-> (connected context posted port)
+                     (.then (fn [_]
+                              (repl-host/load-files! context {:id "l1" :paths ["src/a.clj" "src/gone.clj" "src/a.clj"]})
+                              (ended posted "l1")))
+                     (.then (fn [_]
+                              (is (= [{:note "Loaded src/a.clj"}
+                                      {:err "Could not read src/gone.clj.\n" :status ["done" "eval-error"]}]
+                                     (messages-told posted "l1")))
+                              (is (= 1 (count (sent requests "load-file"))))
+                              (repl-host/load-files! unreadable-context {:id "l2" :paths ["src/a.clj"]})
+                              (ended posted "l2")))
+                     (.then (fn [_]
+                              (is (= [{:err "disk trouble\n" :status ["done" "eval-error"]}] (messages-told posted "l2")))))))))))
+
+(deftest a-load-of-nothing-says-so
+  (async done
+    (let [posted (atom [])
+          context (tab posted {})]
+      (repl-host/load-files! context {:id "l1" :paths []})
+      (-> (ended posted "l1")
+          (.then (fn [_]
+                   (is (= [{:value "Loaded 0 files" :status ["done"]}] (messages-told posted "l1")))
+                   (done)))))))
+
+;; Without a server
+
+(deftest requests-without-a-server-end-as-not-connected
+  (async done
+    (let [posted (atom [])
+          empty-folder (.mkdtempSync fs (path/join (.tmpdir os) "codecloud-repl-"))
+          context (assoc (tab posted {"src/a.clj" "(ns a)"}) :root-directory empty-folder)
+          done-status-of (fn [request-id]
+                           (once #(some (fn [{reply-id :id :keys [status]}]
+                                          (when (and (= request-id reply-id) (some #{"done"} status)) status))
+                                        @posted)
+                                 3000))]
+      (repl-host/load-files! context {:id "l1" :paths ["src/a.clj" "src/a.clj"]})
+      (-> (done-status-of "l1")
+          (.then (fn [status]
+                   (is (= ["done" "not-connected"] status))
+                   (repl-host/evaluate! context {:id "e1" :code "(f)" :ns "a" :path "src/a.clj"})
+                   (done-status-of "e1")))
+          (.then (fn [status]
+                   (is (= ["done" "not-connected"] status)
+                       "a namespace that cannot be asked about counts as known, so the code itself ends")
+                   (is (= [:failed :failed :failed] (keep (fn [reply] (#{:failed} (:status reply))) @posted))
+                       "one attempt for the load, then the probe and the code each try")))
+          (.catch (fn [error] (is (nil? error) (.-message error))))
+          (.finally (fn []
+                      (fixtures/remove-folder! empty-folder)
+                      (done)))))))
+
+;; Loading a namespace's ns form
+
+(deftest an-ns-form-that-fails-ends-the-evaluation
+  (async done
+    (let [posted (atom [])
+          context (tab posted {"src/app/core.clj" "(ns app.core (:require [no.such]))"})]
+      (checked done context
+               (clojure-server {"(clojure.core/some? (clojure.core/find-ns 'app.core))" "false"
+                                "(ns app.core (:require [no.such]))" [{:err "No such lib\n"} {:status ["eval-error"]}]})
+               (fn [{:keys [port requests]}]
+                 (-> (connected context posted port)
+                     (.then (fn [_]
+                              (repl-host/evaluate! context {:id "e1" :code "(f)" :ns "app.core" :path "src/app/core.clj"})
+                              (ended posted "e1")))
+                     (.then (fn [_]
+                              (is (= [["done" "eval-error"]] (keep :status (replies-to posted "e1"))))
+                              (is (= ["No such lib\n"] (keep :err (replies-to posted "e1"))))
+                              (is (not-any? (fn [request] (= "(f)" (:code request))) (sent requests "eval")) "the code is not sent")
+                              (is (not (contains? (:known-namespaces @(:repl context)) "app.core")))
+                              (is (= #{} (:pending @(:repl context))))))))))))

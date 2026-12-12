@@ -421,14 +421,15 @@
 ;; Pointer
 
 (defn update-pointer!
-  "Keeps the pointer's place, and whether the inspect key is held, from a
-  pointer event."
+  "Keeps the pointer's place, and whether the inspect key and the keys
+  showing a page as committed are held, from a pointer event."
   [app ^js event]
   (let [^js bounds (.getBoundingClientRect ^js (.-domElement ^js (:renderer app)))
         x (- (.-clientX event) (.-left bounds))
         y (- (.-clientY event) (.-top bounds))]
     (swap! (:frame app) #(-> %
-                             (assoc :inspect-key? (typing/inspect-key? event))
+                             (assoc :inspect-key? (typing/inspect-key? event)
+                                    :committed-key? (typing/committed-key? event))
                              (update :pointer assoc
                                      :x x :y y
                                      :inside? true
@@ -438,11 +439,13 @@
 
 (defn- note-inspect-key!
   "Follows the modifier keys going down or up while the pointer rests, so
-  what the inspect key lights shows or goes without the pointer moving."
+  what the inspect key lights, and a page shown as committed, show or go
+  without the pointer moving."
   [app ^js event]
-  (when (contains? #{"Control" "Meta" "Alt"} (.-key event))
+  (when (contains? #{"Control" "Meta" "Alt" "Shift"} (.-key event))
     (swap! (:frame app) #(-> %
-                             (assoc :inspect-key? (typing/inspect-key? event))
+                             (assoc :inspect-key? (typing/inspect-key? event)
+                                    :committed-key? (typing/committed-key? event))
                              (assoc-in [:pointer :moved?] true)))))
 
 (defn- on-pointer-down
@@ -778,4 +781,7 @@
     (.addEventListener js/window "keydown" #(on-key-down app %))
     (.addEventListener js/window "keydown" #(note-inspect-key! app %))
     (.addEventListener js/window "keyup" #(note-inspect-key! app %))
-    (.addEventListener js/window "blur" #(swap! (:frame app) assoc :inspect-key? false))))
+    (.addEventListener js/window "blur" #(swap! (:frame app) (fn [frame]
+                                                               (-> frame
+                                                                   (assoc :inspect-key? false :committed-key? false)
+                                                                   (assoc-in [:pointer :moved?] true)))))))

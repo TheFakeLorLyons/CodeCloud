@@ -11,6 +11,7 @@
             [codecloud.model.config :as config]
             [codecloud.model.ignore :as ignore]
             [codecloud.model.ignored :as ignored]
+            [codecloud.model.line-changes :as line-changes]
             [codecloud.model.selection :as selection]
             [codecloud.model.snapshot :as snapshot]
             [codecloud.model.source :as source]))
@@ -327,19 +328,73 @@
                      (swap! (:stamps analyzer) select-keys paths)
                      facts-list)))))
 
+(defn- compared-with-commit
+  "Resolves to {path {:changed-lines :base-key :base-text}} for those of
+  `committed`, {path blob}, whose lines differ now."
+  [{:keys [git-executable root-directory] :as analyzer} committed open-text]
+  (let [parallel-reads 16]
+    (task/then
+     (git/read-blobs git-executable root-directory (distinct (keep val committed)))
+     (fn [texts-by-blob]
+       (task/then
+        (task/map-limited
+         parallel-reads
+         (fn [[path blob]]
+           (task/then
+            (working-text analyzer open-text path)
+            (fn [text]
+              (when text
+                (let [base-text (source/normalize-text (get texts-by-blob blob ""))
+                      changed-lines (line-changes/changed-line-count
+                                     (source/split-lines base-text)
+                                     (source/split-lines (source/normalize-text text)))]
+                  (when (pos? changed-lines)
+                    [path {:changed-lines changed-lines
+                           :base-key (or blob "new")
+                           :base-text base-text}]))))))
+         committed)
+        (fn [entries] (into {} (filter some?) entries)))))))
+
+(defn- uncommitted-changes
+  "What `compared-with-commit` finds among the analyzed `paths`, or {} outside
+  a repository or when git cannot say."
+  [{:keys [git-executable root-directory] :as analyzer} paths open-text]
+  (-> (repository-root analyzer)
+      (task/then
+       (fn [repository-root-path]
+         (if-not repository-root-path
+           (task/resolved {})
+           (task/then
+            (git/uncommitted-files git-executable root-directory)
+            (fn [differing]
+              ;; Unsaved text can differ while the file on disk does not.
+              (let [unsaved-only (filterv #(and (not (contains? differing %)) (open-text %)) paths)]
+                (task/then
+                 (if (empty? unsaved-only)
+                   (task/resolved [])
+                   (git/tree-files git-executable root-directory "HEAD" unsaved-only))
+                 (fn [last-committed]
+                   (compared-with-commit analyzer
+                                         (merge (select-keys differing paths)
+                                                (into {} (map (juxt :path :blob)) last-committed))
+                                         open-text)))))))))
+      (task/recover (fn [_error] {}))))
+
 (defn- working-snapshot
-  "The working tree's snapshot of `facts`, the one built last when it read
-  the same files with the same configuration."
-  [analyzer configuration facts]
-  (let [inputs [configuration (mapv (juxt :path :content-key) facts)]
+  "The working tree's snapshot of `facts` and `changes`, the one built last
+  when it read the same of both with the same configuration."
+  [analyzer configuration facts changes]
+  (let [inputs [configuration (mapv (juxt :path :content-key) facts) changes]
         {built-inputs :inputs built :snapshot} @(:working-build analyzer)]
     (if (= inputs built-inputs)
       built
-      (let [snapshot-value (snapshot/build-snapshot facts {:id working-tree
-                                                           :label "Working tree"
-                                                           :time (js/Date.now)
-                                                           :weights (:weights configuration)
-                                                           :include-paths (:include-paths configuration)})]
+      (let [snapshot-value (line-changes/with-uncommitted-changes
+                            (snapshot/build-snapshot facts {:id working-tree
+                                                            :label "Working tree"
+                                                            :time (js/Date.now)
+                                                            :weights (:weights configuration)
+                                                            :include-paths (:include-paths configuration)})
+                            changes)]
         (reset! (:working-build analyzer) {:inputs inputs :snapshot snapshot-value})
         snapshot-value))))
 
@@ -353,15 +408,17 @@
    (fn [{:keys [own shown]}]
      ;; The cloud's own files come first, so files shown though ignored
      ;; never crowd them out.
-     (let [analyzed-paths (vec (take file-limit (concat (sort own) (sort shown))))]
+     (let [analyzed-paths (vec (take file-limit (concat (sort own) (sort shown))))
+           unsaved-text (or open-text (constantly nil))]
        (task/then
         (tree-sitter/parser-for (:bundle-directory analyzer) analyzed-paths)
         (fn [{:keys [parse error]}]
-          (task/then (working-tree-facts analyzer configuration analyzed-paths on-progress (or open-text (constantly nil))
-                                         parse)
-                     (fn [facts-list]
+          (task/then (task/all [(working-tree-facts analyzer configuration analyzed-paths on-progress unsaved-text parse)
+                                (uncommitted-changes analyzer analyzed-paths unsaved-text)])
+                     (fn [[facts-list changes]]
                        {:snapshot (working-snapshot analyzer configuration
-                                                    (wanted-facts configuration (marked-ignored facts-list shown)))
+                                                    (wanted-facts configuration (marked-ignored facts-list shown))
+                                                    changes)
                         :notices (filterv some? [(limit-notice (- (+ (count own) (count shown)) (count analyzed-paths)))
                                                  (parser-notice error)])}))))))))
 

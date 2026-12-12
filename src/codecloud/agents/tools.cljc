@@ -36,10 +36,12 @@
             (str "Start from the cloud's tools: cloud_overview gives the codebase's shape, page_details one page's "
                  "definitions and dependencies without reading it, uses_of every line using a definition, and "
                  "path_between why two pages are tied. Prefer page_details and uses_of to reading whole files. "
-                 "viewer_focus and cloud_view say what the person is looking at, so work can start there. wavescope's "
-                 "tools read files by their structure at several resolutions: outline a long file with "
-                 "get_summary_at_scale or query_wavelet_context and read only the lines that matter; "
-                 "get_cursor_context reads around the person's caret. Paths may be relative to the workspace folder. "
+                 "viewer_focus and cloud_view say what the person is looking at, so work can start there. "
+                 "To outline a long file, ask page_details, which names each definition with its lines, then "
+                 "read only the lines that matter. wavescope's tools read files by their structure: "
+                 "query_wavelet_context returns the lines around one line, get_summary_at_scale samples a range "
+                 "where page_details lists no definitions, as in prose, and get_cursor_context reads around the "
+                 "person's caret. Paths may be relative to the workspace folder. "
                  "The cloud's tools count lines from 1, as editors do, and wavescope's count from 0.")])))
 
 (def path-arguments
@@ -168,8 +170,8 @@
   "What the tools reading around a line say of themselves while they
   return the fine band alone."
   {"query_wavelet_context" (str "The exact lines of a file nearest one line, a fifth of the radius on either side and "
-                                "at least ten. Reads part of a file without reading all of it; get_summary_at_scale "
-                                "outlines a longer range.")
+                                "at least ten. Reads part of a file without reading all of it; page_details "
+                                "outlines a whole one.")
    "get_cursor_context" (str "The exact lines nearest the person's caret, in the file it is in, or in another file it "
                              "was last in when that file is named.")})
 
@@ -221,6 +223,23 @@
                                        peaks)]
         (string/join "\n" (cond-> parts
                              (< last-shown range-end) (conj (gap (inc last-shown) range-end))))))))
+
+(defn positions-under
+  "Takes get_important_positions' answer parsed with string keys. Give
+  `searched-folder` as the workspace names it, with forward slashes and no
+  trailing one, or blank for the workspace itself."
+  [search-answer searched-folder]
+  (if (or (string/blank? searched-folder) (not (sequential? (get search-answer "positions"))))
+    search-answer
+    (update search-answer "positions"
+            (partial mapv (fn [{file-name "filename" label "label" :as position}]
+                            (if-not file-name
+                              position
+                              (let [workspace-name (str searched-folder "/" file-name)]
+                                (cond-> (assoc position "filename" workspace-name)
+                                  label (assoc "label" (string/replace label
+                                                                       (str "(" file-name ")")
+                                                                       (str "(" workspace-name ")")))))))))))
 
 (defn wavescope-read
   "What a call of wavescope's `tool-name` read, as {:path :start :end

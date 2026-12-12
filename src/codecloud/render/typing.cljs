@@ -18,6 +18,12 @@
   [^js event]
   (and (or (.-ctrlKey event) (.-metaKey event)) (not (.-altKey event))))
 
+(defn committed-key?
+  "True when `event` comes with the keys held that show a changed page as
+  last committed, the inspect key with Shift."
+  [^js event]
+  (and (inspect-key? event) (.-shiftKey event)))
+
 (defn shortcut
   "Keys written as Windows and Linux write them, such as Ctrl+Alt+R, as
   this computer writes them, macOS showing Cmd, Option, and Shift as

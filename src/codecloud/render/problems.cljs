@@ -30,14 +30,16 @@
 (defn update-marks!
   "Marks the problems in `diagnostics`, a map of each file's path to its
   problems, on every page on screen whose code shows as text, hints left
-  unmarked. Lines being edited are read from their buffers."
+  unmarked, and none on a page showing its committed text. Lines being
+  edited are read from their buffers."
   [layer page-layer {:keys [diagnostics buffers]} theme-name]
   (let [most-marks 400
         text-showing 0.4
         placed (when (seq diagnostics)
                  (take most-marks
                        (for [{:keys [visual] :as page-object} (pages/all-pages page-layer)
-                             :when (and (:on-screen? page-object) (> (:text-share page-object 0) text-showing) visual)
+                             :when (and (:on-screen? page-object) (> (:text-share page-object 0) text-showing) visual
+                                        (not (:committed? visual)))
                              {:keys [path]} (:files visual)
                              :let [problems (get diagnostics path)
                                    lines (get-in buffers [path :lines])

@@ -7,6 +7,7 @@
             [codecloud.presentation.display-settings :as display-settings]
             [codecloud.presentation.editor-features :as editor-features]
             [codecloud.presentation.focus :as focus]
+            [codecloud.presentation.highlight :as highlight]
             [codecloud.presentation.layers :as layers]
             [codecloud.presentation.pairing :as pairing]
             [codecloud.presentation.palette :as palette]
@@ -76,11 +77,6 @@
   (let [linger-milliseconds 500]
     (swap! (:frame app) assoc :busy-until (+ (js/performance.now) linger-milliseconds))))
 
-(def ^:private look-inputs
-  "State that changes how pages look without moving them."
-  (juxt :focused-id :lifted-folder :hovered-id (comp (juxt :open? :query) :search)
-        :page-colors :folder-hues :active-layers :dirty-paths))
-
 (defn- editing-moved?
   "True when the caret, the selection, or the text being edited changed."
   [before after]
@@ -112,13 +108,18 @@
         arrangement-changed? (not= (:arrangement before) (:arrangement after))
         pairing-changed? (not= (:header-mode before) (:header-mode after))
         layout-changed? (or shown-changed? width-changed? arrangement-changed? pairing-changed? (nil? (:bases @frame)))
-        look-changed? (or layout-changed? (not= (look-inputs before) (look-inputs after)))
+        look-changed? (or layout-changed? (not= (scene/look-inputs before) (scene/look-inputs after)))
         buffers-changed? (or (and (not (identical? (:buffers before) (:buffers after)))
                                   (not= (buffer-lines before) (buffer-lines after)))
                              (not= (:editing before) (:editing after)))
         pinned-ids (windows-state/pinned-page-ids after)
-        pinned-changed? (not= (windows-state/pinned-page-ids before) pinned-ids)]
-    (when (and (or look-changed? buffers-changed? pinned-changed?) shown)
+        pinned-changed? (not= (windows-state/pinned-page-ids before) pinned-ids)
+        committed-view (:committed-view after)
+        committed-changed? (not= (:committed-view before) committed-view)]
+    (when committed-changed?
+      ;; What lies under the pointer moved with the page's new shape.
+      (swap! frame assoc-in [:pointer :moved?] true))
+    (when (and (or look-changed? buffers-changed? pinned-changed? committed-changed?) shown)
       (let [previous-visuals (:visuals @frame)
             visible-ids (shown/visible-ids after)
             bases (if layout-changed?
@@ -129,7 +130,8 @@
                             (scene/page-visuals shown after bases)
                             (:plain-visuals @frame))
             visuals (cond-> (scene/shaped-by-buffers plain-visuals after character-width)
-                      (seq (:buffers after)) pairing/reshaped
+                      committed-view (scene/shaped-as-committed committed-view character-width)
+                      (or (seq (:buffers after)) committed-view) pairing/reshaped
                       (seq pinned-ids) (scene/pinned-shapes pinned-ids character-width))
             held? (and (:editing after) shown-changed? (not width-changed?) (not arrangement-changed?)
                        (not pairing-changed?) (= visible-ids (:placed-ids @frame)))
@@ -247,22 +249,65 @@
                                               syntax-tokens (assoc :syntax-tokens syntax-tokens)
                                               semantic-tokens (assoc :semantic-tokens semantic-tokens))))))))
 
+(defn- with-change-bases
+  "`source` whose changed files carry the committed text to tint their lines
+  against."
+  [source node]
+  (let [base-texts (into {} (keep (fn [{:keys [path base-text]}] (when base-text [path base-text]))) (:files node))]
+    (cond-> source
+      (seq base-texts) (update :files (partial mapv (fn [{:keys [path] :as file}]
+                                                     (if-let [base-text (get base-texts path)]
+                                                       (assoc file :base-text base-text)
+                                                       file)))))))
+
+(defn- committed-source
+  "The source of the page shown as committed, as {:source-key :lines},
+  built once while the same committed view shows the same text. Both
+  versions are lexed by the built-in lexicons, so they color alike."
+  [{:keys [frame]} committed-view node files buffers]
+  (let [inputs (into [committed-view files] (map #(get-in buffers [(:path %) :lines])) (:files node))
+        {cached-inputs :inputs cached-source :source} (:committed-source @frame)]
+    (if (and cached-source (= (count inputs) (count cached-inputs)) (every? true? (map identical? inputs cached-inputs)))
+      cached-source
+      (let [lines (pages/panel-lines (:files (with-change-bases {:files files} node))
+                                     (fn [{:keys [path language text]}]
+                                       (if-let [buffer-lines (get-in buffers [path :lines])]
+                                         (highlight/tokenize-lines (or language :plain) buffer-lines)
+                                         (text/tokenize-source (or language :plain) (or text ""))))
+                                     (:view committed-view))
+            build-number (:committed-builds (swap! frame update :committed-builds (fnil inc 0)))
+            source {:source-key [:committed (:namespace-id committed-view) build-number] :lines lines}]
+        (swap! frame assoc :committed-source {:inputs inputs :source source})
+        source))))
+
+(defn- drawn-source-keys
+  "Function from namespace id to the key drawing caches take for its page."
+  [app snapshot]
+  (let [source-keys (source-keys-of app snapshot)]
+    (fn [namespace-id]
+      (shown/drawn-source-key (get source-keys namespace-id) (get-in snapshot [:namespaces namespace-id])))))
+
 (defn- source-lookup
   "Function from namespace id to its source in the shown snapshot when the
   text is here, as {:source-key :files}, or for a page with edited files
-  in the working tree, {:source-key :lines} holding the edited text."
+  in the working tree or shown as committed, {:source-key :lines} holding
+  the text it draws."
   [app]
-  (let [{:keys [snapshot sources buffers] :as state} @(:state app)
+  (let [{:keys [snapshot sources buffers committed-view] :as state} @(:state app)
         source-keys (source-keys-of app snapshot)
         edited? (and (seq buffers) (= :working-tree (:id snapshot)))]
     (fn [namespace-id]
       (when-let [source-key (get source-keys namespace-id)]
         (let [files (get sources source-key)
               node (get-in snapshot [:namespaces namespace-id])]
-          (or (when edited?
+          (or (when (and files (= namespace-id (:namespace-id committed-view)))
+                (committed-source app committed-view node files buffers))
+              (when edited?
                 (editing-view/edited-source app namespace-id node files buffers))
               (when files
-                (with-host-tokens state {:source-key source-key :files files} node))))))))
+                (with-host-tokens state
+                  (with-change-bases {:source-key (shown/drawn-source-key source-key node) :files files} node)
+                  node))))))))
 
 (defn- request-wanted-sources! [app now wanted-ids]
   (let [request-interval 150]
@@ -435,7 +480,7 @@
                                          :code-colors (display-settings/shown-code-colors state)
                                          :device-pixel-ratio (.getPixelRatio ^js (:renderer app))
                                          :source-of (source-lookup app)
-                                         :source-key-of (source-keys-of app (:snapshot state))
+                                         :source-key-of (drawn-source-keys app (:snapshot state))
                                          :build-budget (if (:resting? @(:frame app))
                                                          resting-build-milliseconds
                                                          moving-build-milliseconds)
@@ -452,13 +497,14 @@
   "Gathers each folder's pages in a cloud while the arrangement keeps
   folders together, and remembers where the clouds fall on screen."
   [app {:keys [elapsed motion night] clock :time}]
-  (let [{:keys [arrangement active-layers tint-clouds?] :as state} @(:state app)
+  (let [{:keys [arrangement active-layers layer-registry tint-clouds?] :as state} @(:state app)
         folder-clouds? (arrangement/shows-folder-clouds? arrangement)
         presence (folder-cloud-presence! app folder-clouds? elapsed)
         least-presence 0.01
         extents (folders/update-folders! (:folder-layer app)
                                          {:folders (if (> presence least-presence) (folder-members app) {})
-                                          :tint (layers/cloud-tint active-layers tint-clouds?)
+                                          :tint (when-not (layers/colored-alone? layer-registry active-layers)
+                                                  (layers/cloud-tint active-layers tint-clouds?))
                                           :presence presence
                                           :night night
                                           :time clock

@@ -7,6 +7,7 @@
             ["os" :as os]
             ["path" :as path]
             [cljs.test :refer [async deftest is]]
+            [clojure.string :as string]
             [codecloud.fixtures :as fixtures]
             [codecloud.io.analyzer :as analyzer]
             [codecloud.model.config :as config]))
@@ -18,6 +19,19 @@
 
 (defn- requires-of [snapshot namespace-id]
   (get-in snapshot [:namespaces namespace-id :requires]))
+
+(defn- git! [folder & arguments]
+  (.execFileSync child-process "git"
+                 (into-array (concat ["-c" "user.name=test" "-c" "user.email=test@localhost" "-c" "commit.gpgsign=false"]
+                                     arguments))
+                 #js {:cwd folder :stdio "pipe"}))
+
+(defn- changed-lines-by-page
+  "Page id to the size of its diff, for the pages that have one."
+  [snapshot]
+  (into {}
+        (keep (fn [[page-id page]] (some->> (get-in page [:metrics :changed-lines]) (vector page-id))))
+        (:namespaces snapshot)))
 
 (deftest reading-again-reuses-what-has-not-changed
   (async done
@@ -108,4 +122,59 @@
           (.catch (fn [error] (is (nil? error) (str "the reading failed: " (.-message error)))))
           (.finally (fn []
                       (fixtures/remove-folder! folder)
+                      (done)))))))
+
+(deftest pages-tell-how-far-they-are-from-the-last-commit
+  (async done
+    (let [repository (.mkdtempSync fs (path/join (.tmpdir os) "codecloud-changes-"))
+          ;; A cloud below the repository's root, as paths from git must not be taken from the root.
+          folder (path/join repository "service")
+          reader (analyzer/create-analyzer {:root-directory folder})
+          read! (fn [unsaved] (analyzer/analyze-working-tree reader (config/combine) {:open-text unsaved}))
+          no-unsaved (constantly nil)
+          core-text "(ns app.core)\n(defn start []\n  :started)\n"
+          util-text "(ns app.util)\n(defn helper [] 1)\n"
+          kept-text "(ns app.kept)\n(def kept 1)\n"
+          earlier (atom nil)]
+      (write! folder "src/app/core.clj" core-text)
+      (write! folder "src/app/util.clj" util-text)
+      (write! folder "src/app/kept.clj" kept-text)
+      (git! repository "init" "-q")
+      (git! repository "config" "core.autocrlf" "false")
+      (-> (read! no-unsaved)
+          (.then (fn [{:keys [snapshot]}]
+                   (is (= {} (changed-lines-by-page snapshot)) "nothing to compare with before the first commit")
+                   (git! repository "add" ".")
+                   (git! repository "commit" "-q" "-m" "first")
+                   (write! folder "src/app/core.clj" "(ns app.core)\n(defn start []\n  :running)\n")
+                   (write! folder "src/app/fresh.clj" "(ns app.fresh)\n(def one 1)\n(def two 2)\n")
+                   (write! folder "src/app/kept.clj" (string/replace kept-text "\n" "\r\n"))
+                   (read! no-unsaved)))
+          (.then (fn [{:keys [snapshot]}]
+                   (is (= {"app.core" 1 "app.fresh" 3} (changed-lines-by-page snapshot))
+                       "an edited line and a new file, while other line endings alone are no change")
+                   (is (= core-text (get-in snapshot [:namespaces "app.core" :files 0 :base-text])))
+                   (is (= "" (get-in snapshot [:namespaces "app.fresh" :files 0 :base-text])))
+                   (is (nil? (get-in snapshot [:namespaces "app.kept" :files 0 :base-text])))
+                   (reset! earlier snapshot)
+                   (read! {"src/app/util.clj" (str util-text "(def extra 2)\n")})))
+          (.then (fn [{:keys [snapshot]}]
+                   (is (= 1 (get (changed-lines-by-page snapshot) "app.util"))
+                       "unsaved text counts though the file is as committed")
+                   (read! no-unsaved)))
+          (.then (fn [{:keys [snapshot]}]
+                   (reset! earlier snapshot)
+                   (git! repository "add" ".")
+                   (git! repository "commit" "-q" "-m" "second")
+                   (read! no-unsaved)))
+          (.then (fn [{:keys [snapshot]}]
+                   (is (not (identical? @earlier snapshot)) "a commit makes a new snapshot though no file changed")
+                   (is (= {} (changed-lines-by-page snapshot)))
+                   (git! repository "mv" "service/src/app/util.clj" "service/src/app/tools.clj")
+                   (read! no-unsaved)))
+          (.then (fn [{:keys [snapshot]}]
+                   (is (= {} (changed-lines-by-page snapshot)) "a file only moved has no changed lines")))
+          (.catch (fn [error] (is (nil? error) (str "the reading failed: " (.-message error)))))
+          (.finally (fn []
+                      (fixtures/remove-folder! repository)
                       (done)))))))

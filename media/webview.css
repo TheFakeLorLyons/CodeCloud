@@ -1351,6 +1351,14 @@ body {
   color: var(--parse-error);
 }
 
+.swatch-mark {
+  background: color-mix(in srgb, var(--day-color) 34%, var(--panel));
+}
+
+:root[data-sky="night"] .swatch-mark {
+  background: color-mix(in srgb, var(--night-color) 30%, var(--panel));
+}
+
 .swatch-line {
   height: 3px;
   border-radius: 2px;

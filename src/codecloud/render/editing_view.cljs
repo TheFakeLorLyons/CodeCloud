@@ -10,6 +10,7 @@
             [codecloud.presentation.inspection :as inspection]
             [codecloud.presentation.page :as page]
             [codecloud.presentation.palette :as palette]
+            [codecloud.presentation.shown :as shown]
             [codecloud.render.pages :as pages]
             [codecloud.render.planes :as planes]
             [codecloud.render.text :as text]))
@@ -37,7 +38,7 @@
   (let [node-files (:files node)
         page-buffers (map #(get buffers (:path %)) node-files)]
     (when (some some? page-buffers)
-      (let [inputs (into [files] (map :lines page-buffers))
+      (let [inputs (-> [files] (into (map :lines) page-buffers) (into (map :base-key) node-files))
             {cached-inputs :inputs cached-source :source} (get-in @frame [:edited-sources namespace-id])]
         (if (and cached-source (= (count inputs) (count cached-inputs)) (every? true? (map identical? inputs cached-inputs)))
           cached-source
@@ -49,7 +50,8 @@
                                              (if-let [{buffer-lines :lines} (get buffers path)]
                                                (buffer-tokens cache path language-id buffer-lines)
                                                (text/tokenize-source language-id (or (text-of path) ""))))))
-                source {:source-key [:edited namespace-id (mapv #(vector (:epoch %) (:revision %)) (remove nil? page-buffers))]
+                source {:source-key (shown/drawn-source-key [:edited namespace-id (mapv #(vector (:epoch %) (:revision %)) (remove nil? page-buffers))]
+                                                      node)
                         :lines lines}]
             (swap! frame assoc-in [:edited-sources namespace-id] {:inputs inputs :source source})
             source))))))
@@ -232,9 +234,9 @@
 (defn line-screen-point
   "CSS pixel position on screen of zero-based screen column `visual` on
   line `line` of `path`, halfway up the line, or nil when the page does
-  not show that line."
+  not show that line, as one showing its committed text does not."
   [{:keys [visual screen-x screen-y pixels-per-unit]} path line visual-column]
-  (when (and visual (page/origin-panel-line (:files visual) path (inc line)))
+  (when (and visual (not (:committed? visual)) (page/origin-panel-line (:files visual) path (inc line)))
     (let [[x y] (local-line-point visual path line visual-column)]
       [(+ screen-x (* pixels-per-unit x)) (- screen-y (* pixels-per-unit y))])))
 

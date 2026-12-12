@@ -23,3 +23,5 @@ npm run e2e -- --only unit-*     # both, through the suite's runner
 ```
 
 A new `_test.cljc` file runs on the JVM as it is. On Node, it also needs a line in `codecloud/test_runner.cljs`.
+
+The JVM runs namespaces side by side. One that changes state others read, as `languages/catalog_test.cljc` does, marks its `ns` form `^:serial` and runs alone. `clojure -M:test-jvm --serial` runs them all one at a time.

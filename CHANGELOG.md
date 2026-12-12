@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.4.6, pre-alpha
+
+### 0.4.6
+
+BUGFIXES:
+- The agent hub no longer accepts a `Host` or `Origin` naming a domain that
+  begins with `127.`, such as `127.example.com`. The token was required
+  throughout.
+- A landmark search of a folder names its files from the workspace, so a
+  result can be passed straight back to another tool.
+IMPROVEMENTS:
+- The JVM tests run in seconds instead of minutes.
+- The agent hub tells agents to outline a long file with `page_details`.
+FEATURES:
+- A **Changes** color layer shades each page by its uncommitted diff, from
+  charcoal gray for unchanged to bright green for the most changed. Turn it on
+  under **Color by** in the Arrange panel. While on, it colors the pages by
+  itself, and its two colors can be changed from the legend.
+- Changed code stands on colored boxes, in a page's code and its minimap:
+  green behind added lines, yellow behind changed ones with the changed
+  characters deeper, and a thin red seam where lines were removed. They show
+  whatever layers are on, and a light sky draws them stronger.
+- Holding Ctrl+Shift, or Cmd+Shift on macOS, over a changed page while
+  **Changes** is on shows the page as last committed: removed lines come back
+  on red, changed lines show their old text on yellow, and added lines hide
+  behind a thin green seam. The page keeps its width and grows or shrinks
+  downward, and lets go when the keys come up. Uncheck **Ctrl+Shift hides new
+  code**, under **Color by**, to keep each stretch's new lines after its old
+  ones, marked `+`. The page being edited keeps its text.
+Impl details:
+- `codecloud.model.line-changes` compares each file with its text at the last commit by Myers' diff, splitting at lines found once on each side when two versions differ too much for one pass. A page's size of change counts a rewritten line once. Within each stretch the versions do not share, `line-diff` pairs the most alike lines as changed, by a dynamic program over how many pairs of neighboring characters they share, squared, and pairs none below 0.35, where edits measured 0.59 and up and unrelated lines 0.27 and down. `changed-spans` finds the characters between what two versions of a line share at each end.
+- `codecloud.presentation.line-marks` lays out the rows of each view, as the file is now, as last committed, and as committed with the new lines kept, with seams where a view leaves lines out, and wrapped lines carry their marks onto each row. The minimap gives each line a 17th texel for its marks, which the page shader draws as the text fades, and the palette has a color for each kind on both skies.
+- `codecloud.presentation.committed-view` picks the page the keys show and measures its committed text, and `scene/shaped-as-committed` sizes it on its own columns. A page shown as committed names no lines, so the inspect key, problem marks, results, and agents' highlights pass it by. The harness acts out changes in three orchard files with `changes=demo`.
+- The analyzer asks git which files differ from the last commit, and the working tree's snapshot carries each changed page's `:changed-lines` metric and its changed files' committed text. The view compares the lines it shows with that text, so the boxes follow typing. A commit re-reads the working tree when VS Code's git extension sees `HEAD` move. A repository without a commit, and a folder outside one, show no changes.
+- A layer marked `:alone?` mutes the others while on, and `heat-layer` takes `:from-zero?` and `:least-share`, so that one changed line already stands clear of an unchanged page.
+- `layout.cljc` hints its arrays, which ends the reflection that took nearly all of the JVM tests' time, and layouts come out bit for bit the same. The JVM runner runs namespaces side by side, on virtual threads where the JDK has them. A namespace marked `^:serial` runs alone, as `catalog_test.cljc` must, and `--serial` runs them all one at a time.
+- The REPL host's most deeply nested functions use `^:async` and `await`, with requests made of several messages going through `send-request!` as single ones do. The state that restyles pages is `scene/look-inputs`.
+- Unit tests cover the line diff, the line marks, the committed view, the Changes layer, reading a repository's changes, loading files in the REPL, requests with no server, loopback addresses, and folder search paths.
+
 ## 0.4.5, pre-alpha
 
 ### 0.4.5

@@ -10,6 +10,7 @@
             [codecloud.agents.presence :as presence]
             [codecloud.agents.roster :as roster]
             [codecloud.agents.tools :as tools]
+            [codecloud.io.files :as files]
             [codecloud.io.mcp-http :as mcp-http]
             [codecloud.io.mcp-stdio :as mcp-stdio]
             [codecloud.io.task :as task]
@@ -101,9 +102,8 @@
                      ["file" "directory" "page" "name" "from" "folder"])]
     (cond
       (not (string? target)) nil
-      (not (path/isAbsolute target)) target
-      (and (seq roots) (within? (first roots) target)) (let [relative (string/replace (path/relative (first roots) target) "\\" "/")]
-                                                         (if (string/blank? relative) "the workspace" relative))
+      (and (seq roots) (path/isAbsolute target)) (let [relative-target (files/relative-path (first roots) target)]
+                                                   (if (string/blank? relative-target) "the workspace" relative-target))
       :else target)))
 
 ;; Agents and presence
@@ -322,6 +322,20 @@
         result)
       :else result)))
 
+(defn- with-workspace-paths
+  "For wavescope's folder searches, which name files from the folder searched,
+  so the names fail when passed back to the hub. Safe for any tool's answer."
+  [workspace-roots tool-name {:strs [directory file]} wavescope-result]
+  (let [answer-text (get-in wavescope-result ["content" 0 "text"])
+        positions-answer (when (and (= "get_important_positions" tool-name) directory (not file)
+                                    (not (get wavescope-result "isError")) (string? answer-text))
+                           (try (js->clj (js/JSON.parse answer-text)) (catch :default _parse-error nil)))]
+    (if-not positions-answer
+      wavescope-result
+      (let [searched-folder (files/relative-path (first workspace-roots) directory)]
+        (assoc-in wavescope-result ["content" 0 "text"]
+                  (js/JSON.stringify (clj->js (tools/positions-under positions-answer searched-folder)) nil 2))))))
+
 (defn- run-wavescope-tool!
   "Resolves to wavescope's answer to session `session-id`'s call, its
   paths resolved first, recording what it read."
@@ -332,7 +346,7 @@
                    (task/then #(mcp-stdio/call-tool! % tool-name resolved))
                    (task/then (fn [result]
                                 (record-wavescope-read! hub session-id tool-name resolved result)
-                                (reshaped-answer hub tool-name result)))))))
+                                (reshaped-answer hub tool-name (with-workspace-paths roots tool-name resolved result))))))))
 
 (defn- run-cursor-tool!
   "Resolves to wavescope's answer about the person's caret, telling

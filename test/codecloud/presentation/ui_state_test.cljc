@@ -107,6 +107,13 @@
       (let [{:keys [effects]} (ui-state/handle loaded [:need-sources ["app.core" "app.db" "app.missing"]])
             [[_ message]] effects]
         (is (= ["app.core" "app.db"] (map :namespace-id (:namespaces message))))))
+    (testing "drawing takes a new key once the committed text to compare with changes, though the text stays"
+      (let [node {:files [{:path "src/app/db.clj"}]}
+            changed-since (fn [blob] (assoc-in node [:files 0 :base-key] blob))]
+        (is (= db-key (shown/drawn-source-key db-key node)) "an unchanged page keeps its source's key")
+        (is (distinct? db-key
+                       (shown/drawn-source-key db-key (changed-since "1a2b"))
+                       (shown/drawn-source-key db-key (changed-since "3c4d"))))))
     (testing "clicking again sets the page down; escape does too"
       (is (nil? (:focused-id (:state (ui-state/handle clicked [:click-namespace "app.db"])))))
       (is (some #{[:set-down "app.db"]} (:effects (ui-state/handle clicked [:escape])))))

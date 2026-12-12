@@ -80,18 +80,21 @@
    :neighbor-cutoff-node-count 260
    :neighbor-cutoff 45.0})
 
+;; Keep the ^doubles and ^ints hints: without them every aget and aset is a
+;; reflective call on the JVM, which made one layout test take minutes.
+
 (defn- number-array
   "Zero-filled array of doubles; a typed array in JavaScript, where the
   simulation's inner loops run."
-  [length]
+  ^doubles [length]
   #?(:clj (double-array length)
      :cljs (js/Float64Array. length)))
 
-(defn- zeroed-index-array [length]
+(defn- zeroed-index-array ^ints [length]
   #?(:clj (int-array length)
      :cljs (js/Int32Array. length)))
 
-(defn- index-array [values]
+(defn- index-array ^ints [values]
   #?(:clj (int-array values)
      :cljs (let [result (js/Int32Array. (count values))]
              (doseq [[index value] (map-indexed vector values)]
@@ -172,7 +175,7 @@
   [nodes group-key]
   (zipmap (distinct (map #(or (group-key %) "") nodes)) (range)))
 
-(defn- write-triple! [vertex-array index x y z]
+(defn- write-triple! [^doubles vertex-array index x y z]
   (let [offset (* 3 index)]
     (aset vertex-array offset (double x))
     (aset vertex-array (+ 1 offset) (double y))
@@ -273,13 +276,13 @@
              :anchored? (boolean (seq scaled-anchors))
              :alpha (volatile! (or alpha (if warm? 0.35 1.0)))}))))
 
-(defn- add-force! [forces index x y z]
+(defn- add-force! [^doubles forces index x y z]
   (let [offset (* 3 index)]
     (aset forces offset (+ (aget forces offset) x))
     (aset forces (+ 1 offset) (+ (aget forces (+ 1 offset)) y))
     (aset forces (+ 2 offset) (+ (aget forces (+ 2 offset)) z))))
 
-(defn- pair-repulsion [group-of first-index second-index repulsion same-group-share other-group-share]
+(defn- pair-repulsion [^ints group-of first-index second-index repulsion same-group-share other-group-share]
   (* repulsion (if (== (aget group-of first-index) (aget group-of second-index))
                  same-group-share
                  other-group-share)))
@@ -287,7 +290,7 @@
 (defn- repel-pair!
   "Pushes two nodes apart with an inverse-square repulsion scaled by
   their combined radius, and pushes harder while they overlap."
-  [positions radii forces first-index second-index repulsion collision collision-reach]
+  [^doubles positions ^doubles radii ^doubles forces first-index second-index repulsion collision collision-reach]
   (let [first-offset (* 3 first-index)
         second-offset (* 3 second-index)
         delta-x (- (aget positions second-offset) (aget positions first-offset))
@@ -325,7 +328,7 @@
   "Buckets nodes into a grid of cubes at least `cutoff` wide by counting
   sort, allocating only flat arrays. Returns the dimensions, each node's
   cell, and each cell's member range."
-  [positions node-count cutoff]
+  [^doubles positions node-count cutoff]
   (let [axis-bounds (fn [axis]
                       (loop [index 0 low ##Inf high ##-Inf]
                         (if (< index node-count)
@@ -348,7 +351,7 @@
                               (int (Math/floor (/ (- (aget positions (+ axis (* 3 index))) (first (nth bounds axis)))
                                                   cell-size))))
             cell (+ (* (+ (* (cell-coordinate 0) height) (cell-coordinate 1)) depth) (cell-coordinate 2))]
-        (aset cell-of index cell)
+        (aset cell-of index (int cell))
         (aset starts (inc cell) (inc (aget starts (inc cell))))))
     (dotimes [cell cell-count]
       (aset starts (inc cell) (+ (aget starts (inc cell)) (aget starts cell))))
@@ -365,7 +368,7 @@
   [{:keys [positions radii forces node-count group-of tuning]}]
   (let [{:keys [repulsion collision collision-reach neighbor-cutoff
                 same-folder-repulsion other-folder-repulsion]} tuning
-        {:keys [dimensions cell-of starts members]} (grid-cells positions node-count neighbor-cutoff)
+        {:keys [dimensions ^ints cell-of ^ints starts ^ints members]} (grid-cells positions node-count neighbor-cutoff)
         [width height depth] dimensions]
     (dotimes [first-index node-count]
       (let [cell (aget cell-of first-index)
@@ -393,7 +396,8 @@
                 (recur (inc neighbor-y))))
             (recur (inc neighbor-x))))))))
 
-(defn- pull-links! [{:keys [positions radii forces link-sources link-targets link-weights tuning]}]
+(defn- pull-links!
+  [{:keys [^doubles positions ^doubles radii forces ^ints link-sources ^ints link-targets ^doubles link-weights tuning]}]
   (let [{:keys [link-strength link-rest-scale link-rest-gap]} tuning]
     (dotimes [link-index (alength link-sources)]
       (let [source (aget link-sources link-index)
@@ -412,7 +416,7 @@
 (defn- gather!
   "Pulls every node toward the center of its group, for groups given as
   an index per node."
-  [{:keys [positions forces node-count]} group-of group-count strength]
+  [{:keys [^doubles positions forces node-count]} ^ints group-of group-count strength]
   (when (pos? strength)
     (let [sums (number-array (* 3 group-count))
           counts (number-array group-count)]
@@ -437,7 +441,7 @@
 (defn- hold-to-anchors!
   "Keeps anchored nodes inside their flattened anchor sphere, pulling
   weakly toward the center and stiffly at the edge."
-  [{:keys [positions forces radii node-count anchor-centers anchor-radii tuning]}]
+  [{:keys [^doubles positions forces ^doubles radii node-count ^doubles anchor-centers ^doubles anchor-radii tuning]}]
   (let [{:keys [anchor-containment anchor-cohesion anchor-depth-squash]} tuning]
     (dotimes [index node-count]
       (let [anchor-radius (aget anchor-radii index)]
@@ -455,7 +459,7 @@
 (defn- apply-gravity!
   "Pulls every node toward the middle, harder up and down and front to
   back, so the cloud spreads into a wide bank facing the default view."
-  [{:keys [positions forces node-count tuning]}]
+  [{:keys [^doubles positions forces node-count tuning]}]
   (let [{:keys [gravity vertical-squash depth-squash]} tuning]
     (when (pos? gravity)
       (dotimes [index node-count]
@@ -465,7 +469,7 @@
                       (* (- gravity) vertical-squash (aget positions (+ 1 offset)))
                       (* (- gravity) depth-squash (aget positions (+ 2 offset)))))))))
 
-(defn- integrate! [{:keys [positions velocities forces node-count tuning]} current-alpha]
+(defn- integrate! [{:keys [^doubles positions ^doubles velocities ^doubles forces node-count tuning]} current-alpha]
   (let [{:keys [velocity-retention maximum-speed]} tuning]
     (dotimes [index node-count]
       (let [offset (* 3 index)
@@ -525,7 +529,7 @@
   grows and close in again when it shrinks."
   [simulation id radius]
   (when-let [index (get (:index-of simulation) id)]
-    (aset (:radii simulation) index (double (/ radius (:unit simulation)))))
+    (aset ^doubles (:radii simulation) index (double (/ radius (:unit simulation)))))
   simulation)
 
 (def noticed-growth
@@ -536,7 +540,7 @@
 (defn growth
   "How far the most grown of `nodes`, {:id :radius} as create-simulation
   takes them, outgrew the room it has, as a share of that room."
-  [{:keys [index-of unit radii]} nodes]
+  [{:keys [index-of unit ^doubles radii]} nodes]
   (reduce (fn [largest {:keys [id radius]}]
             (let [index (get index-of id)
                   earlier (when index (aget radii index))]
@@ -550,7 +554,7 @@
   "Gives each of `nodes` the room it claims and each node in `anchors`, {id
   {:center :radius}}, its anchor, in place. The simulation wakes only as far
   as a node outgrew its room beyond noticed-growth."
-  [{:keys [index-of unit anchor-centers anchor-radii] :as simulation} nodes anchors]
+  [{:keys [index-of unit anchor-centers ^doubles anchor-radii] :as simulation} nodes anchors]
   (let [growth-heat 2
         resize-alpha 0.2
         grown (growth simulation nodes)]
@@ -568,7 +572,7 @@
 
 (defn position
   "World [x y z] of node `id`, or nil when the simulation does not hold it."
-  [{:keys [index-of positions unit]} id]
+  [{:keys [index-of ^doubles positions unit]} id]
   (when-let [index (get index-of id)]
     (let [offset (* 3 index)]
       [(* unit (aget positions offset))

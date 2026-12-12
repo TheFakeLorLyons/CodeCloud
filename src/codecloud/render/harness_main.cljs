@@ -5,6 +5,7 @@
   (:require [cljs.reader :as reader]
             [clojure.string :as string]
             [codecloud.model.ignored :as ignored]
+            [codecloud.model.line-changes :as line-changes]
             [codecloud.model.metrics :as metrics]
             [codecloud.model.new-file :as new-file]
             [codecloud.model.source :as source]
@@ -141,6 +142,7 @@
      :grid (remembered :grid)
      :shown-ignored (remembered :shown-ignored)
      :tint-clouds? (remembered :tint-clouds?)
+     :committed-hides-new? (remembered :committed-hides-new?)
      :inspector-minimized? (remembered :inspector-minimized?)
      :inspector-hidden? (remembered :inspector-hidden?)
      :repl-geometry (remembered :repl-geometry)
@@ -182,15 +184,44 @@
               :importance 0.1}]
     (assoc node :metrics (metrics/namespace-metrics node))))
 
+(def ^:private demo-committed-texts
+  "What `changes=demo` says three orchard files held at the last commit:
+  harvest a line since changed, a definition since removed, and one since
+  added; core a function since added and a line since changed; and util a
+  function since removed."
+  {"src/orchard/harvest.clj"
+   "(ns orchard.harvest\n  (:require [orchard.util :as util]))\n\n(defn basket [x]\n  (util/round x))\n\n(def picked-by :hand)\n\n(defn season [x]\n  (util/round-to x))\n"
+   "src/orchard/core.clj"
+   "(ns orchard.core\n  (:require [orchard.util :as util]\n            [orchard.soil :as soil]\n            [orchard.trees :as trees]))\n\n(defn plant [x]\n  (trees/prune (soil/moisture x)))\n\n(defn grow [x]\n  (trees/prune (util/normalize (soil/moisture x))))\n\n(defn tend [x]\n  (trees/prune (util/normalize (soil/moisture x))))\n"
+   "src/orchard/util.clj"
+   "(ns orchard.util\n  (:require [clojure.string :as str]))\n\n(defn clamp [x]\n  (str/trim (str x)))\n\n(defn squash [x]\n  (str/lower-case (str x)))\n\n(defn normalize [x]\n  (str/trim (str x)))\n\n(defn label [x]\n  (str/trim (str x)))\n\n(defn slug [x]\n  (str/trim (str x)))\n\n(defn ratio [x]\n  (str/trim (str x)))\n\n(defn spread [x]\n  (str/trim (str x)))\n\n(defn jitter [x]\n  (str/trim (str x)))\n\n(defn round-to [x]\n  (str/trim (str x)))\n"})
+
+(defn- demo-changes
+  "The uncommitted changes `changes=demo` acts out, as the analyzer reads
+  them from git, or none without it."
+  [bundle]
+  (if (= "demo" (query-parameter "changes"))
+    (into {}
+          (keep (fn [[path committed-text]]
+                  (when-let [text (some #(when (= path (:path %)) (:text %)) (apply concat (vals (:sources bundle))))]
+                    [path {:changed-lines (line-changes/changed-line-count (source/split-lines committed-text)
+                                                                           (source/split-lines text))
+                           :base-key "demo"
+                           :base-text committed-text}])))
+          demo-committed-texts)
+    {}))
+
 (defn- generated-shown? []
   ((ignored/shown-predicate (ignored/chosen-paths (remembered :shown-ignored))) "target/generated.clj"))
 
 (defn- working-snapshot
-  "The bundle's working tree with the pages of the files made since, and
-  the page of the ignored file once the viewer chooses to see it."
+  "The bundle's working tree with the pages of the files made since, the
+  page of the ignored file once the viewer chooses to see it, and the
+  changes `changes=demo` acts out."
   [bundle]
   (cond-> (update (:snapshot bundle) :namespaces merge (update-vals @made-files :node))
-    (generated-shown?) (assoc-in [:namespaces "orchard.generated"] (generated-node))))
+    (generated-shown?) (assoc-in [:namespaces "orchard.generated"] (generated-node))
+    :always (line-changes/with-uncommitted-changes (demo-changes bundle))))
 
 (defn- source-files
   "A page's files for `source-key`. The bundle holds only working-tree

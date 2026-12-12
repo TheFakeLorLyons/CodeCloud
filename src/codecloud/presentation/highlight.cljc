@@ -4,6 +4,7 @@
   (:require [codecloud.languages.lexer :as lexer]
             [codecloud.languages.lexicons :as lexicons]
             [codecloud.model.source :as source]
+            [codecloud.presentation.line-marks :as line-marks]
             [codecloud.presentation.page :as page]))
 
 (defn tokenize-lines
@@ -49,7 +50,8 @@
   "The rows a line `line` of tokens draws on when it wraps as `wrapping`
   says: each the line's tokens from where the row starts to where the next
   does, later rows beginning with the line's indent, without its number,
-  and at the bracket depth reached where they start."
+  and at the bracket depth reached where they start, each with its share
+  of the line's change marks."
   [{:keys [tokens bracket-depth number] :as line} {:keys [breaks indent]}]
   (let [placed (placed-tokens tokens)
         starts (into [0] breaks)
@@ -67,7 +69,7 @@
                              (if (< column start) (second (bracket-step depth [kind shown])) depth))
                            (or bracket-depth 0)
                            placed)]
-         (assoc line
+         (assoc (line-marks/row-piece line start end (if (or (zero? segment) (zero? indent)) 0 indent))
                 :tokens (if (or (zero? segment) (zero? indent)) (vec pieces) (into [indentation] pieces))
                 :number (when (zero? segment) number)
                 :bracket-depth depth)))

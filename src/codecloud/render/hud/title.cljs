@@ -9,6 +9,7 @@
             [codecloud.presentation.arrangement :as arrangement]
             [codecloud.presentation.jump-trail :as jump-trail]
             [codecloud.presentation.layer-coloring :as layer-coloring]
+            [codecloud.presentation.layers :as layers]
             [codecloud.presentation.page :as page]
             [codecloud.presentation.presence-state :as presence-state]
             [codecloud.presentation.visibility :as visibility]
@@ -56,7 +57,8 @@
   [{:keys [arrangement layer-registry active-layers] :as state}]
   (let [placement (when-not (= :folders arrangement) (:label (arrangement/arrangement arrangement)))
         colors (when-not (layer-coloring/colored-by-default? state)
-                 (let [labels (keep #(when (contains? active-layers (:key %)) (:label %)) layer-registry)]
+                 (let [coloring (layers/coloring-keys layer-registry active-layers)
+                       labels (keep #(when (contains? coloring (:key %)) (:label %)) layer-registry)]
                    (if (seq labels) (string/join " + " labels) "Gray")))]
     (when (or placement colors)
       (string/join ", " (remove nil? [placement colors])))))

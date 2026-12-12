@@ -11,7 +11,7 @@
 
 (def jobs
   [{:name "unit-node" :command ["clojure" "-M:build" "test"] :estimate 120 :timeout 1800}
-   {:name "unit-jvm" :command ["clojure" "-M:test-jvm"] :estimate 480 :timeout 1800}
+   {:name "unit-jvm" :command ["clojure" "-M:test-jvm"] :estimate 15 :timeout 1800}
    {:name "goldens" :driver "goldens.cljs" :needs #{:cli} :estimate 5}
    {:name "language-adapters" :driver "language_adapters.cljs" :needs #{:cli} :estimate 180 :timeout 1800}
    {:name "many-files" :driver "many_files.cljs" :needs #{:cli :harness} :estimate 60 :timeout 1800}

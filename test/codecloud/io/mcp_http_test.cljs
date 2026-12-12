@@ -63,10 +63,15 @@
                          (exchange port {:headers (headers-for) :body "{not json"})
                          (exchange port {:headers (headers-for) :body "[]"})
                          (exchange port {:headers (assoc (headers-for) "Origin" "http://localhost:6274") :body initialize-body})
-                         (exchange port {:method "PUT" :headers (headers-for) :body initialize-body})])))
+                         (exchange port {:method "PUT" :headers (headers-for) :body initialize-body})
+                         (exchange port {:headers (assoc (headers-for) "Origin" "http://127.evil.example") :body initialize-body})
+                         (exchange port {:headers (assoc (headers-for) "Host" "127.evil.example:80") :body initialize-body})
+                         (exchange port {:headers (assoc (headers-for) "Host" "127.0.0.1.evil.example") :body initialize-body})
+                         (exchange port {:headers (assoc (headers-for) "Host" "127.0.0.2:80" "Origin" "http://127.0.0.2:6274")
+                                         :body initialize-body})])))
           (.then (fn [answers]
                    (let [[wrong-path no-token wrong-token web-page wrong-host plain-text unreadable empty-batch
-                          local-page put] (vec answers)]
+                          local-page put named-like-page named-like-host dotted-like-host other-loopback] (vec answers)]
                      (is (= 404 (:status wrong-path)))
                      (is (= 401 (:status no-token)))
                      (is (= "Bearer realm=\"CodeCloud\"" (get-in no-token [:headers "www-authenticate"])))
@@ -79,11 +84,21 @@
                      (is (= -32700 (get-in unreadable [:body "error" "code"])))
                      (is (= 400 (:status empty-batch)))
                      (is (= 200 (:status local-page)) "a page served on this computer may connect")
-                     (is (= 405 (:status put))))))
+                     (is (= 405 (:status put)))
+                     (is (= 403 (:status named-like-page)) "a domain beginning with 127 is a web page's like any other")
+                     (is (= 403 (:status named-like-host)))
+                     (is (= 403 (:status dotted-like-host)))
+                     (is (= 200 (:status other-loopback)) "every address in 127.0.0.0/8 is this computer"))))
           (.catch (fn [error] (is (nil? error) (str "requests failed: " (.-message error)))))
           (.finally (fn []
                       (some-> @server-holder mcp-http/stop!)
                       (done)))))))
+
+(deftest only-loopback-addresses-count-as-this-computer
+  (doseq [address ["localhost" "::1" "127.0.0.1" "127.1.2.3" "127.1"]]
+    (is (mcp-http/loopback-address? address) address))
+  (doseq [address ["0.0.0.0" "192.168.1.4" "127.example.com" "127.0.0.1.example.com" "1127.0.0.1" nil]]
+    (is (not (mcp-http/loopback-address? address)) (str address))))
 
 (deftest a-session-from-initialize-to-delete
   (async done

@@ -610,6 +610,8 @@
    uniform float minimapOpacity;
    uniform float hasMinimap;
    uniform vec3 syntaxColors[10];
+   uniform vec3 markColors[3];
+   uniform vec3 markStrengths;
    uniform float highlight;
    uniform float pulse;
    uniform float pill;
@@ -624,8 +626,33 @@
    }
 
    vec4 runAt(float line, float slot) {
-     vec2 texel = vec2(mod(line, 16.0) * 16.0 + slot, floor(line / 16.0));
+     vec2 texel = vec2(mod(line, 16.0) * 17.0 + slot, floor(line / 16.0));
      return texture2D(minimap, (texel + 0.5) / minimapSize) * 255.0;
+   }
+
+   // A changed line's box, its changed characters' deeper box, and the
+   // seams marking lines left out above or below it, as its text tiles
+   // draw them up close.
+   vec3 withMarks(vec3 color, float line, float character, float inRow, float linePixels) {
+     vec4 marks = runAt(line, 16.0);
+     float kind = floor(marks.r + 0.5);
+     if (kind > 0.5) {
+       vec3 boxColor = markColors[int(kind) - 1];
+       color = mix(color, boxColor, markStrengths.x * minimapOpacity);
+       float changed = step(marks.b, character) * step(character, marks.a - 0.001) * step(marks.b + 0.5, marks.a);
+       color = mix(color, boxColor, changed * markStrengths.y * minimapOpacity);
+     }
+     float seams = floor(marks.g + 0.5);
+     float above = mod(seams, 4.0);
+     float below = floor(seams / 4.0);
+     float seamHeight = max(0.14, 1.2 / linePixels);
+     if (above > 0.5 && inRow < seamHeight) {
+       color = mix(color, markColors[int(above) - 1], markStrengths.z * minimapOpacity);
+     }
+     if (below > 0.5 && inRow > 1.0 - seamHeight) {
+       color = mix(color, markColors[int(below) - 1], markStrengths.z * minimapOpacity);
+     }
+     return color;
    }
 
    void main() {
@@ -654,6 +681,7 @@
          float linePixels = 1.0 / max(fwidth(codePoint.y), 0.00001);
          float character = (inColumn - gutterWidth) / characterWidth;
          if (character >= 0.0 && character < codeCharacters) {
+           color = withMarks(color, line, character, fract(codePoint.y), linePixels);
            vec4 extent = runAt(line, 15.0);
            float bar = step(extent.r, character) * step(character, extent.g);
            float near = smoothstep(1.4, 3.4, linePixels);

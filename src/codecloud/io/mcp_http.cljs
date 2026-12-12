@@ -32,11 +32,17 @@
 
 ;; Who may ask
 
-(def ^:private loopback-hosts #{"localhost" "127.0.0.1" "::1" "[::1]"})
+(def ^:private loopback-hosts #{"localhost" "::1" "[::1]"})
+
+(def ^:private loopback-ipv4
+  "127.0.0.0/8, in full or short form. Match it against the whole host name:
+  a domain such as 127.example.com begins the same way and can lead
+  anywhere."
+  #"127(\.\d{1,3}){1,3}")
 
 (defn- loopback-host? [host-name]
   (boolean (and host-name (or (contains? loopback-hosts host-name)
-                              (string/starts-with? host-name "127.")))))
+                              (re-matches loopback-ipv4 host-name)))))
 
 (defn loopback-address?
   "True when listening at `address` reaches only this computer."

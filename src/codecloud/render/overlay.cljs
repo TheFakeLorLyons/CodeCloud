@@ -2,6 +2,7 @@
   "Overlay facts worked out each frame, the labels, the folder clouds on
   screen, and the hovered thing."
   (:require [codecloud.presentation.arrangement :as arrangement]
+            [codecloud.presentation.committed-view :as committed-view]
             [codecloud.presentation.edit-session :as edit-session]
             [codecloud.presentation.wording :as wording]
             [codecloud.presentation.zoom :as zoom]
@@ -148,7 +149,8 @@
      :clear? (clear-test app)}))
 
 (defn refresh-hover!
-  "Picks under the pointer when it moved and reports the hovered page."
+  "Picks under the pointer when it moved, reports the hovered page, and
+  shows the page under it as committed while the keys for that are held."
   [app]
   (let [{:keys [pointer drag carried]} @(:frame app)]
     (when (and (:moved? pointer) (nil? drag) (nil? carried))
@@ -160,9 +162,12 @@
         (swap! (:frame app) assoc :hover hover)
         (when (not= (select-keys previous [:kind :id :path]) (select-keys hover [:kind :id :path]))
           (swap! (:frame app) assoc :hover-since (js/performance.now)))
-        (let [hovered-id (when (contains? #{:namespace :code} (:kind hit)) (:id hit))]
+        (let [hovered-id (when (contains? #{:namespace :code} (:kind hit)) (:id hit))
+              committed-id (committed-view/wanted-page @(:state app) hovered-id (:committed-key? @(:frame app)))]
           (when (not= hovered-id (:hovered-id @(:state app)))
-            ((:dispatch! app) [:hover hovered-id])))
+            ((:dispatch! app) [:hover hovered-id]))
+          (when (not= committed-id (get-in @(:state app) [:committed-view :namespace-id]))
+            ((:dispatch! app) [:show-committed committed-id])))
         (set! (.. ^js (.-domElement ^js (:renderer app)) -style -cursor)
               (cond
                 (gestures/text-cursor? app hit) "text"

@@ -1,7 +1,8 @@
 (ns codecloud.presentation.layers
   "Color layers. A page blends the colors of every layer on, mixed in Oklab,
   and stays gray otherwise. A layer has :key, :label, :prepare, :color,
-  :describe, and :legend, and may add :weight, :recolor, and :entry."
+  :describe, and :legend, and may add :weight, :recolor, :entry, and :alone?,
+  which mutes the other layers while it is on."
   (:require [clojure.string :as string]
             [codecloud.collections :as collections]
             [codecloud.languages.catalog :as catalog]
@@ -226,7 +227,7 @@
 (def ^:private text-metrics
   "Measurements every page has, whatever its language. The rest need an
   adapter to read the page."
-  #{:lines :flags})
+  #{:lines :flags :changed-lines})
 
 (defn- measured?
   "True when `metric` means something for `node`, as a measurement of text
@@ -242,8 +243,10 @@
 (defn heat-layer
   "A layer shading pages from `low` to `high` by where their `metric`
   falls in the snapshot's range, along the logarithm with :log-scale?.
-  Pages the metric cannot measure take the unclassified color."
-  [{layer-key :key :keys [label metric low high log-scale? unit low-label high-label]}]
+  Pages the metric cannot measure take the unclassified color. :from-zero?
+  starts the range at zero instead of the smallest page, and :least-share
+  sets any page above zero at least that far toward `high`."
+  [{layer-key :key :keys [label metric low high log-scale? from-zero? least-share unit low-label high-label]}]
   (let [scaled (fn [node]
                  (let [value (max 0 (measurement metric node))]
                    (if log-scale? (Math/log (inc value)) value)))]
@@ -253,7 +256,7 @@
      :prepare (fn [snapshot]
                 (let [nodes (vals (:namespaces snapshot))
                       values (map scaled (filter #(measured? metric %) nodes))]
-                  {:least (if (seq values) (reduce min values) 0)
+                  {:least (if (and (seq values) (not from-zero?)) (reduce min values) 0)
                    :most (reduce max 0 values)
                    :low low
                    :high high
@@ -261,7 +264,10 @@
      :recolor (fn [context overrides] (merge context (select-keys (get overrides layer-key) [:low :high])))
      :color (fn [{:keys [least most] ramp-low :low ramp-high :high} node]
               (if (measured? metric node)
-                (let [share (if (> most least) (/ (- (scaled node) least) (- most least)) 0)]
+                (let [ranged (if (> most least) (/ (- (scaled node) least) (- most least)) 0)
+                      share (if (and least-share (pos? (measurement metric node)))
+                              (+ least-share (* (- 1 least-share) ranged))
+                              ranged)]
                   {:day (color/mix-oklch (:day ramp-low) (:day ramp-high) share)
                    :night (color/mix-oklch (:night ramp-low) (:night ramp-high) share)})
                 palette/unclassified))
@@ -296,9 +302,26 @@
     (heat-layer {:key :length :label "Length" :metric :lines :log-scale? true :low low :high high
                  :unit "lines" :low-label "short" :high-label "long"})))
 
+(def changes-layer
+  "What the working tree has changed since the last commit. It mutes the other
+  layers, as their colors blended in would hide which pages changed."
+  (let [[low high] (theme-pair :changes-low :changes-high)
+        ;; Keeps a one-line change clearly apart from an unchanged page.
+        smallest-change-share 0.35]
+    (assoc (heat-layer {:key :changes :label "Changes" :metric :changed-lines :low low :high high
+                        :log-scale? true :from-zero? true :least-share smallest-change-share
+                        :low-label "unchanged" :high-label "most changed"})
+           :alone? true
+           :describe (fn [_context node]
+                       (let [changed-lines (get-in node [:metrics :changed-lines] 0)]
+                         (case changed-lines
+                           0 "unchanged"
+                           1 "1 line changed"
+                           (str changed-lines " lines changed")))))))
+
 (def built-in
   "The layers every cloud offers, in the order the panel lists them."
-  [language-layer folder-layer dependents-layer importance-layer complection-layer length-layer])
+  [language-layer folder-layer dependents-layer importance-layer complection-layer length-layer changes-layer])
 
 ;; Layers from the cloud file
 
@@ -389,6 +412,19 @@
 (defn layer-color [{:keys [color]} context node]
   (color context node))
 
+(defn colored-alone?
+  "True while a layer that mutes the others is among the `enabled` keys."
+  [layers enabled]
+  (boolean (some #(and (:alone? %) (contains? enabled (:key %))) layers)))
+
+(defn coloring-keys
+  "Which of the `enabled` keys color pages now, for whatever explains the
+  colors in view."
+  [layers enabled]
+  (if (colored-alone? layers enabled)
+    (into #{} (comp (filter :alone?) (map :key) (filter enabled)) layers)
+    enabled))
+
 (defn page-color
   "A page's {:day :night} color blended from the layers whose keys are in
   `enabled`, or nil when none of them colors it."
@@ -404,9 +440,10 @@
   enabled layer colors and for a page shown though ignored, which stays
   gray."
   [layers contexts enabled snapshot]
-  (into {}
-        (map (fn [[id node]] [id (when-not (:ignored? node) (page-color layers contexts enabled node))]))
-        (:namespaces snapshot)))
+  (let [coloring (coloring-keys layers enabled)]
+    (into {}
+          (map (fn [[id node]] [id (when-not (:ignored? node) (page-color layers contexts coloring node))]))
+          (:namespaces snapshot))))
 
 (defn folder-hues
   "Map of page id to the hue of its folder's color by day, which the

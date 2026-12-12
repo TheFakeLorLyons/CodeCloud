@@ -26,6 +26,14 @@
   [snapshot namespace-id]
   [namespace-id (mapv :content-key (get-in snapshot [:namespaces namespace-id :files]))])
 
+(defn drawn-source-key
+  "What drawing caches know a page's source by. It moves with a commit even
+  while the text, and so `source-key`, stays."
+  [source-key node]
+  (if (some :base-key (:files node))
+    [source-key (mapv :base-key (:files node))]
+    source-key))
+
 (defn source-of
   "Files of a namespace in the shown snapshot, when their text is here."
   [state namespace-id]

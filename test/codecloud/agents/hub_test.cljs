@@ -128,6 +128,17 @@
           (.then (fn [result]
                    (is (not (get result "isError")) "with neither file nor directory, the workspace folder is searched")
                    (is (= 3 (count (get (js->clj (js/JSON.parse (result-text result))) "positions"))))
+                   (agent/call-tool! @agent-holder "get_important_positions" {"directory" "src" "limit" 3})))
+          (.then (fn [result]
+                   (is (not (get result "isError")) (result-text result))
+                   (let [positions (get (js->clj (js/JSON.parse (result-text result))) "positions")
+                         file-names (map (fn [position] (get position "filename")) positions)]
+                     (is (seq file-names))
+                     (is (every? (fn [file-name] (string/starts-with? file-name "src/")) file-names)
+                         "a folder's files are named from the workspace")
+                     (agent/call-tool! @agent-holder "query_wavelet_context" {"file" (first file-names) "center" 0}))))
+          (.then (fn [result]
+                   (is (not (get result "isError")) "a name a search gave reads its file")
                    (agent/call-tool! @agent-holder "get_summary_at_scale" {"file" "../../package.json" "start" 0 "end" 5})))
           (.then (fn [result]
                    (is (true? (get result "isError")))

@@ -90,9 +90,10 @@
 
 (defn- covered-spans
   "Page-local rectangles covering lines `start` to `end` of `path`, the
-  whole file when the lines are unknown, clipped to the file."
+  whole file when the lines are unknown, clipped to the file, or none on a
+  page showing its committed text."
   [page-object path start end]
-  (when-let [line-count (file-line-count page-object path)]
+  (when-let [line-count (when-not (get-in page-object [:visual :committed?]) (file-line-count page-object path))]
     (let [{:keys [geometry files]} (:visual page-object)
           last-line (max 1 line-count)
           first-shown (min (max 1 (or start 1)) last-line)

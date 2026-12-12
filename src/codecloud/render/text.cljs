@@ -7,6 +7,7 @@
             [codecloud.model.source :as source]
             [codecloud.presentation.code-colors :as code-colors]
             [codecloud.presentation.highlight :as highlight]
+            [codecloud.presentation.line-marks :as line-marks]
             [codecloud.presentation.palette :as palette]))
 
 (def label-font-family
@@ -92,10 +93,33 @@
           :else kept))
       kept)))
 
+(defn- draw-marks!
+  "Draws a row's change marks from line-marks behind its text: its box
+  from `code-left` to `right`, its changed characters' deeper box, and its
+  seams along its top and bottom."
+  [^js context {:keys [change change-span gap-before gap-after]} theme-name {:keys [code-left right top level advance]}]
+  (let [{:keys [box characters seam]} (get line-marks/strengths theme-name)
+        seam-height (max 1 (* 0.14 level))
+        fill! (fn [kind strength left rectangle-top width height]
+                (set! (.-globalAlpha context) strength)
+                (set! (.-fillStyle context) (palette/hex-of theme-name (get line-marks/color-keys kind)))
+                (.fillRect context left rectangle-top width height))]
+    (when change
+      (fill! change box code-left top (- right code-left) level)
+      (when-let [[span-start span-end] change-span]
+        (when (< span-start span-end)
+          (fill! change characters (+ code-left (* advance span-start)) top (* advance (- span-end span-start)) level))))
+    (when gap-before
+      (fill! gap-before seam code-left top (- right code-left) seam-height))
+    (when gap-after
+      (fill! gap-after seam code-left (- (+ top level) seam-height) (- right code-left) seam-height))
+    (set! (.-globalAlpha context) 1)))
+
 (defn tile-texture
   "{:texture} of the rows' lines `first-line` up to `end-line`, drawn at
   `level` canvas pixels per line on a clear background, in the colors and
-  font styles `code-colors` gives on sky `theme-name`."
+  font styles `code-colors` gives on sky `theme-name`, over the change
+  marks of changed lines."
   [editor-font {:keys [gutter-characters code-characters]} lines first-line end-line level code-colors theme-name]
   (let [font (code-font editor-font level "500")
         advance (measured-advance font)
@@ -117,13 +141,15 @@
     (set! (.-font context) font)
     (set! (.-textBaseline context) "middle")
     (doseq [line-index (range first-line end-line)]
-      (let [{:keys [tokens number bracket-depth family]} (get lines line-index)
-            y (* level (+ 0.5 (- line-index first-line)))]
-        (when number
+      (let [{:keys [tokens number mark bracket-depth family] :as line} (get lines line-index)
+            top (* level (- line-index first-line))
+            y (+ top (* 0.5 level))]
+        (draw-marks! context line theme-name {:code-left code-left :right width :top top :level level :advance advance})
+        (when-let [gutter-text (if number (str number) mark)]
           (use-font! font)
           (set! (.-fillStyle context) (:color (code-colors/style code-colors theme-name :gutter)))
           (set! (.-textAlign context) "right")
-          (.fillText context (str number) number-right y))
+          (.fillText context gutter-text number-right y))
         (set! (.-textAlign context) "left")
         (doseq [[kind shown column depth] (visible-runs tokens code-characters (or bracket-depth 0))]
           (when-not (= :space kind)

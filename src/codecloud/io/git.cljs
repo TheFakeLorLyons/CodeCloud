@@ -45,6 +45,40 @@
                        "--directory" "--no-empty-directory"])
              (fn [output] (vec (distinct (split-null-separated output))))))
 
+(defn- committed-blobs
+  "{path blob} of the last commit's version of each file in `git diff --raw -z`
+  output, nil for a file it lacks. A record there is a header and then one
+  path, or for a rename the old path and the new."
+  [output]
+  (loop [remaining (seq (split-null-separated output))
+         blobs {}]
+    (if-let [header (first remaining)]
+      (let [[_old-mode _new-mode old-object _new-object status] (string/split header #" ")
+            renamed? (contains? #{"R" "C"} (subs status 0 1))
+            paths-named (if renamed? 2 1)]
+        (recur (drop (inc paths-named) remaining)
+               (assoc blobs
+                      (nth remaining paths-named)
+                      (when-not (re-matches #"0+" old-object) old-object))))
+      blobs)))
+
+(defn uncommitted-files
+  "What the Changes layer and line tints compare against, as {path blob} for
+  the files under `directory` that differ from the last commit, the blob nil
+  for a file that commit lacks. {} before the first commit."
+  [git-executable directory]
+  (let [;; Reading in the background must not take the index lock from the
+        ;; viewer's own git commands.
+        background-options ["--no-optional-locks" "-c" "core.quotePath=false"]]
+    (-> (task/all [(run-git git-executable directory
+                            (into background-options ["diff" "--raw" "-z" "--no-abbrev" "--relative" "-M" "HEAD" "--"]))
+                   (run-git git-executable directory
+                            (into background-options ["ls-files" "-z" "--others" "--exclude-standard"]))])
+        (task/then (fn [[diff-output untracked-output]]
+                     (merge (zipmap (split-null-separated untracked-output) (repeat nil))
+                            (committed-blobs diff-output))))
+        (task/recover (fn [_error] {})))))
+
 (def ^:private field-separator "\u001f")
 (def ^:private record-separator "\u001e")
 
@@ -80,10 +114,12 @@
            :blob object-id})))))
 
 (defn tree-files
-  "Every file in commit `sha` under the root, as {:path :blob}."
-  [git-executable directory sha]
-  (task/then (run-git git-executable directory ["-c" "core.quotePath=false" "ls-tree" "-r" "-z" sha])
-             (fn [output] (into [] (keep parse-tree-entry) (split-null-separated output)))))
+  "Every file in commit `sha` under the root, as {:path :blob}, or only those
+  among `paths` when given some."
+  ([git-executable directory sha] (tree-files git-executable directory sha []))
+  ([git-executable directory sha paths]
+   (task/then (run-git git-executable directory (into ["-c" "core.quotePath=false" "ls-tree" "-r" "-z" sha "--"] paths))
+              (fn [output] (into [] (keep parse-tree-entry) (split-null-separated output))))))
 
 (defn- parse-batch-output
   "Splits `git cat-file --batch` output into {object-id text}. Sizes count

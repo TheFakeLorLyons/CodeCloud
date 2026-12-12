@@ -152,6 +152,12 @@
                                 :parse-error? (boolean (:parse-error? node))})])))
           (:namespaces snapshot))))
 
+(defn look-inputs
+  "The renderer restyles when this differs between two states, so a state key
+  newly read by `page-visuals` or `edge-visuals` belongs here too."
+  [{:keys [focused-id lifted-folder hovered-id search page-colors folder-hues active-layers dirty-paths]}]
+  [focused-id lifted-folder hovered-id (:open? search) (:query search) page-colors folder-hues active-layers dirty-paths])
+
 (defn page-visuals
   "`bases-by-id` with the look of the moment, a :color-spec for the palette, the
   :folder-hue its cloud leans toward, :emphasis, :lifted?, and :dirty?
@@ -195,6 +201,25 @@
                     result))
                 (transient visuals)
                 visuals))))
+
+(defn shaped-as-committed
+  "`visuals` with the page `committed-view` names sized for its committed
+  text, the files' measures it holds by path, keeping its columns so it
+  grows or shrinks downward. The page keeps its size before as
+  :base-size and is marked :committed?."
+  [visuals {:keys [namespace-id files]} character-width]
+  (if-let [{:keys [geometry] :as visual} (get visuals namespace-id)]
+    (let [sized-files (mapv (fn [{:keys [path] :as file}]
+                              (if-let [measures (get files path)]
+                                (merge (dissoc file :wrapped-lines) measures)
+                                file))
+                            (:files visual))]
+      (assoc visuals namespace-id (assoc visual
+                                         :files sized-files
+                                         :geometry (page/geometry sized-files character-width (:columns geometry))
+                                         :base-size (or (:base-size visual) [(:width geometry) (:height geometry)])
+                                         :committed? true)))
+    visuals))
 
 (defn pinned-shapes
   "`visuals` with each page of `pinned-ids` in one column, as an editor

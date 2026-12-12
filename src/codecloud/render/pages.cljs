@@ -4,10 +4,12 @@
   read."
   (:require ["three" :as three]
             [codecloud.languages.catalog :as catalog]
+            [codecloud.model.source :as source]
             [codecloud.presentation.code-colors :as code-colors]
             [codecloud.presentation.color :as color]
             [codecloud.presentation.editor-features :as editor-features]
             [codecloud.presentation.highlight :as highlight]
+            [codecloud.presentation.line-marks :as line-marks]
             [codecloud.presentation.opacity :as opacity]
             [codecloud.presentation.page :as page]
             [codecloud.presentation.palette :as palette]
@@ -33,32 +35,66 @@
      :highlighted (lru/create)
      :shared {:syntax-colors #js {:value (into-array (repeatedly (count highlight/minimap-kinds) #(three/Vector3.)))}
               :ink-color #js {:value (three/Vector3.)}
+              :mark-colors #js {:value (into-array (repeatedly (count line-marks/kinds) #(three/Vector3.)))}
+              :mark-strengths #js {:value (three/Vector3.)}
               :empty-texture (minimap/empty-texture)}}))
 
 ;; Source text
 
+(defn- host-colored-tokens
+  "Token lines of `file`, in the host's colors where it gave them."
+  [{:keys [text language syntax-tokens semantic-tokens]}]
+  (cond-> (text/tokenize-source (or language :plain) (or text ""))
+    syntax-tokens (editor-features/with-syntax-kinds syntax-tokens)
+    semantic-tokens (editor-features/with-semantic-kinds semantic-tokens)))
+
+(defn- marked-lines
+  "The panel lines of a file with its :base-text, the text it had at the
+  last commit, as `view` shows it, each with its change marks."
+  [{:keys [language base-text]} token-lines depths family view]
+  (let [old-token-lines (if (= :current view) [] (text/tokenize-source (or language :plain) base-text))
+        old-depths (highlight/line-bracket-depths old-token-lines)
+        rows (line-marks/rows (source/split-lines base-text) (mapv #(apply str (map second %)) token-lines) view)]
+    (map (fn [{:keys [side index number] :as row}]
+           (merge {:tokens (case side
+                             :old (get old-token-lines index [])
+                             :new (get token-lines index [])
+                             [])
+                   :number number
+                   :bracket-depth (case side
+                                    :old (get old-depths index 0)
+                                    :new (get depths index 0)
+                                    0)
+                   :family family}
+                  (select-keys row line-marks/mark-keys)))
+         rows)))
+
 (defn panel-lines
   "Every line a page shows as {:tokens :number :bracket-depth :family},
-  with an unnumbered comment naming each file of a page of several."
-  ([files] (panel-lines files (fn [{:keys [text language syntax-tokens semantic-tokens]}]
-                                (cond-> (text/tokenize-source (or language :plain) (or text ""))
-                                  syntax-tokens (editor-features/with-syntax-kinds syntax-tokens)
-                                  semantic-tokens (editor-features/with-semantic-kinds semantic-tokens)))))
-  ([files tokens-of]
+  with an unnumbered comment naming each file of a page of several. A
+  file with its :base-text from the last commit shows as `view`, one of
+  line-marks/views, its rows carrying their change marks; past :current,
+  the committed text is lexed by the built-in lexicons."
+  ([files] (panel-lines files host-colored-tokens :current))
+  ([files tokens-of] (panel-lines files tokens-of :current))
+  ([files tokens-of view]
    (let [several? (> (count files) 1)]
      (into []
-           (mapcat (fn [{:keys [path language] :as file}]
+           (mapcat (fn [{:keys [path language base-text] :as file}]
                      (let [language-id (or language :plain)
                            comment-start (or (:line-comment (catalog/language language-id)) "//")
                            family (catalog/language-family language-id)
-                           token-lines (tokens-of file)]
+                           token-lines (tokens-of file)
+                           depths (highlight/line-bracket-depths token-lines)]
                        (concat (when several? [{:tokens [[:comment (str comment-start " " path)]]
                                                 :number nil :bracket-depth 0 :family family}])
-                               (map (fn [number tokens depth]
-                                      {:tokens tokens :number number :bracket-depth depth :family family})
-                                    (iterate inc 1)
-                                    token-lines
-                                    (highlight/line-bracket-depths token-lines))))))
+                               (if base-text
+                                 (marked-lines file token-lines depths family view)
+                                 (map (fn [number tokens depth]
+                                        {:tokens tokens :number number :bracket-depth depth :family family})
+                                      (iterate inc 1)
+                                      token-lines
+                                      depths))))))
            files))))
 
 (defn- highlighted-lines
@@ -119,7 +155,7 @@
 
 ;; Building pages
 
-(defn- page-material [{:keys [syntax-colors ink-color empty-texture]}]
+(defn- page-material [{:keys [syntax-colors ink-color mark-colors mark-strengths empty-texture]}]
   (three/ShaderMaterial.
    #js {:vertexShader shaders/page-vertex
         :fragmentShader shaders/page-fragment
@@ -130,6 +166,8 @@
                        :panelColor #js {:value (three/Vector3. 1 1 1)}
                        :accentColor #js {:value (three/Vector3. 0.5 0.5 0.5)}
                        :inkColor ink-color
+                       :markColors mark-colors
+                       :markStrengths mark-strengths
                        :opacity #js {:value 0.0}
                        :headerHeight #js {:value page/header-height}
                        :padding #js {:value page/padding}
@@ -277,8 +315,9 @@
 
 (defn- measure-page
   "A frame's first pass: eases the page's fade and position, places it, and
-  measures it on screen. A page reshaped by an edit keeps its top left
-  corner, and a page in the grid stands where its cell puts it."
+  measures it on screen. A page reshaped by an edit, or by showing its
+  committed text or ceasing to, keeps its top left corner, and a page in
+  the grid stands where its cell puts it."
   [page-object {:keys [^js camera ^js forward ^js right ^js up positions offset-of carried-id elapsed motion viewport
                        field-of-view display-mode pinned grid-area]}]
   (let [{:keys [id leaving? visual]} page-object
@@ -291,7 +330,8 @@
         wanted-offset (offset-of id anchor)
         local-shift (page-shift visual)
         previous-shift (:local-shift page-object [0 0])
-        settling-offset (if (and (not= local-shift previous-shift) (not (:edited? visual)))
+        holds-corner? (or (:edited? visual) (:committed? visual) (:was-committed? page-object))
+        settling-offset (if (and (not= local-shift previous-shift) (not holds-corner?))
                           (add-vectors (:offset page-object)
                                        (local-to-world (mapv - previous-shift local-shift) right up))
                           (:offset page-object))
@@ -320,6 +360,7 @@
         (assoc! :appearance appearance)
         (assoc! :offset offset)
         (assoc! :local-shift local-shift)
+        (assoc! :was-committed? (:committed? visual))
         (assoc! :layout-position layout-position)
         (assoc! :position [x y z])
         (assoc! :depth depth)
@@ -493,9 +534,18 @@
             (reset! last-asked [code-colors computed])
             computed))))))
 
+(def ^:private mark-rgb
+  "Day and night RGB of the box behind each kind of changed line, in the
+  order line-marks/kinds numbers them."
+  (mapv (fn [kind]
+          (let [color-key (get line-marks/color-keys kind)]
+            {:day (color/oklch->rgb (palette/color-of :day color-key))
+             :night (color/oklch->rgb (palette/color-of :night color-key))}))
+        line-marks/kinds))
+
 (defn- update-shared-colors!
   "Minimap colors for this moment of the day, shared by every page."
-  [{:keys [syntax-colors ink-color]} code-colors ink]
+  [{:keys [syntax-colors ink-color mark-colors mark-strengths]} code-colors ink]
   (let [kind-rgb (minimap-rgb code-colors)
         blended (fn [token-kind]
                   (let [{:keys [day] night-rgb :night} (get kind-rgb token-kind)]
@@ -504,7 +554,15 @@
       (let [[red green blue] (blended token-kind)]
         (.set ^js (aget (.-value syntax-colors) kind-index) red green blue)))
     (let [[red green blue] (blended :text)]
-      (.set ^js (.-value ink-color) red green blue))))
+      (.set ^js (.-value ink-color) red green blue))
+    (doseq [[kind-index {:keys [day] night-rgb :night}] (map-indexed vector mark-rgb)]
+      (let [[red green blue] (palette/mix-rgb day night-rgb ink)]
+        (.set ^js (aget (.-value mark-colors) kind-index) red green blue)))
+    (let [{day-strengths :day night-strengths :night} line-marks/strengths
+          strength-now (fn [strength-key]
+                         (let [by-day (get day-strengths strength-key)]
+                           (+ by-day (* ink (- (get night-strengths strength-key) by-day)))))]
+      (.set ^js (.-value mark-strengths) (strength-now :box) (strength-now :characters) (strength-now :seam)))))
 
 (defn update-pages!
   "Measures and draws every page this frame, spending `:build-budget`
@@ -615,10 +673,12 @@
     [(* width (- (.-x texture-point) 0.5)) (* height (- (.-y texture-point) 0.5))]))
 
 (defn line-at-point
-  "{:panel-line :origin} of the code under a page-local point, or nil."
+  "{:panel-line :origin} of the code under a page-local point, or nil, as
+  on a page showing its committed text, whose lines are no longer in its
+  files."
   [page-object local]
-  (let [{:keys [geometry files]} (:visual page-object)]
-    (when-let [panel-line (page/line-at geometry local)]
+  (let [{:keys [geometry files committed?]} (:visual page-object)]
+    (when-let [panel-line (when-not committed? (page/line-at geometry local))]
       (when-let [origin (page/panel-line-origin files panel-line)]
         {:panel-line panel-line :origin (dissoc origin :heading?)}))))
 

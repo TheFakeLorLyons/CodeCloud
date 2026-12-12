@@ -1,4 +1,6 @@
-(ns codecloud.languages.catalog-test
+(ns ^:serial codecloud.languages.catalog-test
+  "Marked serial for the JVM runner: these tests teach the catalog editor
+  languages, which other namespaces read."
   (:require [clojure.test :refer [deftest is testing]]
             [codecloud.languages.catalog :as catalog]
             [codecloud.model.ignore :as ignore]))

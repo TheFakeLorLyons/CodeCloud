@@ -27,15 +27,15 @@ Forever free, forever open source, forever opposed to exploitation and oligarchy
 
 | | |
 | --- | --- |
-| Version | 0.4.5, pre-alpha |
+| Version | 0.4.6, pre-alpha |
 | Languages highlighted | 19, and in VS Code every language its extensions color |
 | Languages read in depth* | 9 |
 | Arrangements** | 7 |
-| Color layers | 6 built in, plus any the cloud file defines |
+| Color layers | 7 built in, plus any the cloud file defines |
 | Environments | 8 built in, plus rooms described in settings |
-| Source | 41,400 lines of Clojure and ClojureScript in 189 namespaces, 90 of them as `.cljc` files |
-| Tests | 417 tests, 34,401 assertions |
-| Download | 2.7 MB |
+| Source | 45,100 lines of Clojure and ClojureScript in 232 namespaces, 109 of them as `.cljc` files |
+| Tests | 449 tests, 34,566 assertions |
+| Download | 3.2 MB |
 | Network use | None by default; analysis runs on the local machine, the agent hub and the server for HTML windows listen only on 127.0.0.1, the assistant talks only to the model provider you add, and windows load only what you open in them |
 
 > *Q: "What does 'in depth' mean?" \
@@ -65,6 +65,7 @@ Forever free, forever open source, forever opposed to exploitation and oligarchy
 | Go to definition | Ctrl-click, or Cmd-click on macOS, a name in readable code to fly to its definition, a Clojure name found through its namespace's aliases and refers, with a menu when several match, then back and forward along the jumps as a browser walks its history |
 | The inspect key | Ctrl, or Cmd on macOS, held over readable code lights a name the cloud defines gold and previews its whole definition at the pointer, which the wheel scrolls through its file in the cloud, a bracket with its partner, a keyword with the form it names, and a literal with the collection holding it |
 | Color layers | Language, Folder, Dependents, Importance, Complection, and Length, blended on each page, plus custom layers and colors |
+| Uncommitted changes | The **Changes** layer shades each page on its own by how many lines differ from the last commit, charcoal gray for none and bright green for the most. Changed code stands on colored boxes whatever layers are on, green behind added lines, yellow behind changed ones with the changed characters deeper, and a thin red seam where lines were removed. Holding Ctrl+Shift over a changed page with Changes on shows it as last committed |
 | Complection | A score for each definition from its length, branches, nesting, asynchronous work, state changes, and flagged names |
 | Editing in the cloud | A click on readable code places a caret that stays while you click around the cloud, and each change reaches VS Code's document unsaved; brackets come in pairs, Clojure indents as Calva and cljfmt indent it, and the bracket at the caret shows its partner |
 | Find and replace | Ctrl+F opens a find bar over the file being edited, each match boxed in green on its page, with switches for case, whole words as the file's language reads them, and regular expressions; Ctrl+H adds the replace row, replacing one match at a time or every match as one change undo takes back |
@@ -131,6 +132,7 @@ Markdown, EDN, JSON, YAML, TOML, CSV, XML, SVG, Mermaid, and text files join the
 | Ctrl-click or Cmd-click a name | Fly to its definition |
 | Alt+Left and Alt+Right, or the mouse's back and forward buttons | Go back along the jumps to definitions, files, and folders, or forward again |
 | Hold Ctrl or Cmd over readable code | Light a name gold and preview its definition, or light a bracket's partner, a keyword's form, or a literal's collection |
+| Hold Ctrl+Shift or Cmd+Shift over a changed page, with **Changes** on | See it as last committed: removed lines come back on red, changed lines show their old text, and added lines hide behind a green seam, or stay after the old ones, marked `+`, with **Ctrl+Shift hides new code** unchecked in the Arrange panel |
 | Scroll while a preview shows | Scroll through the previewed file, the preview growing to the window's height first; over a grid cell, the wheel zooms the cell and the preview closes |
 | Click readable code | Edit in place; Esc closes the find, clears results and notices, then stops |
 | Ctrl+F while editing, or over a page brought closer (Cmd+F on macOS) | Find in the file |
@@ -326,7 +328,7 @@ CodeCloud runs an MCP server, the agent hub, inside VS Code, so AI agents can le
 
 The cloud's tools count lines from 1, as editors do, and wavescope's count from 0. Paths may be relative to the workspace folder, and the hub refuses any path outside the workspace's folders.
 
-wavescope answers a read around a line with three bands, the exact lines nearest it, the signatures further out, and the sections beyond, and with its strongest peaks, which mostly repeat the exact lines. The hub passes on the exact lines alone, which costs agents far fewer tokens. **Add the medium and coarse bands**, in the Coworkers pane, or `codecloud.agents.wavescopeBands` set to `all`, passes on everything, which helps agents find their way in a large codebase. wavescope lists a summary's lines by the strength of their peaks, and the hub puts them back in order of line.
+wavescope answers a read around a line with three bands, the exact lines nearest it, the signatures further out, and the sections beyond, and with its strongest peaks, which mostly repeat the exact lines. The hub passes on the exact lines alone, which costs agents far fewer tokens. **Add the medium and coarse bands**, in the Coworkers pane, or `codecloud.agents.wavescopeBands` set to `all`, passes on everything, which helps agents find their way in a large codebase. wavescope lists a summary's lines by the strength of their peaks, and the hub puts them back in order of line. It names the files of a folder's landmarks from the folder searched, and the hub names them from the workspace, so they pass straight back to other calls.
 
 The cloud shows where agents work. Each agent wears a badge of its initials beside the line it read, announced, or changed last, with a line saying what it is doing. What an agent reads through the hub gets a band that fades over four minutes, and a change no person made glows on its lines for a quarter hour, with a chip counting the lines added and removed. CodeCloud credits each change to the agent that read or announced its file last, and says the credit is a guess. Agents never move the camera, so a pin from `point_out` waits at its line until you click it. **Follow** keeps the camera on one agent until you move it, its line framed in the part of the view the panes leave, or its page whole when the agent read the whole file, and the Coworkers pane lists the agents, their pins, and what they did lately.
 
@@ -477,6 +479,7 @@ The measurements are `:lines`, `:functions`, `:definitions`, `:references`, `:de
 | 0.4.3 | Windows of web pages, HTML, Markdown, PDFs, and images, the grid, commands for a page, toolbars that hide, Ctrl+Alt+R in the cloud, and the Ignored list |
 | 0.4.4 | The inspect key with definitions previewed at the pointer and jumps walked back and forward, find and replace, tabs and a zoom for each grid cell, terminals in the REPL pane and the grid, agents followed as they connect, the test suite, file types as pages, Markdown and notebook windows rendered by VS Code, and every language VS Code knows read as pages with its grammars and language features |
 | 0.4.5 | Windows whose pages answer the pointer at any display scale, the Views pane's files and folders on the trail of jumps, Ctrl+Alt+H for the whole cloud, and conversations that outlast their cloud's tab |
+| 0.4.6 | Uncommitted changes as a color layer, boxes behind changed lines, and the committed text under Ctrl+Shift, a stricter host check on the agent hub, and JVM tests in seconds |
 
 | TODOs | State |
 | --- | --- |
@@ -539,7 +542,7 @@ The build calls the ClojureScript compiler directly and bundles with esbuild. It
 npm install
 clojure -M:build release            # dist/extension.js, dist/analysis-worker.js, dist/webview.js, and dist/wavescope.mjs
 clojure -M:build test               # tests on Node
-npx vsce package                    # codecloud-0.4.5.vsix
+npx vsce package                    # codecloud-0.4.6.vsix
 clojure -M:build cli harness        # command-line analyzer and browser harness
 node dist/cli.js summary path/to/project
 node dist/cli.js bundle path/to/project --history 20   # then open dev/index.html?data=project

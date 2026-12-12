@@ -49,8 +49,8 @@
 
 (def ^:private viewer-preferences
   "Preferences remembered for every cloud, as how the viewer likes to work."
-  [:display-mode :totals-open? :title-summary-hidden? :auto-hide-bars? :tint-clouds? :inspector-minimized? :inspector-hidden? :repl-geometry
-   :dock])
+  [:display-mode :totals-open? :title-summary-hidden? :auto-hide-bars? :tint-clouds? :committed-hides-new? :inspector-minimized?
+   :inspector-hidden? :repl-geometry :dock])
 
 (defn- viewer-preference-key [preference]
   (str "codecloud." (name preference)))
@@ -78,6 +78,7 @@
                              :title-summary-hidden? (configuration/remembered (:global-state host) (viewer-preference-key :title-summary-hidden?))
                              :auto-hide-bars? (configuration/remembered (:global-state host) (viewer-preference-key :auto-hide-bars?))
                              :tint-clouds? (configuration/remembered (:global-state host) (viewer-preference-key :tint-clouds?))
+                             :committed-hides-new? (configuration/remembered (:global-state host) (viewer-preference-key :committed-hides-new?))
                              :inspector-minimized? (configuration/remembered (:global-state host) (viewer-preference-key :inspector-minimized?))
                              :inspector-hidden? (configuration/remembered (:global-state host) (viewer-preference-key :inspector-hidden?))
                              :repl-geometry (configuration/remembered (:global-state host) (viewer-preference-key :repl-geometry))
@@ -354,7 +355,12 @@
                                  (fn [repository-root]
                                    (let [relative (path/relative repository-root root-directory)]
                                      (not (or (string/starts-with? relative "..") (path/isAbsolute relative)))))
-                                 #(common/debounce! session :history settle-milliseconds (fn [] (snapshots/load-history! session))))))
+                                 #(common/debounce! session :history settle-milliseconds
+                                                    (fn []
+                                                      (snapshots/load-history! session)
+                                                      ;; A commit leaves the files alone but settles their changes.
+                                                      (when (:configuration @(:state session))
+                                                        (snapshots/analyze! session)))))))
     (when (panels/panel-active? panel)
       (reset! (:active-session host) session))
     (register! session)

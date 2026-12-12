@@ -348,6 +348,40 @@
    :edges [{:from "app.core" :to "app.db" :kind :load :cyclic? false}
            {:from "app.ui.views" :to "app.db" :kind :load :cyclic? false}]})
 
+(defn- keys-looked-up
+  "Only lookups on the state itself are recorded, not on the maps inside it."
+  [state-reader state-values]
+  (let [looked-up (atom #{})
+        recording-state (reify #?(:clj clojure.lang.ILookup :cljs ILookup)
+                          (#?(:clj valAt :cljs -lookup) [_ state-key]
+                            (swap! looked-up conj state-key)
+                            (get state-values state-key))
+                          (#?(:clj valAt :cljs -lookup) [_ state-key not-found]
+                            (swap! looked-up conj state-key)
+                            (get state-values state-key not-found)))]
+    (state-reader recording-state)
+    @looked-up))
+
+(deftest restyling-watches-everything-the-looks-read
+  (let [shown-ids (set (keys (:namespaces small-snapshot)))
+        page-bases (scene/page-bases small-snapshot :folders shown-ids 0.5)
+        ;; The arrangement moves pages, which the renderer watches apart.
+        watched-elsewhere #{:arrangement}]
+    (doseq [[description state-values] [["nothing chosen" {}]
+                                        ["pages picked out" {:focused-id "app.db"
+                                                             :hovered-id "app.core"
+                                                             :lifted-folder "src/app"
+                                                             :search {:open? true :query "db"}}]]]
+      (testing description
+        (let [watched-keys (keys-looked-up scene/look-inputs state-values)
+              looks {"page-visuals" (fn [state] (scene/page-visuals small-snapshot state page-bases))
+                     "edge-visuals" (fn [state] (scene/edge-visuals small-snapshot state shown-ids))}]
+          (doseq [[look-name compute-look] looks
+                  :let [keys-used (keys-looked-up compute-look state-values)]]
+            (is (seq keys-used) look-name)
+            (is (empty? (remove (into watched-keys watched-elsewhere) keys-used))
+                (str look-name " reads a key that look-inputs leaves out"))))))))
+
 (deftest scene-view-model
   (is (= {:prefix "app.ui." :leaf "views"} (scene/label-parts {:name "app.ui.views" :kind :namespace})))
   (is (= {:prefix "" :leaf "user"} (scene/label-parts {:name "user" :kind :namespace})))
