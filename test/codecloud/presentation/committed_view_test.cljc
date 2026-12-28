@@ -18,7 +18,7 @@
                 "app.db" {:files [{:path "src/app/db.clj" :content-key "d1" :line-count 1 :longest-line 9}]}}})
 
 (def ^:private viewing
-  "A state with the Changes layer on and both pages' text here."
+  "Changes is on, and both pages' text is here."
   (assoc ui-state/initial-state
          :snapshot snapshot
          :display-mode :code
@@ -59,11 +59,88 @@
     (is (= [[:send {:type :view/save-preference :key :committed-hides-new? :value false}]] effects))
     (is (= :committed-and-new (get-in state [:committed-view :view])) "the page shown takes the new view at once")
     (is (= 7 (get-in state [:committed-view :files "src/app/core.clj" :line-count]))
-        "the old lines and, after each stretch's, its new ones"))
-  (testing "the choice comes back with the host's preferences"
-    (is (false? (:committed-hides-new? (:state (ui-state/handle ui-state/initial-state
-                                                                [:host {:type :host/init :committed-hides-new? false}])))))
-    (is (true? (:committed-hides-new? (:state (ui-state/handle ui-state/initial-state [:host {:type :host/init}])))))))
+        "the old lines and, after each stretch's, its new ones")))
+
+(defn- toggled [state]
+  (ui-state/handle state [:toggle-side-by-side {:path "src/app/core.clj" :line 2}]))
+
+(def ^:private pointing-at-core
+  (assoc viewing :hovered-id "app.core"))
+
+(deftest the-keys-put-a-changed-page-side-by-side-and-back
+  (let [{:keys [state effects]} (toggled pointing-at-core)]
+    (is (= #{"app.core"} (:side-by-side state)))
+    (is (= [[:keep-in-view {:namespace-id "app.core" :path "src/app/core.clj" :line 2}]] effects))
+    (is (= #{} (:side-by-side (:state (toggled state))))))
+  (testing "as the held keys show it, off its shrunken edge too"
+    (let [held (assoc (committed-view/showing viewing "app.core") :hovered-id nil)
+          {:keys [state]} (toggled held)]
+      (is (= #{"app.core"} (:side-by-side state)))
+      (is (nil? (:committed-view state)))))
+  (is (= #{} (:side-by-side (:state (toggled (assoc viewing :hovered-id "app.db"))))) "nothing changed there")
+  (is (= #{} (:side-by-side (:state (toggled viewing)))) "no page is under the pointer"))
+
+(deftest a-page-side-by-side-compares-both-versions
+  (let [side-by-side (:state (toggled pointing-at-core))]
+    (is (nil? (committed-view/compared viewing)) "nothing to work out while no page is")
+    (is (= {"app.core" {:own-side :new :versions [["c1" "b1" nil]] :text-here? true}} (committed-view/compared side-by-side)))
+    (is (= [[committed-text current-text]] (map (juxt :old :new) (committed-view/both-versions side-by-side "app.core"))))
+    (is (not= (committed-view/compared side-by-side)
+              (committed-view/compared (assoc-in side-by-side [:buffers "src/app/core.clj" :lines] ["(ns app.core)"])))
+        "unsaved text is compared too")
+    (is (nil? (committed-view/wanted-page side-by-side "app.core" true)) "the held keys leave it alone")
+    (is (false? (get-in (committed-view/compared (assoc side-by-side :sources {})) ["app.core" :text-here?]))
+        "it stays while new text is on its way")
+    (is (= {} (committed-view/compared (assoc side-by-side :active-layers #{}))) "it goes with Changes off")
+    (is (= {} (committed-view/compared (assoc side-by-side :editing {:namespace-id "app.core"})))
+        "and while the page is edited")))
+
+(def ^:private earlier-text
+  "(ns app.core)\n(start)\n")
+
+(def ^:private viewing-earlier
+  "At a commit, with the pointer over core, whose text now isn't here yet.
+  Its page has since gained a file, db is the same, and log is gone."
+  (assoc viewing
+         :hovered-id "app.core"
+         :active-layers #{}
+         :snapshot {:id "abc" :namespaces {"app.core" {:files [{:path "src/app/core.clj" :content-key "a1"}]}
+                                           "app.db" (get-in snapshot [:namespaces "app.db"])
+                                           "app.log" {:files [{:path "src/app/log.clj" :content-key "l1"}]}}}
+         :working-snapshot (update-in snapshot [:namespaces "app.core" :files] conj
+                                      {:path "src/app/core.cljs" :content-key "s1"})
+         :sources {["app.core" ["a1"]] [{:path "src/app/core.clj" :text earlier-text}]}))
+
+(deftest a-page-of-an-earlier-commit-stands-beside-itself-now
+  (let [{:keys [state effects]} (toggled viewing-earlier)
+        text-arrived (assoc-in state [:sources ["app.core" ["c1" "s1"]]]
+                               [{:path "src/app/core.clj" :text current-text} {:path "src/app/core.cljs" :text "(ns app.core)"}])]
+    (testing "without the Changes layer, asking for the text now"
+      (is (= #{"app.core"} (:side-by-side state)))
+      (is (= [[:working-tree [{:namespace-id "app.core" :source-key ["app.core" ["c1" "s1"]]}]]]
+             (for [[effect-kind message] effects :when (= :send effect-kind)] ((juxt :snapshot-id :namespaces) message))))
+      (is (= {"app.core" {:own-side :old :versions [["a1" "c1" nil] [nil "s1" nil]] :text-here? false}}
+             (committed-view/compared state))))
+    (testing "each file is paired by path, one it lacked then being empty"
+      (is (true? (get-in (committed-view/compared text-arrived) ["app.core" :text-here?])))
+      (is (= [["src/app/core.clj" earlier-text current-text] ["src/app/core.cljs" "" "(ns app.core)"]]
+             (map (juxt :path :old :new) (committed-view/both-versions text-arrived "app.core")))))
+    (is (= #{} (:side-by-side (:state (toggled state)))))
+    (is (nil? (committed-view/wanted-page viewing-earlier "app.core" true)) "the held keys show nothing there"))
+  (testing "a page's only file is compared with itself wherever it stood"
+    (let [moved (-> viewing-earlier
+                    (assoc-in [:snapshot :namespaces "app.core" :files 0 :path] "old/core.clj")
+                    (assoc-in [:working-snapshot :namespaces "app.core" :files] [{:path "src/app/core.clj" :content-key "c1"}])
+                    (assoc :sources {["app.core" ["a1"]] [{:path "old/core.clj" :text earlier-text}]
+                                     ["app.core" ["c1"]] [{:path "src/app/core.clj" :text current-text}]}))]
+      (is (= [["old/core.clj" earlier-text current-text]]
+             (map (juxt :path :old :new) (committed-view/both-versions moved "app.core"))))))
+  (testing "a page that is the same now, or gone, says so"
+    (doseq [[namespace-id notice] {"app.db" "This page is the same now."
+                                   "app.log" "This page is no longer in the code."}
+            :let [{:keys [state]} (toggled (assoc viewing-earlier :hovered-id namespace-id))]]
+      (is (= [notice] (:notices state)))
+      (is (= #{} (:side-by-side state))))))
 
 (deftest the-committed-page-keeps-its-columns-and-corner
   (let [character-width 0.6

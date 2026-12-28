@@ -1,0 +1,204 @@
+{"R/cli.R"
+ {:language :r,
+  :files ["R/cli.R"],
+  :parse-error? false,
+  :doc "The two commands: noclip prints a level, escape plays one.",
+  :definitions
+  [["usage" :function 0]
+   ["run_command" :function 0]
+   ["level_from" :function 0]
+   ["noclip_main" :function 1]
+   ["escape_main" :function 1]],
+  :requires ["R/game.R" "R/level.R" "R/notes.R" "R/options.R"],
+  :external []},
+ "R/game.R"
+ {:language :r,
+  :files ["R/game.R"],
+  :parse-error? false,
+  :doc
+  "Escape: walking a level to its exit before the hum or the smiler catches",
+  :definitions
+  [["MOVES" :value 0]
+   ["WAIT" :value 0]
+   ["WATER_RESTORES" :value 0]
+   ["new_escape" :function 2]
+   ["draw_escape" :function 2]
+   ["ending" :function 0]
+   ["take_turn" :function 0]
+   ["play" :function 2]],
+  :requires ["R/level.R" "R/maze.R" "R/smiler.R"],
+  :external []},
+ "R/level.R"
+ {:language :r,
+  :files ["R/level.R"],
+  :parse-error? false,
+  :doc
+  "A level of the Backrooms: its theme, its exit, the almond water lying",
+  :definitions
+  [["theme" :function 0]
+   ["THEMES" :value 0]
+   ["GLYPHS" :value 1]
+   ["format.theme" :function 0]
+   ["scatter_water" :function 0]
+   ["generate_level" :function 2]
+   ["banner" :function 1]
+   ["draw_map" :function 2]
+   ["summary.level" :function 0]
+   ["print.level" :function 0]],
+  :requires ["R/maze.R" "R/rng.R"],
+  :external []},
+ "R/maze.R"
+ {:language :r,
+  :files ["R/maze.R"],
+  :parse-error? false,
+  :doc
+  "The corridors: a grid of cells carved into a maze by a walk that backs up",
+  :definitions
+  [["START" :value 6]
+   ["SIDES" :value 5]
+   ["STEPS" :value 0]
+   ["Maze" :type 1]
+   ["size" :function 4]
+   ["size,Maze" :function 0]
+   ["passages<-" :function 0]
+   ["passages<-,Maze" :function 0]
+   ["show,Maze" :function 0]
+   ["opposite" :function 0]
+   ["position" :function 2]
+   ["neighbor" :function 0]
+   ["neighbors" :function 0]
+   ["open_passage" :function 1]
+   ["through" :function 2]
+   ["exits" :function 1]
+   ["distances" :function 5]
+   ["carve" :function 2]],
+  :requires [],
+  :external ["methods"]},
+ "R/notes.R"
+ {:language :r,
+  :files ["R/notes.R"],
+  :parse-error? false,
+  :doc "Field notes left by earlier wanderers, shown under --help.",
+  :definitions
+  [[".shelf" :value 0]
+   ["note" :function 0]
+   ["lamplight" :function 0]
+   ["epilog" :function 1]],
+  :requires [],
+  :external []},
+ "R/options.R"
+ {:language :r,
+  :files ["R/options.R"],
+  :parse-error? false,
+  :doc
+  "The options both commands take, each a whole number in a range.",
+  :definitions
+  [["%||%" :function 1]
+   ["whole_number" :function 0]
+   ["OPTIONS" :value 2]
+   ["refuse" :function 0]
+   ["read_options" :function 1]],
+  :requires [],
+  :external ["stats"]},
+ "R/rng.R"
+ {:language :r,
+  :files ["R/rng.R"],
+  :parse-error? false,
+  :doc
+  "Xorshift32, the generator every noclip shares, so one seed draws the",
+  :definitions
+  [["WORD" :value 0]
+   ["HALF" :value 0]
+   ["GOLDEN" :value 0]
+   ["%xor%" :function 0]
+   ["Xorshift32" :type 2]
+   ["Xorshift32$state" :value 0]
+   ["Xorshift32$seeded" :function 0]
+   ["Xorshift32$draw" :function 0]
+   ["Xorshift32$below" :function 0]
+   ["Xorshift32$choice" :function 0]],
+  :requires [],
+  :external ["methods"]},
+ "R/smiler.R"
+ {:language :r,
+  :files ["R/smiler.R"],
+  :parse-error? false,
+  :doc
+  "The smiler, which closes in one cell at a time along the shortest way.",
+  :definitions [["stalk" :function 1]],
+  :requires ["R/maze.R"],
+  :external []},
+ "README.md"
+ {:language :markdown,
+  :files ["README.md"],
+  :parse-error? false,
+  :doc nil,
+  :definitions [],
+  :requires [],
+  :external []},
+ "bin/escape.R"
+ {:language :r,
+  :files ["bin/escape.R"],
+  :parse-error? false,
+  :doc "Plays a level: Rscript bin/escape.R --seed 7 --moves ddssa",
+  :definitions [["script" :value 0] ["root" :value 0]],
+  :requires
+  ["R/cli.R"
+   "R/game.R"
+   "R/level.R"
+   "R/maze.R"
+   "R/notes.R"
+   "R/options.R"
+   "R/rng.R"
+   "R/smiler.R"],
+  :external []},
+ "bin/noclip.R"
+ {:language :r,
+  :files ["bin/noclip.R"],
+  :parse-error? false,
+  :doc
+  "Prints a level: Rscript bin/noclip.R --seed 7 --width 8 --height 5 --level 0",
+  :definitions [["script" :value 0] ["root" :value 0]],
+  :requires
+  ["R/cli.R"
+   "R/game.R"
+   "R/level.R"
+   "R/maze.R"
+   "R/notes.R"
+   "R/options.R"
+   "R/rng.R"
+   "R/smiler.R"],
+  :external []},
+ "tests/testthat.R"
+ {:language :r,
+  :files ["tests/testthat.R"],
+  :parse-error? false,
+  :doc "Runs the package's tests, as R CMD check does.",
+  :definitions [],
+  :requires [],
+  :external ["testthat"]},
+ "tests/testthat/helper-levels.R"
+ {:language :r,
+  :files ["tests/testthat/helper-levels.R"],
+  :parse-error? false,
+  :doc
+  "Loaded before every test file, which then share what it defines.",
+  :definitions [["lobby" :function 2] ["row_of" :function 1]],
+  :requires ["R/level.R"],
+  :external []},
+ "tests/testthat/test-game.R"
+ {:language :r,
+  :files ["tests/testthat/test-game.R"],
+  :parse-error? false,
+  :doc nil,
+  :definitions [],
+  :requires ["R/game.R" "R/level.R" "tests/testthat/helper-levels.R"],
+  :external []},
+ "tests/testthat/test-maze.R"
+ {:language :r,
+  :files ["tests/testthat/test-maze.R"],
+  :parse-error? false,
+  :doc nil,
+  :definitions [],
+  :requires ["R/maze.R" "R/rng.R"],
+  :external []}}

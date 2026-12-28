@@ -1,7 +1,6 @@
 (ns codecloud.render.find-view
-  "Boxes the find's matches on the edited page, the current one stronger.
-  Only lines on screen are boxed, and boxes move only when the matches or
-  the page's place on screen change."
+  "Boxes around the find's matches on the edited page. Only lines on screen
+  get one."
   (:require ["three" :as three]
             [codecloud.presentation.color :as color]
             [codecloud.presentation.editing-state :as editing-state]
@@ -17,8 +16,7 @@
     geometry))
 
 (defn- outline-mesh
-  "A rectangle's outline, a line a pixel wide at any size, drawn over the
-  page's text and unseen until given an opacity."
+  "A pixel wide at any size."
   []
   (let [^js outline (three/LineLoop. outline-geometry (three/LineBasicMaterial. #js {:transparent true :depthTest false
                                                                                       :depthWrite false :opacity 0}))]
@@ -26,10 +24,7 @@
     (set! (.-renderOrder outline) 3)
     outline))
 
-(defn create-layer
-  "Fills and outlines for the boxes, kept in pools, with the matches last
-  found and what the boxes last showed."
-  []
+(defn create-layer []
   {:fills (atom [])
    :outlines (atom [])
    :found (atom nil)
@@ -40,11 +35,10 @@
     (set! (.-visible mesh) false)))
 
 (defn- box!
-  "Places one box over the piece of a match at `left`, `y`, `columns`
-  wide, on one row of its line, stronger when `current?`."
+  "Stronger for the current match."
   [layer slot {:keys [^js group visual opacity]} [[left y] columns] current? theme-name]
   (let [{:keys [character-width]} (:geometry visual)
-        ;; A match of no characters shows as a thin bar.
+        ;; An empty match shows as a thin bar.
         width (max (* 0.25 character-width) (* character-width columns))
         rgb (color/oklch->rgb (palette/color-of theme-name (if current? :find-current :find-match)))
         fill-strength (if current? 0.48 0.15)
@@ -59,10 +53,7 @@
     (planes/set-color! fill rgb (* fill-strength opacity))
     (planes/set-color! outline rgb (* outline-strength opacity))))
 
-(defn update!
-  "Boxes the find's matches on the page being edited while the find is
-  open and the page's text reads, or hides every box."
-  [layer {:keys [page-object buffer theme-name viewport] find-session :find}]
+(defn update! [layer {:keys [page-object buffer theme-name viewport] find-session :find}]
   (if-not (and (:open? find-session) page-object buffer (> (:text-share page-object) 0.4))
     (do (hide-from! layer 0)
         (reset! (:drawn layer) nil))
@@ -78,7 +69,7 @@
                                      (let [[_ local-y] (editing-view/local-line-point visual path line 0)
                                            screen (- screen-y (* pixels-per-unit local-y))]
                                        (< (- pixels-per-unit) screen (+ (:height viewport) pixels-per-unit)))))
-              ;; A match the line wraps through takes a box on each row.
+              ;; A box for each row the match is on.
               pieces (->> (map-indexed vector matches)
                           (filter (fn [[_index {[line] :from}]] (shows-line? line)))
                           (mapcat (fn [[index {[line from-column] :from [_ to-column] :to}]]

@@ -1,5 +1,5 @@
 (ns codecloud.render.lru
-  "Caches that keep their most recently used entries.")
+  "Caches that keep what was used most recently.")
 
 (defn create []
   (atom {:entries {} :clock 0}))
@@ -10,15 +10,14 @@
       (assoc :clock (inc clock))))
 
 (defn recall
-  "The value under `cache-key`, marked as just used, or nil."
+  "Marks it as just used."
   [cache cache-key]
   (when-let [entry (get-in @cache [:entries cache-key])]
     (swap! cache touched cache-key)
     (:value entry)))
 
 (defn remember!
-  "Stores `value` under `cache-key` and returns it, dropping the least
-  recently used entry once more than `capacity` are held."
+  "Returns `value`."
   [cache cache-key value capacity]
   (swap! cache (fn [cache-state]
                  (let [stored (touched (assoc-in cache-state [:entries cache-key :value] value) cache-key)

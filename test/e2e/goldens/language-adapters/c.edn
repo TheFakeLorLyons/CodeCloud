@@ -2,6 +2,7 @@
  {:language :markdown,
   :files ["README.md"],
   :parse-error? false,
+  :doc nil,
   :definitions [],
   :requires [],
   :external []},
@@ -9,6 +10,8 @@
  {:language :c,
   :files ["include/backrooms/game.h"],
   :parse-error? false,
+  :doc
+  "Escape: walking a level to its exit before the hum or the smiler catches",
   :definitions [["Escape" :type 1] ["escape" :type 6]],
   :requires ["include/backrooms/level.h"],
   :external ["stdbool.h" "stdio.h"]},
@@ -16,6 +19,8 @@
  {:language :c,
   :files ["include/backrooms/level.h"],
   :parse-error? false,
+  :doc
+  "A level of the Backrooms: its theme, its exit, the almond water lying",
   :definitions
   [["BACKROOMS_THEMES" :macro 0]
    ["theme" :type 0]
@@ -27,6 +32,8 @@
  {:language :c,
   :files ["include/backrooms/maze.h"],
   :parse-error? false,
+  :doc
+  "Level 0's corridors: a grid of cells carved into a maze by a walk that",
   :definitions
   [["side" :type 0]
    ["step" :type 0]
@@ -42,6 +49,7 @@
  {:language :c,
   :files ["include/backrooms/options.h"],
   :parse-error? false,
+  :doc "What both commands take on the command line.",
   :definitions [["options" :type 17]],
   :requires [],
   :external []},
@@ -49,6 +57,8 @@
  {:language :c,
   :files ["include/backrooms/rng.h"],
   :parse-error? false,
+  :doc
+  "Xorshift32, the generator every noclip shares, so one seed draws the same",
   :definitions [["Xorshift32" :type 1] ["xorshift32" :type 0]],
   :requires [],
   :external ["stdint.h"]},
@@ -56,6 +66,7 @@
  {:language :c,
   :files ["src/escape.c"],
   :parse-error? false,
+  :doc "Plays a level: build/escape --seed 7 --moves ddssa",
   :definitions [["read_all" :function 0] ["main" :function 0]],
   :requires
   ["include/backrooms/game.h"
@@ -67,6 +78,7 @@
  {:language :c,
   :files ["src/game.c"],
   :parse-error? false,
+  :doc nil,
   :definitions
   [["walk" :function 0]
    ["wait_in_place" :function 0]
@@ -89,6 +101,7 @@
  {:language :c,
   :files ["src/level.c"],
   :parse-error? false,
+  :doc nil,
   :definitions
   [["AS_THEME" :macro 0]
    ["THEMES" :value 0]
@@ -106,6 +119,7 @@
  {:language :c,
   :files ["src/maze.c"],
   :parse-error? false,
+  :doc nil,
   :definitions
   [["STEPS" :value 0]
    ["MAX" :macro 0]
@@ -120,6 +134,8 @@
  {:language :c,
   :files ["src/noclip.c"],
   :parse-error? false,
+  :doc
+  "Prints a level: build/noclip --seed 7 --width 8 --height 5 --level 0",
   :definitions [["main" :function 0]],
   :requires
   ["include/backrooms/level.h"
@@ -131,6 +147,7 @@
  {:language :c,
   :files ["src/options.c"],
   :parse-error? false,
+  :doc nil,
   :definitions
   [["NOTE" :macro 0]
    ["FIELD_NOTES" :value 0]
@@ -152,6 +169,7 @@
  {:language :c,
   :files ["src/rng.c"],
   :parse-error? false,
+  :doc nil,
   :definitions
   [["GOLDEN" :value 0]
    ["xorshift32" :function 0]

@@ -1,25 +1,27 @@
 (ns codecloud.presentation.highlight
-  "Colored tokens and minimap runs for code panels, lexed with the lexicon
-  of the file's language, and the rows a page draws them on."
+  "Colored tokens for code panels, and the rows a page draws them on."
   (:require [codecloud.languages.lexer :as lexer]
-            [codecloud.languages.lexicons :as lexicons]
-            [codecloud.model.source :as source]
-            [codecloud.presentation.line-marks :as line-marks]
-            [codecloud.presentation.page :as page]))
+            [codecloud.languages.catalog :as catalog]
+            [codecloud.languages.runs :as runs]
+            [codecloud.presentation.line-marks :as line-marks]))
 
 (defn tokenize-lines
-  "Vector of token vectors, one per line, each token [kind text], for
-  lines of `language-id`, Clojure when none is given."
-  ([lines] (tokenize-lines :clojure lines))
-  ([language-id lines]
-   (lexer/tokenize-lines (lexicons/lexicon-for language-id) lines)))
+  "[[kind text]] for each line."
+  [language-id lines]
+  (lexer/tokenize-lines (catalog/lexicon-for language-id) lines))
 
-(def ^:private closing-brackets #{")" "]" "}"})
+(defn tokenize-capped
+  "As `tokenize-lines`, but a huge file can't stall the view."
+  [language-id lines]
+  (let [line-cap 20000]
+    (tokenize-lines language-id (into [] (take line-cap) lines))))
+
+(def name-kinds #{:text :special :definition})
+
+(def closing-brackets #{")" "]" "}"})
 
 (defn bracket-step
-  "[token-depth next-depth] of a token met at bracket nesting `depth`. An
-  opening bracket stands at `depth` and opens one more, and a closing one
-  stands at the depth of the bracket it closes."
+  "[token-depth next-depth]. A closing bracket has the depth of its opening one."
   [depth [kind text]]
   (cond
     (not= :bracket kind) [depth depth]
@@ -27,123 +29,57 @@
     :else [depth (inc depth)]))
 
 (defn line-bracket-depths
-  "Bracket nesting at the start of each of a file's token lines."
+  "Nesting at the start of each line."
   [token-lines]
   (vec (take (count token-lines)
              (reductions (fn [depth tokens] (reduce #(second (bracket-step %1 %2)) depth tokens))
                          0
                          token-lines))))
 
-(defn- placed-tokens
-  "[kind text column] of each token of a line, its tabs turned into the
-  spaces that reach their stops."
-  [tokens]
-  (loop [remaining tokens
-         column 0
-         placed []]
-    (if-let [[kind text] (first remaining)]
-      (let [shown (source/expand-tabs text column)]
-        (recur (rest remaining) (+ column (count shown)) (conj placed [kind shown column])))
-      placed)))
+(defn colored
+  "{:token-lines :depths}, what `marked-line` takes for each side."
+  [token-lines]
+  {:token-lines token-lines :depths (line-bracket-depths token-lines)})
+
+(defn marked-line
+  "A line to draw, from a row line-marks gave and {:old :new} `colored`
+  lines."
+  [{:keys [side index number] :as row} colored-sides family]
+  (let [{:keys [token-lines depths]} (get colored-sides side)]
+    (merge {:tokens (get token-lines index [])
+            :number number
+            :bracket-depth (get depths index 0)
+            :family family}
+           (select-keys row line-marks/mark-keys))))
 
 (defn- rows-of-wrapped
-  "The rows a line `line` of tokens draws on when it wraps as `wrapping`
-  says: each the line's tokens from where the row starts to where the next
-  does, later rows beginning with the line's indent, without its number,
-  and at the bracket depth reached where they start, each with its share
-  of the line's change marks."
-  [{:keys [tokens bracket-depth number] :as line} {:keys [breaks indent]}]
-  (let [placed (placed-tokens tokens)
-        starts (into [0] breaks)
-        indentation [:space (apply str (repeat indent " "))]]
-    (map-indexed
-     (fn [segment start]
-       (let [end (get starts (inc segment))
-             pieces (keep (fn [[kind shown column]]
-                            (let [from (max start column)
-                                  to (cond-> (+ column (count shown)) end (min end))]
-                              (when (< from to)
-                                [kind (subs shown (- from column) (- to column))])))
-                          placed)
-             depth (reduce (fn [depth [kind shown column]]
-                             (if (< column start) (second (bracket-step depth [kind shown])) depth))
-                           (or bracket-depth 0)
-                           placed)]
-         (assoc (line-marks/row-piece line start end (if (or (zero? segment) (zero? indent)) 0 indent))
-                :tokens (if (or (zero? segment) (zero? indent)) (vec pieces) (into [indentation] pieces))
-                :number (when (zero? segment) number)
-                :bracket-depth depth)))
-     starts)))
+  "Later rows have no line number."
+  [{:keys [tokens bracket-depth number] :as line} {:keys [breaks indent] :as wrapping}]
+  (let [placed (runs/placed-tokens tokens)
+        starts (into [0] breaks)]
+    (map (fn [segment start tokens-of-row]
+           (let [depth (reduce (fn [depth [kind shown column]]
+                                 (if (< column start) (second (bracket-step depth [kind shown])) depth))
+                               (or bracket-depth 0)
+                               placed)]
+             (assoc (line-marks/row-piece line start (get starts (inc segment)) (if (zero? segment) 0 indent))
+                    :tokens tokens-of-row
+                    :number (when (zero? segment) number)
+                    :bracket-depth depth)))
+         (range)
+         starts
+         (runs/row-tokens placed wrapping))))
+
+(defn rows-of-line [line wrapping]
+  (if wrapping (rows-of-wrapped line wrapping) [line]))
 
 (defn row-lines
-  "The lines a page with `page-geometry` draws, one for each of its rows:
-  each of `lines`, its panel lines, as it is, and a wrapped one cut into
-  the rows it wraps onto."
+  "One for each row, wrapped lines cut into theirs."
   [page-geometry lines]
   (let [wraps (:wraps page-geometry)]
     (if (empty? wraps)
       lines
       (vec (mapcat (fn [panel-line line]
-                     (if-let [wrapping (get wraps panel-line)]
-                       (rows-of-wrapped line wrapping)
-                       [line]))
+                     (rows-of-line line (get wraps panel-line)))
                    (range)
                    lines)))))
-
-(def minimap-kinds
-  "Token kinds a page's minimap colors, in the order its shader numbers
-  them. Constants share the color of numbers."
-  [:text :comment :string :keyword :number :special :definition :reader :bracket :discard])
-
-(def ^:private minimap-kind-index
-  (let [indexes (zipmap minimap-kinds (range))]
-    (assoc indexes :constant (:number indexes))))
-
-(defn- advance-column
-  "Column after the whitespace `text` starting at `column`; tabs move to
-  the next multiple of `tab-size`."
-  [column text tab-size]
-  (reduce (fn [current character]
-            (if (= "\t" (str character))
-              (* tab-size (inc (quot current tab-size)))
-              (inc current)))
-          column
-          text))
-
-(defn- capped-runs
-  "At most `most-runs` runs within `width` columns; when there are more,
-  the last kept run stretches to cover the rest."
-  [runs width most-runs]
-  (let [clipped (into []
-                      (comp (filter (fn [[start]] (< start width)))
-                            (map (fn [[start length kind-index]]
-                                   [start (min length (- width start)) kind-index])))
-                      runs)]
-    (if (<= (count clipped) most-runs)
-      clipped
-      (let [kept (subvec clipped 0 (dec most-runs))
-            [first-start _ kind-index] (nth clipped (dec most-runs))
-            [last-start last-length] (peek clipped)]
-        (conj kept [first-start (- (+ last-start last-length) first-start) kind-index])))))
-
-(defn line-runs
-  "A tokenized line's minimap runs as [start-column length kind-index],
-  merging neighbors of one kind, cut at `width` columns. Tabs reach the
-  next of the page's tab stops."
-  [tokens width most-runs]
-  (loop [remaining tokens
-         column 0
-         runs []]
-    (if-let [[kind text] (first remaining)]
-      (if (= :space kind)
-        (recur (rest remaining) (advance-column column text page/tab-size) runs)
-        (let [length (count text)
-              kind-index (get minimap-kind-index kind 0)
-              [last-start last-length last-kind] (peek runs)
-              touching? (and last-kind (= last-kind kind-index) (= (+ last-start last-length) column))]
-          (recur (rest remaining)
-                 (+ column length)
-                 (if touching?
-                   (conj (pop runs) [last-start (+ last-length length) kind-index])
-                   (conj runs [column length kind-index])))))
-      (capped-runs runs width most-runs))))

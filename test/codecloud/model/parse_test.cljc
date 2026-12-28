@@ -111,7 +111,6 @@
   (is (= ["a" "b"] (source/split-lines "a\nb\n")))
   (is (= ["" ""] (source/split-lines "\n\n")))
   (is (= [] (source/split-lines "")))
-  (is (= 3 (source/line-count "a\nb\nc")))
   (is (= "cljs" (source/file-extension "src/a/b.CLJS")))
   (is (nil? (source/file-extension "src/.gitignore")))
   (is (nil? (source/file-extension "Makefile"))))

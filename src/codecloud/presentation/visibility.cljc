@@ -1,7 +1,5 @@
 (ns codecloud.presentation.visibility
-  "Which pages the filter shows, through named views, folders and files
-  shown alone or hidden, and hidden languages. Shown pages are measured
-  among themselves, so hiding pages changes the rest."
+  "Which pages the filter shows: by named views, folders, files, and languages."
   (:require [clojure.string :as string]
             [codecloud.collections :as collections]
             [codecloud.languages.catalog :as catalog]
@@ -19,17 +17,14 @@
   (into [] (keep #(get named-views %)) (sort active-views)))
 
 (defn- choices
-  "Compiled selections a page must fall in, one of them at least, or an
-  empty vector when everything may show."
+  "A page must be in one of these. Empty when everything may show."
   [named-views {:keys [active-views only]}]
   (mapv selection/compile-selection
         (cond-> (active-selections named-views active-views)
           (seq only) (conj {:include only}))))
 
 (defn visible-ids
-  "Ids of the pages in `snapshot` that the filter shows, given the cloud's
-  named views. A page shows when any of its files does and its language
-  is not hidden."
+  "A page shows when any of its files does and its language isn't hidden."
   [snapshot named-views {:keys [hidden hidden-languages] :as filter-state}]
   (let [compiled-choices (choices named-views filter-state)
         hidden-matcher (when (seq hidden) (selection/compile-selection {:include hidden}))
@@ -45,9 +40,7 @@
                 (map key))
           (:namespaces snapshot))))
 
-(defn show-only
-  "A filter showing only what `patterns` match."
-  [patterns]
+(defn show-only [patterns]
   (assoc no-filter :only (vec (distinct patterns))))
 
 (defn hide [filter-state patterns]
@@ -58,12 +51,11 @@
           #(let [active (set %)]
              (if (contains? active view-label) (disj active view-label) (conj active view-label)))))
 
-(defn namespace-patterns [snapshot namespace-id]
+(defn- namespace-patterns [snapshot namespace-id]
   (mapv (comp selection/file-pattern :path) (get-in snapshot [:namespaces namespace-id :files])))
 
 (defn neighborhood-patterns
-  "Patterns matching a page and every page it requires or that requires
-  it."
+  "A page with what it requires and what requires it."
   [snapshot namespace-id]
   (let [node (get-in snapshot [:namespaces namespace-id])]
     (vec (distinct (mapcat #(namespace-patterns snapshot %)
@@ -75,8 +67,7 @@
   (or (= "" directory) (string/starts-with? path (str directory "/"))))
 
 (defn- pattern-path
-  "The folder or file an anchored pattern names, as {:path :folder?}, or
-  nil for a pattern of any other shape."
+  "{:path :folder?}, nil for a pattern that isn't a plain path."
   [pattern]
   (cond
     (= "/**" pattern) {:path "" :folder? true}
@@ -87,9 +78,7 @@
 (defn- page-paths [snapshot ids]
   (into [] (comp (mapcat #(get-in snapshot [:namespaces % :files])) (map :path)) ids))
 
-(defn pages-under
-  "Ids of the pages whose folder is `directory` or lies inside it."
-  [snapshot directory]
+(defn pages-under [snapshot directory]
   (into #{}
         (comp (filter (fn [[_id node]]
                         (let [folder (page/directory node)]
@@ -106,10 +95,7 @@
 (defn hide-pages [filter-state snapshot ids]
   (hide filter-state (mapv selection/file-pattern (page-paths snapshot ids))))
 
-(defn hide-folder
-  "The filter with everything under `directory` hidden, dropping the hidden
-  patterns inside it that it now covers."
-  [filter-state directory]
+(defn hide-folder [filter-state directory]
   (-> filter-state
       (update :hidden (fn [hidden]
                         (vec (remove (fn [pattern]
@@ -122,9 +108,7 @@
   (update filter-state :hidden-languages #(conj (set %) language-id)))
 
 (defn- split-folder
-  "Patterns hiding everything under `directory` except the files in
-  `kept-paths`, whole subfolders holding none of them and single files
-  beside them."
+  "Patterns hiding all of `directory` but `kept-paths`."
   [directory kept-paths paths]
   (let [prefix (if (= "" directory) "" (str directory "/"))
         children (group-by (fn [path]
@@ -144,9 +128,7 @@
           (sort-by key children))))
 
 (defn- spared-patterns
-  "What hidden `pattern` becomes once the files in `kept-paths` must show,
-  the pattern itself when it hides none of them, and otherwise patterns
-  for the rest of what it hid."
+  "What hidden `pattern` becomes once `kept-paths` must show."
   [pattern kept-paths paths]
   (let [matcher (selection/compile-selection {:include [pattern]})
         matched (filterv #(selection/selected? matcher %) paths)
@@ -157,9 +139,7 @@
       :else (into [] (comp (remove kept-paths) (map selection/file-pattern)) matched))))
 
 (defn reveal
-  "The filter changed as little as it can so the pages `ids` show,
-  splitting hidden patterns around them and adding them to :only outside
-  the active views."
+  "Changes as little as it can."
   [filter-state snapshot named-views ids]
   (let [target-ids (set ids)
         kept-paths (set (page-paths snapshot target-ids))
@@ -189,8 +169,7 @@
                                                                 (page-paths snapshot outside)))))))))
 
 (defn shown-share
-  "How much of `ids` shows among `visible-ids`, one of :all, :none, and
-  :some."
+  ":all, :none, or :some."
   [shown-ids ids]
   (let [shown-count (count (filter shown-ids ids))]
     (cond
@@ -199,35 +178,26 @@
       :else :some)))
 
 (defn toggle-pages
-  "Hides the pages `ids` when all of them show, and reveals them all
-  otherwise, as a checkbox goes from mixed to checked."
+  "Hides them when all show, else shows them all."
   [filter-state snapshot named-views shown-ids ids]
   (if (every? shown-ids ids)
     (hide-pages filter-state snapshot (sort ids))
     (reveal filter-state snapshot named-views ids)))
 
-(defn toggle-folder
-  "Hides the folder when every page under it shows, and reveals them all
-  otherwise."
-  [filter-state snapshot named-views shown-ids directory]
+(defn toggle-folder [filter-state snapshot named-views shown-ids directory]
   (let [ids (pages-under snapshot directory)]
     (if (and (seq ids) (every? shown-ids ids))
       (hide-folder filter-state directory)
       (reveal filter-state snapshot named-views ids))))
 
-(defn toggle-language
-  "Hides a language when every page of it shows, and reveals them all
-  otherwise."
-  [filter-state snapshot named-views shown-ids language-id]
+(defn toggle-language [filter-state snapshot named-views shown-ids language-id]
   (let [ids (pages-in-language snapshot language-id)]
     (if (and (seq ids) (every? shown-ids ids))
       (hide-language filter-state language-id)
       (reveal filter-state snapshot named-views ids))))
 
 (defn folder-tree
-  "The folders holding the snapshot's pages as nested {:path :page-ids
-  :all-ids :folders}, :page-ids being the pages directly inside and
-  :all-ids every page at any depth."
+  "Nested {:path :page-ids :all-ids :folders}, :all-ids at any depth."
   [snapshot]
   (let [by-directory (group-by #(page/directory (val %)) (:namespaces snapshot))
         with-ancestors (fn [directory]
@@ -247,8 +217,7 @@
 ;; Views
 
 (defn as-selection
-  "The filter as one selection, for saving it as a named view. Hidden
-  languages become the files of their pages."
+  "For saving as a named view. Hidden languages become their pages' files."
   [named-views {:keys [active-views only hidden hidden-languages]} snapshot]
   (let [selections (active-selections named-views active-views)
         everything? (some #(empty? (:include %)) selections)
@@ -256,9 +225,7 @@
     {:include (if everything? [] (vec (distinct (concat (mapcat :include selections) only))))
      :ignore (vec (distinct (concat (mapcat :ignore selections) hidden (map selection/file-pattern language-paths))))}))
 
-(defn pattern-label
-  "A pattern as a reader would name it: src/app for /src/app/."
-  [pattern]
+(defn- pattern-label [pattern]
   (if (= "/**" pattern)
     "everything"
     (-> pattern

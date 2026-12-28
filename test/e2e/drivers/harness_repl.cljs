@@ -1,5 +1,4 @@
 (ns harness-repl
-  "The REPL pane and shell tabs."
   (:require [clojure.string :as string]
             [codecloud.e2e.browser :as browser]
             [codecloud.e2e.check :as check :refer [check!]]
@@ -35,10 +34,10 @@
 
 (defn- from-a-page [page]
   (p/let [_ (.press (keyboard page) "Escape")
-          _ (harness/fly-to! page "orchard.harvest" "harvest")
+          _ (harness/lift-page! page "orchard.harvest" "harvest")
           [x y] (harness/point-of page "orchard.harvest" harvest-path 3 8)
           _ (.click (.-mouse page) x y)
-          _ (harness/state-becomes! page [:editing :path] #(= harvest-path %))
+          edited-path (harness/state-becomes! page [:editing :path] #(= harvest-path %))
           _ (.press (keyboard page) "Alt+Enter")
           tags (wait/until #(p/let [found (dom/texts page ".inline-result")]
                               (when (some (fn [tag] (string/includes? tag "orchard.harvest/basket")) found) found))
@@ -47,6 +46,7 @@
           prompt (dom/text page ".hud-repl .repl-prompt")
           _ (.press (keyboard page) "Escape")
           cleared (wait/until #(p/let [found (dom/count-of page ".inline-result:visible")] (zero? found)) 5000)]
+    (check! "a click into the page's code edits its file" (= harvest-path edited-path) edited-path)
     (check! "Alt+Enter shows the top-level form's value on the page" (some? tags) tags)
     (check! "the pane echoes the form evaluated from the page" (some? echoed))
     (check! "the prompt follows the page edited" (string/includes? (str prompt) "orchard.harvest") prompt)
@@ -111,6 +111,47 @@
     (check! "the pane, opened again, offers to bring the session back" elsewhere)
     (check! "Bring it back here takes it out of the grid" (some? back))))
 
+(defn- claude-code
+  "The + menu starts one shell tab, then only shows it."
+  [page]
+  (p/let [first-tab "tab-1"
+          _ (dom/click! page ".hud-repl .repl-add")
+          _ (dom/click-text! page ".repl-menu-item" "Claude Code")
+          tabs (harness/state-becomes! page [:repl :tabs] #(= 2 (count %)))
+          claude-tab (second tabs)
+          waiting (harness/state-becomes! page [:presence :awaiting :tab] #(= claude-tab %))
+          _ (.click (.first (.locator page ".hud-repl .repl-tab-select")))
+          _ (harness/state-becomes! page [:repl :active] #(= first-tab %))
+          _ (dom/click! page ".hud-repl .repl-add")
+          _ (dom/click-text! page ".repl-menu-item" "Claude Code")
+          starting (harness/state-becomes! page [:repl :active] #(= claude-tab %))
+          tabs-while-starting (harness/state-at page [:repl :tabs])
+          _ (harness/deliver! page {:type :host/presence
+                                    :agents [{:id "session-7" :name "Claude Code" :client "claude-code" :initials "CC" :hue 235
+                                              :since (js/Date.now) :last-at (js/Date.now) :present? true :place nil
+                                              :doing nil :reads [] :changes []}]
+                                    :pins []})
+          linked (harness/state-becomes! page [:presence :tab-agents claude-tab] #(= "session-7" %))
+          _ (dom/evaluate page "() => document.activeElement && document.activeElement.blur()")
+          _ (.press (keyboard page) "Escape")
+          _ (.press (keyboard page) "Escape")
+          _ (harness/state-becomes! page [:presence :following] nil?)
+          _ (.click (.first (.locator page ".hud-repl .repl-tab-select")))
+          _ (harness/state-becomes! page [:repl :active] #(= first-tab %))
+          _ (dom/click! page ".hud-repl .repl-add")
+          _ (dom/click-text! page ".repl-menu-item" "Claude Code")
+          connected (harness/state-becomes! page [:repl :active] #(= claude-tab %))
+          tabs-once-connected (harness/state-at page [:repl :tabs])
+          following (harness/state-becomes! page [:presence :following] #(= "session-7" %))]
+    (check! "Claude Code starts in a shell tab that the cloud waits on" (= claude-tab waiting) [tabs waiting])
+    (check! "while it starts, another click shows its tab and opens no other"
+            (and (= claude-tab starting) (= tabs tabs-while-starting))
+            [starting tabs-while-starting])
+    (check! "the agent that connects is the tab's" (= "session-7" linked) linked)
+    (check! "once it connected, a click shows its tab, opens no other, and follows it"
+            (and (= claude-tab connected) (= tabs tabs-once-connected) (= "session-7" following))
+            [connected tabs-once-connected following])))
+
 (check/run!
  (fn []
    (p/let [chromium (browser/launch!)
@@ -123,4 +164,5 @@
            (shell page)
            (closing page)
            (pinning page)
+           (claude-code page)
            (check! "the page threw no errors" (empty? (harness/errors page)) (harness/errors page))))))

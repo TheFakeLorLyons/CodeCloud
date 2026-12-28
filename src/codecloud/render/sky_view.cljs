@@ -1,18 +1,15 @@
 (ns codecloud.render.sky-view
-  "The sky backdrop, with clouds and a low sun by day and stars, moon, and
-  aurora by night. Birds or an airplane cross every minute or two unless
+  "The sky backdrop. Birds or an airplane cross every minute or two unless
   motion is reduced."
   (:require ["three" :as three]
             [codecloud.render.shaders :as shaders]
             [codecloud.render.uniforms :as uniforms :refer [float-uniform vector-uniform]]))
 
 (def ^:private trail-share
-  "Length of a contrail as a share of the airplane's crossing."
+  "A contrail's length as a share of the crossing."
   0.35)
 
-(defn create-sky
-  "The sky's material and the birds and airplanes crossing it."
-  []
+(defn create-sky []
   (let [;; Angular sizes in radians of half of one bird and of an airplane's speck.
         flock-reach 0.009
         plane-reach 0.0016
@@ -61,8 +58,8 @@
                (+ from-z (* share (- to-z from-z)))]))
 
 (defn- heading-direction
-  "Direction from azimuth and elevation in radians. Azimuth zero points
-  down -z, where the camera first looks, and grows to the right."
+  "From radians. Azimuth zero is -z, where the camera first looks, and
+  grows to the right."
   [azimuth elevation]
   [(* (js/Math.sin azimuth) (js/Math.cos elevation))
    (js/Math.sin elevation)
@@ -75,8 +72,7 @@
     (heading-direction azimuth (+ day-elevation (* night (- night-elevation day-elevation))))))
 
 (defn- moon-direction
-  "The moon rises to the left of the opening view once the dusk has
-  passed, so a twilight sky holds only the setting sun."
+  "Rises once the dusk has passed."
   [night]
   (let [azimuth (/ (* -18 js/Math.PI) 180)
         day-elevation -0.15
@@ -94,17 +90,13 @@
 (defn- random-between [low high]
   (+ low (* (js/Math.random) (- high low))))
 
-(defn- next-visit-time
-  "When the next visitor crosses, which is soon after the cloud opens and
-  every minute or two after that."
-  [clock first?]
+(defn- next-visit-time [clock first?]
   (if first?
     (+ clock (random-between 16 32))
     (+ clock (random-between 55 120))))
 
 (defn- new-visit
-  "A flock or an airplane crossing the view, of `wanted-kind` when given.
-  Birds stay home at night unless sent for."
+  "Birds stay home at night unless sent for."
   [^js camera clock night wanted-kind]
   (let [kind (cond
                wanted-kind wanted-kind
@@ -124,15 +116,13 @@
      :ends-at (+ clock (* duration (if (= :plane kind) (+ 1 trail-share) 1)))}))
 
 (defn- fade
-  "Visibility over a crossing's progress, rising over its first stretch
-  and falling over its last."
+  "In at the start of a crossing and out at its end."
   [progress]
   (let [edge 0.08]
     (min 1 (/ progress edge) (/ (- 1 progress) edge))))
 
 (defn- flock-uniforms
-  "The flock's position and its heading along the horizon, 1 toward the
-  shader's east and -1 toward its west."
+  "The heading is 1 for east and -1 for west."
   [{:keys [start end started-at duration]} clock night]
   (let [progress (/ (- clock started-at) duration)
         center (blend start end progress)
@@ -158,8 +148,7 @@
      :plane-alpha (max 0 (min arriving dissolving))}))
 
 (defn- advance-visitors!
-  "Starts and ends visits as time passes, returning the visit under way,
-  or nil."
+  "Returns the visit under way, or nil."
   [{:keys [visitors]} ^js camera clock night motion]
   (let [{:keys [next-at visit sent-for]} @visitors]
     (cond
@@ -170,19 +159,14 @@
       (or sent-for (and next-at (>= clock next-at))) (let [started (new-visit camera clock night sent-for)]
                                                       (reset! visitors {:next-at nil :visit started})
                                                       started)
-      (nil? next-at) (do (swap! visitors assoc :next-at (next-visit-time clock true)) nil)
-      :else nil)))
+      (nil? next-at) (do (swap! visitors assoc :next-at (next-visit-time clock true)) nil))))
 
 (defn send-for!
-  "Sends a visitor of `kind`, :flock or :plane, across the sky on the next
-  frame, as a way to see one without waiting."
+  "A :flock or :plane, on the next frame."
   [{:keys [visitors]} kind]
   (swap! visitors assoc :sent-for kind))
 
-(defn update-sky!
-  "Points the sky at the main camera, sets the hour, and moves any bird or
-  airplane crossing it."
-  [{:keys [^js material] :as sky} ^js camera {:keys [night dusk motion] clock :time}]
+(defn update-sky! [{:keys [^js material] :as sky} ^js camera {:keys [night dusk motion] clock :time}]
   (let [^js shader-uniforms (.-uniforms material)
         visit (advance-visitors! sky camera clock night motion)
         {:keys [flock-center flock-heading flock-alpha flap-time]} (when (= :flock (:kind visit))

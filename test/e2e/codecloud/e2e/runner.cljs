@@ -1,6 +1,6 @@
 (ns codecloud.e2e.runner
-  "Runs the jobs in lanes, longest first. A failed job runs again alone at
-  the end, and a pass then is reported as FLAKY."
+  "Runs jobs in lanes, longest first. One that fails runs again alone at
+  the end, and is FLAKY when it then passes."
   (:refer-clojure :exclude [run!])
   (:require ["fs" :as fs]
             ["os" :as os]
@@ -16,9 +16,8 @@
   (/ (os/totalmem) (* 1024 1024 1024)))
 
 (defn lanes
-  "Jobs at once by default. Drawing in software spreads each job over every
-  core, so past four jobs more only contend; with a GPU a job takes about
-  one physical core. Each job holds about a gigabyte and a half."
+  "Past four, drawing in software only contends. With a GPU a job takes a
+  core. Each takes about a gigabyte and a half."
   [gpu?]
   (let [logical-cores (count (os/cpus))
         most-in-software 4
@@ -40,8 +39,7 @@
   (vec (sort-by (juxt (comp - :estimate) :name) selected)))
 
 (defn- shard
-  "The `index`th of `shard-count` sets of equal work. It weighs the table's
-  estimates alone, so every machine of a sharded run deals the same sets."
+  "Goes by the table's estimates, so every machine deals the same sets."
   [selected index shard-count]
   (let [sets (reduce (fn [sets job]
                        (let [lightest (apply min-key #(reduce + (map :estimate (get sets %))) (range shard-count))]
@@ -58,8 +56,7 @@
         names))
 
 (defn select-jobs
-  "The jobs a run's options pick, each estimated by its time in this
-  machine's last run when there was one."
+  "Estimated by this machine's last run, when there was one."
   [{:keys [only skip shard-index shard-count]}]
   (let [remembered (remembered-durations)]
     (->> (cond-> jobs/jobs
@@ -83,7 +80,7 @@
     (catch :default _ nil)))
 
 (defn- test-tally
-  "What the last clojure.test summary in `log-file` counted, or nil."
+  "From the last clojure.test summary, or nil."
   [log-file]
   (try
     (when-let [[_ tests assertions] (last (re-seq #"Ran (\d+) tests containing (\d+) assertions"
@@ -121,8 +118,8 @@
        (when timed-out? "  timed out")))
 
 (defn- pool!
-  "Runs `queue` up to `lanes` at a time, and `one-at-a-time?` jobs one
-  after another: VS Code windows on one desktop share the keyboard's focus."
+  "`one-at-a-time?` jobs take turns, since VS Code windows on one desktop
+  share the focus."
   [queue lane-count run-one one-at-a-time?]
   (let [pending (atom queue)
         finished (atom [])
@@ -175,7 +172,7 @@
                                    (into {} (map (juxt :name :seconds)) (filter #(zero? (:code %)) results))))))
 
 (defn- stop-on-interrupt!
-  "Each job runs in a process group of its own, which Ctrl+C does not reach."
+  "Ctrl+C doesn't reach the jobs' process groups."
   []
   (let [grace-milliseconds 10000
         interrupted-code 130]
@@ -187,8 +184,7 @@
                (js/setTimeout #(.exit js/process interrupted-code) (+ grace-milliseconds 1000)))))))
 
 (defn run!
-  "Runs `queue` and resolves to the process's exit code. `desktop?` says
-  VS Code opens its windows on the desktop."
+  "Resolves to the exit code. `desktop?` when VS Code opens on the desktop."
   [{:keys [run-directory desktop?] lane-count :lanes :as context} queue]
   (stop-on-interrupt!)
   (p/let [started (js/Date.now)

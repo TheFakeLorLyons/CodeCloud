@@ -1,7 +1,6 @@
 (ns codecloud.render.room-view
-  "The room backdrop, a space around the eye of one room or a maze of
-  rooms, its walls, floor, and ceiling wearing the colors and patterns
-  its environment gives, under lamps that flicker now and then."
+  "The room backdrop: one room or a maze of them, under lamps that
+  sometimes flicker."
   (:require ["three" :as three]
             [goog.object :as object]
             [codecloud.presentation.environments :as environments]
@@ -10,12 +9,11 @@
             [codecloud.render.uniforms :as uniforms]))
 
 (def ^:private pattern-numbers
-  "The room shader's number for each pattern."
+  "For the shader."
   (zipmap environments/patterns (range)))
 
 (def ^:private surfaces
-  "Each surface's key in an environment's space and its name in the room
-  shader."
+  "Each one's name in the shader."
   {:walls "wall" :floor "floor" :ceiling "ceiling"})
 
 (defn create-room []
@@ -40,10 +38,7 @@
                                            :uniforms shader-uniforms})
      :shown-space (atom nil)}))
 
-(defn- show-space!
-  "Sets the uniforms describing the layout, surfaces, and lamps of
-  `space`, and the haze its far rooms fade into."
-  [^js shader-uniforms {:keys [layout lamps haze] :as space}]
+(defn- show-space! [^js shader-uniforms {:keys [layout lamps haze] :as space}]
   (uniforms/set-float! shader-uniforms "maze" (if (= :maze layout) 1.0 0.0))
   (doseq [[surface-key shader-name] surfaces
           :let [{:keys [color accent pattern scale]} (get space surface-key)]]
@@ -62,8 +57,8 @@
     (uniforms/look-along! shader-uniforms camera)
     (uniforms/set-float! shader-uniforms "time" clock)
     (uniforms/set-float! shader-uniforms "motion" motion)
-    ;; How wide one drawn pixel is, as an angle, so patterns finer than a
-    ;; pixel even out to their average.
+    ;; A pixel's width as an angle, so finer patterns even out to their
+    ;; average.
     (uniforms/set-float! shader-uniforms "pixelAngle" (/ (* 2 half-angle-tangent) (max 1 (* viewport-height pixel-ratio))))
     (when (and space (not= space @shown-space))
       (reset! shown-space space)

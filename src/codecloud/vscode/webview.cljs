@@ -1,7 +1,5 @@
 (ns codecloud.vscode.webview
-  "The page a cloud's webview loads. Its content security policy admits the
-  extension's script, styles, and fonts, xterm.js's styles, the cloud's
-  files, HTTPS images, framed web pages, and pdf.js with its blob worker."
+  "The cloud's web page and its content security policy."
   (:require [codecloud.vscode.api :as api]
             [codecloud.vscode.api.panels :as panels]
             ["crypto" :as crypto]))
@@ -10,7 +8,7 @@
   (let [nonce-bytes 18]
     (.toString (.randomBytes crypto nonce-bytes) "base64")))
 
-(defn page-html [{:keys [csp-source script-uri style-uri terminal-style-uri pdf-module-uri pdf-worker-uri nonce]}]
+(defn- page-html [{:keys [csp-source script-uri style-uri terminal-style-uri pdf-module-uri pdf-worker-uri nonce]}]
   (str "<!DOCTYPE html>\n"
        "<html lang=\"en\">\n"
        "<head>\n"
@@ -31,9 +29,7 @@
        "</html>\n"))
 
 (defn prepare!
-  "Lets the panel run the cloud view from the extension's dist and media
-  folders, and read files from `content-paths` for its windows, and loads
-  the page."
+  "The page may load files from `content-paths`, for its windows."
   [panel extension-uri content-paths]
   (let [dist (api/child-uri extension-uri "dist")
         media (api/child-uri extension-uri "media")]

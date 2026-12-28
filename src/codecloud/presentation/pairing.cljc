@@ -1,11 +1,9 @@
 (ns codecloud.presentation.pairing
-  "Pages beside their companions, as a C header beside its source or a C++
-  module interface beside its implementation. A row of paired pages sits on
-  its root's folder cloud and is laid out as one."
+  "Pages set beside their companions, as a C header beside its source."
   (:require [codecloud.presentation.arrangement :as arrangement]))
 
 (def header-modes
-  "Where the pages of header files go, in menu order."
+  "In menu order."
   [{:key :beside
     :label "Beside sources"
     :description "Each header or module interface next to the file it declares."}
@@ -17,7 +15,7 @@
     :description "Each header or module interface with a partner folds into it, and its lines follow."}])
 
 (defn header-mode
-  "The header mode named `mode-key`, falling back to :beside."
+  "Falls back to :beside."
   [mode-key]
   (if (some #(= mode-key (:key %)) header-modes) mode-key :beside))
 
@@ -28,21 +26,16 @@
   (some :companion (:files page)))
 
 (defn declaration?
-  "True for the page of a header, inline file, or module interface, given
-  its node or its visual."
+  "A header, inline file, or module interface."
   [page]
   (contains? #{:header :inline :interface} (file-role page)))
 
-(defn offers-header-modes?
-  "True when a snapshot holds a header page or a page with a partner,
-  which the header modes place."
-  [snapshot]
+(defn offers-header-modes? [snapshot]
   (boolean (some #(or (contains? #{:header :inline} (file-role %)) (companion %)) (vals (:namespaces snapshot)))))
 
 (defn folding
-  "Map from the id of each page with a partner, a header, inline file, or
-  module interface, to its partner's: the pages hidden headers fold into.
-  A page without a partner holds code found nowhere else and stays."
+  "{page partner}, for hidden headers. A page without a partner stays,
+  since its code is nowhere else."
   [snapshot]
   (let [namespaces (:namespaces snapshot)]
     (into {}
@@ -52,9 +45,8 @@
           namespaces)))
 
 (defn reached-through-partners
-  "Pairs [from partner] for each of `edges` running to a page with a
-  partner, as a caller's include of a header reaches the source beside
-  it. A use of the partner from the same page draws as that one line."
+  "#{[from partner]}: including a header reaches the source beside it,
+  which draws as one line."
   [edges namespaces]
   (into #{}
         (keep (fn [{:keys [from to]}]
@@ -63,45 +55,30 @@
         edges))
 
 (defn pairs?
-  "True when `arrangement-key` sets paired pages side by side under
-  `header-mode`. Ranked walls rank every page alone."
+  "Ranked walls rank every page alone."
   [arrangement-key chosen-mode]
   (and (= :beside chosen-mode) (not (arrangement/ranked? arrangement-key))))
 
 ;; Rows
 
-(def ^:private row-gap
-  "World units between the pages of a row, a little more than between a
-  page's columns, so the pages read as separate."
-  4.0)
+(def ^:private row-gap 4.0)
 
 (def ^:private row-order
-  "Where a file stands in its row, declarations first, inline definitions
-  next, and the source last."
+  "Declarations, then inline definitions, then the source."
   {:header 0 :interface 0 :inline 1 :source 2 :implementation 2})
 
-(defn row-geometry
-  "{:width :height :radius} of a row of pages of `geometries`, the radius
-  half the row's diagonal as a page's is."
-  [geometries]
+(defn row-geometry [geometries]
   (let [width (+ (reduce + 0 (map :width geometries)) (* row-gap (max 0 (dec (count geometries)))))
         height (reduce max 0 (map :height geometries))]
     {:width width
      :height height
      :radius (* 0.5 (Math/sqrt (+ (* width width) (* height height))))}))
 
-(defn- row-corner
-  "Page-local [x y] of the top left corner of a row of pages of
-  `geometries` centered on its root's place."
-  [geometries]
+(defn- row-corner [geometries]
   (let [{:keys [width height]} (row-geometry geometries)]
     [(* -0.5 width) (* 0.5 height)]))
 
-(defn- row-shifts
-  "Page-local [x y] from the middle of a row to the center of each page
-  of `geometries`, laid left to right from the row's top left `corner`
-  with their top edges aligned."
-  [[corner-x corner-y] geometries]
+(defn- row-shifts [[corner-x corner-y] geometries]
   (first (reduce (fn [[shifts left] {:keys [width height]}]
                    [(conj shifts [(+ left (* 0.5 width)) (- corner-y (* 0.5 height))])
                     (+ left width row-gap)])
@@ -109,9 +86,8 @@
                  geometries)))
 
 (defn paired
-  "`bases` with each page whose companion shows in the same folder set in
-  a row with it, marked with :pair-root and :pair-shift. A header in
-  another folder stays in its own folder's cloud."
+  "Marks pages with :pair-root and :pair-shift. A header in another folder
+  stays there."
   [page-bases]
   (let [root-of (fn [[id base]]
                   (let [root (companion base)
@@ -136,9 +112,7 @@
                satellites-by-root)))
 
 (defn reshaped
-  "`visuals` with each row holding a page an edit reshaped laid out again
-  from the row's top left corner, so the page grows right and down and
-  the pages after it make way."
+  "Lays a row out again after an edit, from its top left corner."
   [visuals]
   (reduce-kv (fn [result _id {:keys [pair-members] corner :row-corner}]
                (if (and pair-members (some #(get-in visuals [% :base-size]) pair-members))
@@ -150,8 +124,7 @@
              visuals))
 
 (defn layout-visuals
-  "The visuals the layout places, each row of paired pages as its root,
-  claiming the room of the whole row as its pages are sized now."
+  "Each row as its root, with room for all of it."
   [visuals]
   (persistent!
    (reduce-kv (fn [placed id {:keys [pair-root pair-members] :as visual}]
@@ -163,10 +136,7 @@
               (transient {})
               visuals)))
 
-(defn placed-links
-  "`links` between the rows the layout places instead of their pages,
-  without links inside a row."
-  [links visuals]
+(defn placed-links [links visuals]
   (let [placed-id (fn [id] (get-in visuals [id :pair-root] id))]
     (into []
           (comp (map (fn [{:keys [from to] :as link}] (assoc link :from (placed-id from) :to (placed-id to))))
@@ -175,7 +145,7 @@
           links)))
 
 (defn pair-roots
-  "Map from each page in a row, the root aside, to the row's root."
+  "{page root}, the root itself left out."
   [visuals]
   (into {}
         (keep (fn [[id {:keys [pair-root]}]] (when (and pair-root (not= id pair-root)) [id pair-root])))

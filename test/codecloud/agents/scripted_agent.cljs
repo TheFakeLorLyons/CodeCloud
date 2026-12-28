@@ -1,14 +1,12 @@
 (ns codecloud.agents.scripted-agent
-  "A scripted MCP client for tests, speaking Streamable HTTP to the hub
-  the way an agent does."
+  "An MCP client for tests, over Streamable HTTP."
   (:require ["http" :as http]
             [clojure.string :as string]
             [codecloud.agents.mcp :as mcp]
             [goog.object :as gobj]))
 
 (defn exchange
-  "Resolves to {:status :headers :body} for one request to the server on
-  `port`, the body parsed when it is JSON."
+  "Resolves to {:status :headers :body}, the body parsed when it is JSON."
   [port {:keys [method path headers body] :or {method "POST" path "/mcp"}}]
   (js/Promise.
    (fn [fulfill reject]
@@ -28,25 +26,19 @@
        (when body (.write request body))
        (.end request)))))
 
-(defn headers-for
-  "The headers an agent holding `token` sends, naming `session-id` once
-  it has one."
-  [token session-id]
+(defn headers-for [token session-id]
   (cond-> {"Content-Type" "application/json"
            "Accept" "application/json, text/event-stream"
            "Authorization" (str "Bearer " token)}
     session-id (assoc "Mcp-Session-Id" session-id)))
 
 (defn post-message
-  "Resolves to the answer to `message`, a map or a batch, sent in
-  `session-id`."
+  "`message` is a map, or a batch."
   [port token session-id message]
   (exchange port {:headers (headers-for token session-id) :body (js/JSON.stringify (clj->js message))}))
 
 (defn connect!
-  "Resolves to an agent {:port :token :session} once the hub on `port`
-  accepted `initialize` from a client calling itself `client-info` and
-  heard that it is initialized."
+  "Resolves to an agent {:port :token :session}."
   [port token client-info]
   (-> (post-message port token nil (mcp/request 1 "initialize" {"protocolVersion" "2025-06-18"
                                                                 "capabilities" {}
@@ -57,13 +49,11 @@
                         (fn [_] agent)))))))
 
 (defn ask!
-  "Resolves to the JSON-RPC response to `method` with `params`."
+  "Resolves to the JSON-RPC response."
   [{:keys [port token session]} method params]
   (.then (post-message port token session (mcp/request (str (random-uuid)) method params))
          (fn [answer] (:body answer))))
 
-(defn call-tool!
-  "Resolves to the result of calling tool `tool-name` with `arguments`."
-  [agent tool-name arguments]
+(defn call-tool! [agent tool-name arguments]
   (.then (ask! agent "tools/call" {"name" tool-name "arguments" arguments})
          #(get % "result")))

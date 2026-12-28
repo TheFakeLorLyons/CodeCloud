@@ -1,11 +1,8 @@
 (ns codecloud.presentation.sky-state
-  "How dark the sky is, as a night amount from 0, full day, to 1, full
-  night, which the sky and clouds follow, and the ink amount pages and
-  panels follow, which turns from day to night early in the dusk.")
+  "How dark the sky is, from 0 for day to 1 for night.")
 
 (defn clock-night-amount
-  "Night amount for a local time in fractional hours, full day from 7 to
-  17 and full night from 20 to 5, with dusk and dawn between."
+  "Day from 7 to 17 and night from 20 to 5."
   [hour]
   (let [dawn-start 5.0
         dawn-end 7.0
@@ -20,22 +17,21 @@
       :else 1.0)))
 
 (defn night-amount
-  "Night amount for an environment's light, :day, :twilight, :night, or
-  :clock, or else the editor theme's, so a dark theme gets the night."
+  "`light` is :day, :twilight, :night, or :clock. Anything else follows the
+  editor theme."
   [light theme-kind local-hour]
   (let [twilight-night 0.5]
     (case light
       :day 0.0
-      ;; Halfway, where the sunset colors peak.
+      ;; Halfway, where the sunset is strongest.
       :twilight twilight-night
       :night 1.0
       :clock (clock-night-amount local-hour)
       (if (= :dark theme-kind) 1.0 0.0))))
 
 (defn ink-amount
-  "How far pages, text, and panels have turned from their day look to
-  their night look. They turn quickly as dusk begins and never rest
-  halfway, where neither look reads."
+  "Pages and panels turn early in the dusk and never rest halfway, where
+  neither look reads."
   [night]
   (let [turn-start 0.2
         turn-end 0.32
@@ -43,14 +39,12 @@
     (* fraction fraction (- 3 (* 2 fraction)))))
 
 (defn dusk-amount
-  "How strongly the sky shows sunset colors, most strongly halfway between
-  day and night."
+  "Strongest halfway."
   [night]
   (- 1 (Math/abs (- (* 2 night) 1))))
 
 (defn approach
-  "Moves `current` toward `target` by a share of the gap that depends on
-  elapsed time, so the sky eases into a new mode at any frame rate."
+  "Eases at the same pace at any frame rate."
   [current target elapsed-seconds]
   (let [seconds-to-close-most 1.2
         ;; Three time constants close 95 percent of the gap.

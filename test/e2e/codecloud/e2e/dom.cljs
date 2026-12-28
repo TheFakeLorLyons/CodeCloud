@@ -1,13 +1,12 @@
 (ns codecloud.e2e.dom
-  "Reads and gestures that work alike on the harness page and on the frame
-  of VS Code's webview."
+  "Reads and gestures for the harness page and VS Code's webview alike."
   (:require [clojure.string :as string]
             [codecloud.e2e.wait :as wait]
             [promesa.core :as p]))
 
 (defn evaluate
-  "Runs `source`, the text of a JavaScript function, with `argument`.
-  Playwright reads a string as an expression, hence the eval."
+  "`source` is the text of a JavaScript function. Playwright reads a string
+  as an expression, hence the eval."
   ([frame source] (evaluate frame source nil))
   ([frame source argument]
    (.evaluate frame (js/eval (str "(" source ")")) (clj->js argument))))
@@ -44,7 +43,7 @@
   (.getAttribute (.first (.locator frame selector)) attribute-name))
 
 (defn box
-  "{:x :y :width :height} of the first match in page coordinates, or nil."
+  "In page coordinates, or nil."
   [frame selector]
   (p/let [found (count-of frame selector)
           measured (when (pos? found) (.boundingBox (.first (.locator frame selector))))]
@@ -54,9 +53,8 @@
   [(+ x (/ width 2)) (+ y (/ height 2))])
 
 (defn laid-out-width
-  "Resolves to the width `frame`'s page lays out at once it comes within two
-  pixels of `width`, as a held window's page does a frame after the click,
-  or to its width after three seconds."
+  "Waits up to three seconds for `width`, since a held window lays out a
+  frame after the click."
   [frame width]
   (let [;; Chromium drops a wheel turned while a frame's new size is still
         ;; reaching its drawing, which takes well under this.
@@ -68,9 +66,7 @@
       (or settled (evaluate frame "() => innerWidth")))))
 
 (defn scroll-and-select!
-  "Turns the wheel over the middle of `area` on `page`, then drags across
-  it, resolving to how far `frame`, the page shown there, scrolled and the
-  text the drag selected in it."
+  "Resolves to how far `frame` scrolled and the text selected in it."
   [page frame {:keys [x y width height] :as area}]
   (let [^js mouse (.-mouse page)
         [middle-x middle-y] (center area)]
@@ -93,13 +89,13 @@
   (.click (.first (.filter (.locator frame selector) #js {:hasText wanted}))))
 
 (defn focused?
-  "True when the focused element's tag or classes hold `class-name`."
+  "By tag or class."
   [frame class-name]
   (p/let [element (evaluate frame "() => { const e = document.activeElement; return e ? e.tagName + '.' + e.className : ''; }")]
     (string/includes? element class-name)))
 
 (defn pages-of
-  "The count of pages in the open totals table's row for `kind-label`."
+  "From the open totals table."
   [target kind-label]
   (evaluate target "label => {
       const row = [...document.querySelectorAll('.totals-table tbody tr')]

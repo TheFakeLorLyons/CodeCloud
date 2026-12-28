@@ -1,7 +1,6 @@
 (ns codecloud.vscode.calva
-  "A REPL tab joined to Calva's REPL through its extension API, sharing one
-  session with Calva's output window. Each function takes {:calva :api
-  :root-directory :post! :read-text :interrupt-all!}."
+  "A REPL tab joined to Calva's REPL, sharing its session. Functions take
+  {:calva :api :root-directory :post! :read-text :interrupt-all!}."
   (:require [clojure.string :as string]
             [codecloud.collections :as collections]
             [codecloud.io.files :as files]
@@ -14,24 +13,20 @@
             [goog.object :as gobj]))
 
 (def ^:private who
-  "The name Calva's output window gives the evaluations CodeCloud sends."
+  "Calva's output window names CodeCloud's evaluations this."
   "CodeCloud")
 
 (def ^:private interrupted-error
-  "The error Calva ends an evaluation with when it stops it."
+  "How Calva reports an evaluation it stopped."
   "Evaluation was interrupted")
 
 (defn create
-  "The state of a tab not yet joined to Calva. Its :requests map each
-  request running to the nREPL message id of the evaluation it waits
-  for, and :interrupted holds the requests asked to stop."
+  ":requests is {request nrepl-message-id}, and :interrupted holds the
+  requests asked to stop."
   []
   (atom {:subscriptions {} :mirrored 0 :joined? false :requests {} :interrupted #{}}))
 
-(defn running?
-  "True while a request the tab with atom `calva` sent through Calva
-  runs."
-  [calva]
+(defn running? [calva]
   (boolean (seq (:requests @calva))))
 
 (defn- post-status! [{:keys [post!]} status message]
@@ -41,8 +36,7 @@
   (post! (protocol/message :host/repl-output fields)))
 
 (defn- calva-sessions
-  "Calva's REPL sessions as [{:key :type :routed?}], or nil when its API
-  cannot list them."
+  "[{:key :type :routed?}], or nil when Calva can't list them."
   [^js api]
   (when (fn? (some-> api .-repl .-listSessions))
     (mapv (fn [^js session]
@@ -50,9 +44,7 @@
           (array-seq (.listSessions (.-repl api))))))
 
 (defn- session-key
-  "The key of Calva's session for code from `path`, the first Calva routes
-  to among its sessions for the file's dialect, or nil to leave the
-  choice to Calva."
+  "The session Calva would use for code from `path`, or nil to let it choose."
   [sessions path]
   (let [path (str path)
         session-type (cond (string/ends-with? path ".cljs") "cljs"
@@ -70,9 +62,7 @@
 ;; Following Calva
 
 (defn- mirror!
-  "Passes one piece of Calva's output to the view, the code Calva
-  evaluated opening a request of its own. Calva starts code and values
-  on a fresh line, which the tab's log gives them anyway."
+  "Code Calva evaluated opens a request of its own."
   [{:keys [calva] :as context} ^js message]
   (let [category (.-category message)
         mirrored (:mirrored (if (= "evaluatedCode" category) (swap! calva update :mirrored inc) @calva))
@@ -86,8 +76,7 @@
       nil)))
 
 (defn- subscribe!
-  "Hands `listener` to `event`, a subscription of Calva's REPL API, once
-  for the tab, keeping what it returns to dispose of on leaving."
+  "Once for each tab."
   [{:keys [calva ^js api]} event listener]
   (let [^js calva-repl (some-> api .-repl)
         subscribe (some-> calva-repl (gobj/get event))]
@@ -102,8 +91,7 @@
 (declare connect!)
 
 (defn- follow-calva!
-  "Shows in the tab what Calva evaluates from its own editors and output
-  window, and keeps the tab in step with Calva's connections."
+  "Shows what Calva evaluates elsewhere, and joins or leaves as Calva does."
   [{:keys [calva api] :as context}]
   (subscribe! context "onOutputLogged"
               (fn [^js message]
@@ -124,9 +112,7 @@
 ;; Joining
 
 (defn connect!
-  "Joins the tab to Calva's REPL when Calva has one connected, telling
-  the view how it went. From then on the tab follows Calva, and joins
-  when Calva connects a REPL."
+  "From then on the tab follows Calva."
   [{:keys [calva api] :as context}]
   (if (nil? api)
     (post-status! context :failed "Calva is not installed, or did not start.")
@@ -138,14 +124,13 @@
             (post-status! context :connected (joined-message found)))))))
 
 (defn announce!
-  "Tells the view about the tab again, as after it reloaded."
+  "For a reloaded view."
   [{:keys [calva] :as context}]
   (when (:joined? @calva)
     (connect! context)))
 
 (defn close!
-  "Lets go of Calva's REPL, which stays as Calva has it, and stops
-  following Calva."
+  "Calva's REPL stays as it is."
   [{:keys [calva] :as context}]
   (unsubscribe! context)
   (swap! calva assoc :joined? false)
@@ -154,9 +139,7 @@
 ;; Evaluating
 
 (defn- send-request!
-  "Starts request `id` by calling `start!`, after joining the tab to
-  Calva's REPL when it has not joined. A tab that cannot join ends the
-  request as not connected, its status saying why."
+  "Joins Calva's REPL first if needed."
   [{:keys [calva] :as context} id start!]
   (when-not (:joined? @calva)
     (connect! context))
@@ -173,9 +156,7 @@
   (contains? (:interrupted @calva) id))
 
 (defn- evaluated
-  "Resolves to {:value :ns} or {:error}, with :unjoined? once Calva is
-  gone, for `code` evaluated through Calva in `ns`, its output passed on
-  as it comes."
+  "Resolves to {:value :ns} or {:error}, with :unjoined? once Calva is gone."
   [{:keys [calva ^js api] :as context} id code namespace-name {:keys [path file line column]}]
   (if-not (some-> api .-repl)
     (task/resolved {:error "Calva is not running." :unjoined? true})
@@ -199,11 +180,7 @@
           (task/recover (fn [^js error]
                           {:error (task/error-text error) :unjoined? true}))))))
 
-(defn- finish!
-  "Ends request `id` after `outcome`, the end of an evaluation through
-  Calva. One the tab or Calva stopped ends as interrupted, and one Calva
-  could not take ends as not connected, the tab leaving Calva's REPL."
-  [{:keys [calva] :as context} id {:keys [value error unjoined?] result-ns :ns}]
+(defn- finish! [{:keys [calva] :as context} id {:keys [value error unjoined?] result-ns :ns}]
   (cond
     (or (interrupted? context id) (= interrupted-error error)) (end! context id {:status ["done" "interrupted"]})
     unjoined? (do (swap! calva assoc :joined? false)
@@ -213,16 +190,12 @@
     :else (end! context id (cond-> {:status ["done"]} value (assoc :value value :ns result-ns)))))
 
 (defn- missing-namespace?
-  "True for an evaluation of `code` that ended with neither a value nor
-  an error although the code holds forms, as one ends in a namespace the
-  REPL has not loaded."
+  "Calva gives neither a value nor an error in a namespace the REPL hasn't loaded."
   [{:keys [value error]} code]
   (and (nil? value) (nil? error) (boolean (seq (forms-state/read-forms (editing-state/text-lines code))))))
 
 (defn- load-ns-form-then!
-  "Evaluates through Calva the ns form of the file at `path`, then calls
-  `continue!`, ending request `id` when the file names no such namespace
-  or the form fails."
+  "Ends request `id` when the form fails, or the file names another namespace."
   [{:keys [read-text root-directory] :as context} {:keys [id path] namespace-name :ns} continue!]
   (let [end-unloaded! #(end! context id {:status ["done" "namespace-not-found"]})]
     (-> (read-text path)
@@ -238,9 +211,7 @@
         (task/recover (fn [_error] (end-unloaded!))))))
 
 (defn evaluate!
-  "Evaluates code the view sent in Calva's session, marked with its file
-  and line when it comes from one. Code for a namespace the REPL has not
-  loaded runs again after the ns form of the file the view named."
+  "Runs again after the file's ns form when the REPL hasn't loaded the namespace."
   [{:keys [root-directory] :as context} {:keys [id code path line column] :as message}]
   (let [namespace-name (if (string/blank? (:ns message)) (repl-state/default-namespace path) (:ns message))
         place (cond-> {:path path}
@@ -257,15 +228,12 @@
                                     :else (end! context id {:status ["done" "namespace-not-found"]}))))))))
 
 (defn load-file!
-  "Loads a file of the cloud with the text the view holds for it, its
-  forms evaluated in order in Calva's session."
+  "With the view's text, form by form."
   [context {:keys [path] :as message}]
   (evaluate! context (assoc message :ns (repl-state/default-namespace path) :line 1 :column 1)))
 
 (defn load-files!
-  "Loads the files at `paths` in order through Calva's session, with the
-  texts VS Code holds for them, as request `id`, noting each as it loads
-  and ending at the first that fails or after the last."
+  "With VS Code's texts. Stops at the first that fails."
   [{:keys [read-text root-directory] :as context} {:keys [id paths]}]
   (letfn [(load-next! [remaining loaded]
             (if-let [file-path (first remaining)]
@@ -296,8 +264,7 @@
 ;; Stopping
 
 (defn- server-addresses
-  "The {:host :port} of each nREPL server Calva is connected to, as far as
-  its API tells them."
+  "[{:host :port}], as far as Calva tells."
   [^js api]
   (when (fn? (some-> api .-repl .-listConnections))
     (keep (fn [^js connection]
@@ -306,9 +273,7 @@
           (array-seq (.listConnections (.-repl api))))))
 
 (defn- stop-on-server!
-  "Asks the nREPL server at `address` to stop the evaluations with
-  `message-ids`, resolving once every session answered, after `patience`
-  milliseconds, or when the server is out of reach."
+  "Resolves once every session answered, or after `patience` milliseconds."
   [address message-ids]
   (let [patience 3000]
     (-> (nrepl/connect (assoc address :answer-milliseconds patience))
@@ -333,9 +298,8 @@
         (task/recover (fn [_error] nil)))))
 
 (defn interrupt!
-  "Stops what the tab runs through Calva. Calva's own command checks the
-  JVM in the busy session first, so CodeCloud asks the servers to stop
-  the tab's evaluations by id before running it."
+  "Asks the servers first, by message id. Calva's own command checks the
+  JVM in the busy session, and would wait."
   [{:keys [calva api interrupt-all!]}]
   (let [{:keys [requests]} @calva]
     (when (seq requests)

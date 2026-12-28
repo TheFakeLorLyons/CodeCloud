@@ -1,8 +1,8 @@
-// Java language features that answer by pattern, as a language server
+// Kotlin language features that answer by pattern, as a language server
 // would, so the suite tries CodeCloud's use of them without installing
-// one, and symbols for Nimbus, the language package.json declares with a
-// grammar. A declaration is a type, a cloud, or a method header, and a
-// reference any word of the same spelling.
+// one, and symbols for Nimbus. package.json declares both languages, and
+// Nimbus's grammar. A declaration is a type, a cloud, or a method header,
+// and a reference any word of the same spelling.
 const vscode = require('vscode');
 
 const typePattern = /\b(class|interface|enum|record|cloud)\s+([A-Za-z_]\w*)/g;
@@ -34,8 +34,8 @@ function occurrences(document, word) {
   return found;
 }
 
-async function javaDocuments() {
-  const files = await vscode.workspace.findFiles('**/*.java');
+async function kotlinDocuments() {
+  const files = await vscode.workspace.findFiles('**/*.kt');
   return Promise.all(files.map((file) => vscode.workspace.openTextDocument(file)));
 }
 
@@ -47,9 +47,9 @@ function wordAt(document, position) {
 const legend = new vscode.SemanticTokensLegend(['class'], ['declaration']);
 
 function activate(context) {
-  const java = { language: 'java' };
+  const kotlin = { language: 'kotlin' };
   context.subscriptions.push(
-    vscode.languages.registerDocumentSymbolProvider([java, { language: 'nimbus' }], {
+    vscode.languages.registerDocumentSymbolProvider([kotlin, { language: 'nimbus' }], {
       provideDocumentSymbols(document) {
         return declarations(document).map(({ name, kind, line, column }) => {
           const range = new vscode.Range(line, column, line, column + name.length);
@@ -57,9 +57,9 @@ function activate(context) {
         });
       },
     }),
-    vscode.languages.registerDocumentSemanticTokensProvider(java, {
+    vscode.languages.registerDocumentSemanticTokensProvider(kotlin, {
       async provideDocumentSemanticTokens(document) {
-        const typeNames = new Set((await javaDocuments()).flatMap((other) =>
+        const typeNames = new Set((await kotlinDocuments()).flatMap((other) =>
           declarations(other).filter(({ kind }) => kind === vscode.SymbolKind.Class).map(({ name }) => name)));
         const declared = new Set(declarations(document).map(({ line, column }) => `${line}:${column}`));
         const builder = new vscode.SemanticTokensBuilder(legend);
@@ -72,16 +72,16 @@ function activate(context) {
         return builder.build();
       },
     }, legend),
-    vscode.languages.registerHoverProvider(java, {
+    vscode.languages.registerHoverProvider(kotlin, {
       provideHover(document, position) {
         const word = wordAt(document, position);
         return word && new vscode.Hover(new vscode.MarkdownString(`**${word}**, as the provider answers`));
       },
     }),
-    vscode.languages.registerDefinitionProvider(java, {
+    vscode.languages.registerDefinitionProvider(kotlin, {
       async provideDefinition(document, position) {
         const word = wordAt(document, position);
-        for (const other of await javaDocuments()) {
+        for (const other of await kotlinDocuments()) {
           const found = declarations(other).find(({ name }) => name === word);
           if (found) {
             return new vscode.Location(other.uri, new vscode.Position(found.line, found.column));
@@ -90,11 +90,11 @@ function activate(context) {
         return undefined;
       },
     }),
-    vscode.languages.registerReferenceProvider(java, {
+    vscode.languages.registerReferenceProvider(kotlin, {
       async provideReferences(document, position) {
         const word = wordAt(document, position);
         if (!word) return [];
-        return (await javaDocuments()).flatMap((other) =>
+        return (await kotlinDocuments()).flatMap((other) =>
           occurrences(other, word).map((range) => new vscode.Location(other.uri, range)));
       },
     }));

@@ -10,12 +10,13 @@ export class Xorshift32 {
     this.#state = (seed ^ GOLDEN) >>> 0 || 1;
   }
 
+  #shifted(places) {
+    return (this.#state ^ (places > 0 ? this.#state << places : this.#state >>> -places)) >>> 0;
+  }
+
   next() {
-    let x = this.#state;
-    x = (x ^ (x << 13)) >>> 0;
-    x = (x ^ (x >>> 17)) >>> 0;
-    x = (x ^ (x << 5)) >>> 0;
-    return (this.#state = x);
+    for (const places of [13, -17, 5]) this.#state = this.#shifted(places);
+    return this.#state;
   }
 
   below(bound) {

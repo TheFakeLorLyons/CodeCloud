@@ -1,16 +1,16 @@
 (ns codecloud.presentation.code-colors
-  "Colors and font styles of code for both skies, CodeCloud's own or an
-  editor theme's, each color shifted in lightness until it reads on every
-  page's glass."
+  "Code colors on both skies, CodeCloud's own or an editor theme's, made
+  light or dark enough to read on a page."
   (:require [clojure.string :as string]
+            [codecloud.languages.catalog :as catalog]
+            [codecloud.languages.lexicons :as lexicons]
             [codecloud.presentation.color :as color]
             [codecloud.presentation.palette :as palette]))
 
-;; Code colors map each sky, :day and :night, to a map from token kind to
-;; {:color :italic? :bold?}, the color as hex. A sky also holds :gutter
-;; for line numbers, :caret, :bracket-levels for bracket pair colors by
-;; depth, and :languages for kinds a language family's grammar scopes its
-;; own way.
+;; Code colors are {:day :night}, each {kind {:color :italic? :bold?}} with
+;; hex colors. A sky also holds :gutter for line numbers, :caret,
+;; :bracket-levels by depth, and :languages for kinds a language names its own
+;; way.
 
 (def own
   "CodeCloud's own code colors."
@@ -22,9 +22,7 @@
         [:day :night]))
 
 (defn style
-  "{:color :italic? :bold?} of `token-kind` on `sky`, as code of
-  `language-family` shows it when given, plain text's for a kind without
-  its own."
+  "{:color :italic? :bold?}. Unknown kinds look like plain text."
   ([code-colors sky token-kind] (style code-colors sky token-kind nil))
   ([code-colors sky token-kind language-family]
    (let [sky-colors (get code-colors sky)]
@@ -40,8 +38,7 @@
 ;; Reading a theme
 
 (def ^:private kind-scopes
-  "TextMate scopes for each token kind, tried in order until the theme
-  colors one; a kind none colors takes the theme's foreground."
+  "Tried in order until the theme colors one."
   {:comment ["comment.line"]
    :discard ["comment.block"]
    :string ["string.quoted"]
@@ -54,21 +51,11 @@
    :bracket ["punctuation.section.brackets" "punctuation"]})
 
 (def ^:private language-kind-scopes
-  "Scopes for the kinds a family's grammar names its own way, as Clojure's
-  scopes def forms and ns as keyword.control and its other special forms
-  as storage.control."
-  {:clojure {:keyword ["constant.keyword"]
-             :special ["keyword.control" "storage.control"]
-             :definition ["entity.global"]
-             :reader []
-             :discard []}
-   :c {:keyword ["storage.type.built-in" "storage.type" "support.type"]}
-   :shell {:keyword ["support.function.builtin" "support.function"]}
-   :css {:keyword ["support.type.property-name" "support.type"]}})
+  "For kinds a language's grammar names its own way."
+  (into {} (keep (fn [{:keys [id theme-scopes]}] (when theme-scopes [id theme-scopes]))) catalog/languages))
 
 (def ^:private shorthand-scopes
-  "The scopes of each shorthand in editor.tokenColorCustomizations, in
-  the order the editor applies them."
+  "For editor.tokenColorCustomizations, in the order the editor applies them."
   [["comments" ["comment" "punctuation.definition.comment"]]
    ["strings" ["string" "meta.embedded.assembly"]]
    ["keywords" ["keyword - keyword.operator" "keyword.control" "storage" "storage.type"]]
@@ -78,26 +65,18 @@
    ["variables" ["variable" "entity.name.variable"]]])
 
 (def ^:private editor-defaults
-  "The editor's own colors for a dark or light theme that leaves them out,
-  code's foreground and background and the first three bracket pair
-  colors."
+  "What the editor uses when a theme leaves these out."
   {:dark {:foreground "#d4d4d4" :background "#1e1e1e" :brackets ["#ffd700" "#da70d6" "#179fff"]}
    :light {:foreground "#000000" :background "#ffffff" :brackets ["#0431fa" "#319331" "#7b3814"]}})
 
-(defn- byte-value [two-digits]
-  #?(:clj (Integer/parseInt two-digits 16)
-     :cljs (js/parseInt two-digits 16)))
-
 (defn- theme-rgb
-  "RGB of a theme color written #rgb, #rgba, #rrggbb, or #rrggbbaa, laid
-  over `background` by its alpha, or nil for no color or a transparent
-  one."
+  "Laid over `background` by its alpha. nil for no color or a transparent one."
   [text background]
   (when-let [[_ digits] (when (string? text)
                           (re-matches #"#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})" text))]
     (let [full-digits (if (<= (count digits) 4) (apply str (mapcat #(list % %) digits)) digits)
           rgb (color/hex->rgb (subs full-digits 0 6))
-          opacity (if (= 8 (count full-digits)) (/ (byte-value (subs full-digits 6 8)) 255) 1)]
+          opacity (if (= 8 (count full-digits)) (color/hex-share (subs full-digits 6 8)) 1)]
       (cond
         (zero? opacity) nil
         (and background (< opacity 1)) (palette/mix-rgb background rgb opacity)
@@ -108,17 +87,13 @@
     (inc (count (re-seq #"\." selector)))))
 
 (defn- selector-entry
-  "{:scope :excluded} of one selector of a rule, or nil for one naming
-  enclosing scopes, which tokens on a page do not carry."
+  "nil for a selector naming enclosing scopes, which a page's tokens don't carry."
   [selector]
   (let [[included & excluded] (map string/trim (string/split selector #"\s-\s"))]
     (when (and (seq included) (not (re-find #"\s" included)))
       {:scope included :excluded excluded})))
 
-(defn- rule-entries
-  "Rules as {:selectors :settings :order}, counted from the first, a
-  rule's scope being a string of comma-separated selectors or a list."
-  [rules]
+(defn- rule-entries [rules]
   (map-indexed (fn [order rule]
                  (let [scope (when (map? rule) (get rule "scope"))
                        settings (when (map? rule) (get rule "settings"))]
@@ -128,9 +103,7 @@
                rules))
 
 (defn- scope-settings
-  "The foreground and font style the rules give `scope`, each from the
-  most specific rule setting it, the later on a tie, or nil without a
-  foreground."
+  "From the most specific rule, the later on a tie."
   [entries scope]
   (let [matching (sort-by (juxt :depth :order)
                           (for [{:keys [selectors settings order]} entries
@@ -148,24 +121,17 @@
   (let [words (set (re-seq #"[a-z]+" (if (string? font-style) font-style "")))]
     {:italic? (contains? words "italic") :bold? (contains? words "bold")}))
 
-(defn- regex-quoted [text]
-  (string/replace text #"[\\^$.|?*+()\[\]{}]" #(str "\\" %)))
-
 (defn- names-theme?
-  "True when a customization's [Theme] block key names `theme-id`, alone
-  or among several, where * stands for any text."
+  "Matches [Theme] block keys, where * stands for any text."
   [block-key theme-id]
   (boolean
    (and (string? theme-id)
         (some (fn [[_ pattern]]
-                (re-matches (re-pattern (string/join ".*" (map regex-quoted (string/split pattern #"\*" -1))))
+                (re-matches (re-pattern (string/join ".*" (map lexicons/regex-quoted (string/split pattern #"\*" -1))))
                             theme-id))
               (re-seq #"\[([^\]]*)\]" block-key)))))
 
-(defn- for-theme
-  "The parts of a customization for theme `theme-id`, its settings outside
-  [Theme] blocks followed by each block naming the theme."
-  [customization theme-id]
+(defn- for-theme [customization theme-id]
   (let [block-key? #(string/starts-with? % "[")
         settings (if (map? customization) customization {})]
     (cons (into {} (remove (comp block-key? key)) settings)
@@ -175,8 +141,7 @@
                 settings))))
 
 (defn- customization-rules
-  "TextMate rules from editor.tokenColorCustomizations for theme
-  `theme-id`, each part giving its shorthands and then its textMateRules."
+  "Each part gives its shorthands, then its textMateRules."
   [customization theme-id]
   (mapcat (fn [part]
             (concat (keep (fn [[shorthand scopes]]
@@ -191,13 +156,12 @@
 ;; Fitting colors to the skies
 
 (def ^:private glass-references
-  "Per sky, the lightness of plain gray page glass, about which theme
-  colors turn, and the page glass of least contrast with code, cycles and
-  parse errors included."
+  "Per sky, plain gray glass, and the glass code is hardest to read on."
   (into {}
         (map (fn [sky]
                (let [;; Glass is darkest and lightest at the ends of a blend's
-                     ;; lightness with full chroma, sampled every 30 degrees of hue.
+                     ;; The hardest to read on is at this lightness with full
+                     ;; chroma, sampled every 30 degrees of hue.
                      extreme-blends (for [hue (range 0 360 30)
                                           lightness [0.0 1.0]]
                                       {:blend {sky [lightness 0.2 hue]}})
@@ -210,15 +174,13 @@
         [:day :night]))
 
 (defn- least-contrast
-  "The WCAG contrast a kind keeps against any page's glass, 4.5 for plain
-  text, as for body text on the web, less for line numbers, brackets, and
-  discards, and 3 for the rest."
+  "WCAG ratios: 4.5 for plain text, less for line numbers, brackets, and
+  discards, 3 for the rest."
   [token-kind]
   (get {:text 4.5 :gutter 2.2 :bracket 2.2 :discard 1.8} token-kind 3.0))
 
 (defn- readable-lightness
-  "The Oklch lightness nearest `lightness` that reaches `least` contrast
-  with the sky's closest glass, darker by day and lighter by night."
+  "The nearest lightness that reaches `least` contrast."
   [[lightness chroma hue] sky least]
   (let [{:keys [gray-lightness nearest-rgb]} (get glass-references sky)
         day? (= :day sky)
@@ -237,9 +199,9 @@
             :else (recur middle far (dec remaining))))))))
 
 (defn- fitted-hex
-  "Hex of theme color `rgb` on `sky`, kept when the theme is as dark as
-  the sky, and else mirrored about the sky's glass at its distance from
-  the theme's background, then moved until it reaches `least` contrast."
+  "A theme as dark as the sky keeps its color. Otherwise the lightness is
+  mirrored about the sky's glass. Both then move until they reach `least`
+  contrast."
   [rgb {:keys [dark? background-lightness]} sky least]
   (let [[lightness chroma hue] (color/rgb->oklch rgb)
         placed (if (= dark? (= :night sky))
@@ -251,18 +213,12 @@
       (color/rgb->hex rgb)
       (color/oklch->hex [readable chroma hue]))))
 
-(defn- kind-style
-  "{:rgb :italic? :bold?} the rules give the first of `scopes` they color,
-  or the theme's foreground."
-  [rules scopes background foreground]
+(defn- kind-style [rules scopes background foreground]
   (let [settings (some #(scope-settings rules %) scopes)]
     (assoc (font-flags (get settings "fontStyle"))
            :rgb (or (theme-rgb (get settings "foreground") background) foreground))))
 
 (defn- kind-styles
-  "{:rgb :italic? :bold?} of every token kind, line numbers, and the caret
-  in a theme, with :languages and, when `bracket-pairs?`, :bracket-levels
-  as RGB."
   [{:keys [dark? colors token-colors token-customizations color-customizations theme-id bracket-pairs?]}]
   (let [workbench-colors (apply merge (or colors {}) (for-theme color-customizations theme-id))
         rules (rule-entries (concat token-colors (customization-rules token-customizations theme-id)))
@@ -299,9 +255,7 @@
           kind-scopes)))
 
 (defn theme-colors
-  "Code colors of an editor theme on both skies, from its workbench
-  `colors` and `token-colors` rules with the editor's customizations over
-  them. `theme-id` is the name [Theme] blocks of customizations use."
+  "Code colors for both skies. `theme-id` is the name [Theme] blocks use."
   [{:keys [dark?] :as theme}]
   (let [{:keys [background bracket-levels languages] :as styles} (kind-styles theme)
         placement {:dark? (boolean dark?) :background-lightness (first (color/rgb->oklch background))}]

@@ -1,6 +1,7 @@
 (ns vscode-shells
   (:require ["path" :as path]
             [clojure.string :as string]
+            [codecloud.e2e.agent :as agent]
             [codecloud.e2e.check :as check :refer [check!]]
             [codecloud.e2e.dom :as dom]
             [codecloud.e2e.fixtures :as fixtures]
@@ -45,13 +46,17 @@
     (check! "a shell tab runs in VS Code's node-pty and draws as a terminal" (and drawn prompted))
     (check! "what the shell prints shows in the terminal" answered)))
 
-(defn- claude-code [editor frame config-file]
-  (p/let [_ (vscode/register-stand-in! editor config-file)
-          _ (open-menu! frame)
+(defn- claude-code
+  "The hub isn't registered, so only what the start gives Claude Code can
+  connect it."
+  [frame config-file]
+  (p/let [_ (open-menu! frame)
           _ (dom/click-text! frame ".repl-menu-item" "Claude Code")
           counted (wait/until #(p/let [text (dom/text frame ".agents-count")] (when (= "1" text) text)) 40000)
           running (wait/until #(p/let [text (terminal-text frame)] (string/includes? text "connected to CodeCloud's hub")) 10000)]
-    (check! "Claude Code started in a shell tab connects to the hub" (= "1" counted) counted)
+    (check! "Claude Code started in a shell tab connects to the hub, registered or not"
+            (and (= "1" counted) (nil? (agent/registration config-file)))
+            counted)
     (check! "its terminal shows it running" running)))
 
 (defn- joined [page frame]
@@ -86,5 +91,5 @@
            page (:page editor)
            frame (vscode/enter-cloud! page)]
      (p/do (pty-shell frame)
-           (claude-code editor frame config-file)
+           (claude-code frame config-file)
            (joined page frame)))))

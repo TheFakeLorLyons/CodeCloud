@@ -1,5 +1,4 @@
 (ns harness-panes
-  "The side panes, the dock, the inspector, and the legend."
   (:require [clojure.string :as string]
             [codecloud.e2e.browser :as browser]
             [codecloud.e2e.check :as check :refer [check!]]
@@ -41,15 +40,12 @@
     (check! "a filter saves as a view under the name typed" (and offered (some? saved)))
     (check! "Everything shows every page again" (= (count before) (count all-back)))))
 
-(defn- menu-items-of
-  "The items of the menu a right-click on `row` opens."
-  [page row]
+(defn- menu-items-of [page row]
   (p/let [_ (.click row #js {:button "right"})]
     (wait/until #(p/let [found (dom/texts page ".hud-menu.is-open .menu-item")] (when (seq found) found)) 5000)))
 
 (defn- flown-to!
-  "[x y half-width half-height] of page `namespace-id` once a flight that
-  just began ends."
+  "[x y half-width half-height] once the flight ends."
   [page namespace-id]
   (p/let [_ (wait/until #(harness/flying? page) 3000 50)
           _ (harness/still! page)]
@@ -117,8 +113,7 @@
     (check! "a step forward goes to the file again" (and bees-forward (harness/near-center? bees-forward)) bees-forward)))
 
 (defn- flying-after-everything
-  "Everything asks for the whole cloud to be framed a moment later, which
-  a flight asked for in that moment keeps from happening."
+  "Everything refits the cloud a moment later, unless a flight sets off first."
   [page]
   (p/let [before (harness/state-at page [:visible-ids])
           _ (.uncheck (.locator page ".hud-views .visibility-toggle[data-folder='dev']"))
@@ -140,6 +135,10 @@
           _ (.check (.locator page ".hud-views .title-summary-toggle"))
           summary-hidden (harness/state-becomes! page [:title-summary-hidden?] true?)
           _ (.uncheck (.locator page ".hud-views .title-summary-toggle"))
+          _ (.check (.locator page ".hud-views .hide-lines-toggle"))
+          lines-hidden (harness/state-becomes! page [:lines-hidden?] true?)
+          _ (press! page "l")
+          lines-back (harness/state-becomes! page [:lines-hidden?] false?)
           colors-before (harness/state-at page [:settings :toolbar-colors])
           _ (.click (.locator page ".hud-views .toolbar-colors-toggle"))
           colors-after (harness/state-becomes! page [:settings :toolbar-colors] #(not= colors-before %))
@@ -150,17 +149,124 @@
           zoom-controls (dom/count-of page ".hud-views .zoom-control")]
     (check! "Show names only shows the names" (= :names names) names)
     (check! "Hide totals and hidden folders hides them" (true? summary-hidden))
+    (check! "Hide the dependency lines hides them, and L brings them back" (and (true? lines-hidden) (false? lines-back)))
     (check! "Color the toolbar's icons switches their colors" (not= colors-before colors-after) [colors-before colors-after])
     (check! "Preview definitions turns previews off" (false? previews-off))
     (check! "the Views pane keeps no zoom of its own" (zero? zoom-controls) zoom-controls)))
+
+(defn- boxes [page]
+  (p/let [selectors [".hud-toolbar" ".hud-dock" ".hud-title" ".hud-repl"]
+          found (p/all (mapv #(dom/box page %) selectors))]
+    (zipmap selectors found)))
+
+(defn- mirrored? [one other]
+  (let [view-width 1280
+        near? #(< (js/Math.abs (- %1 %2)) 1)]
+    (and one other
+         (near? (:width one) (:width other))
+         (near? (:y one) (:y other))
+         (near? (:x one) (- view-width (:x other) (:width other))))))
+
+(defn- flipping [page]
+  (p/let [toggle (.locator page ".hud-views .flip-ui-toggle")
+          flip! (fn [flipped?]
+                  (p/do (if flipped? (.check toggle) (.uncheck toggle))
+                        (wait/until #(p/let [now (dom/has-class? page ".hud" "is-flipped")] (= flipped? now)) 3000)))
+          _ (harness/dispatch! page [:toggle-repl])
+          ;; It slides up as it opens.
+          _ (wait/until #(dom/evaluate page "() => { const pane = document.querySelector('.hud-repl.is-open');
+                                                     return !!pane && pane.getBoundingClientRect().top === pane.offsetTop; }")
+                        5000)
+          _ (harness/still! page)
+          page-before (harness/screen-of page "orchard.soil")
+          before (boxes page)
+          _ (flip! true)
+          flipped (boxes page)
+          page-after (harness/screen-of page "orchard.soil")
+          {:keys [x y width]} (get flipped ".hud-dock")
+          mouse (.-mouse page)
+          _ (.move mouse (+ x width 4) (+ y 200))
+          _ (.down mouse)
+          _ (.move mouse (+ x width 84) (+ y 200) #js {:steps 4})
+          _ (.up mouse)
+          widened (harness/state-becomes! page [:left-dock :width] #(not= 360 %))
+          _ (harness/dispatch! page [:save-repl-geometry {:left 700 :top 300 :width 400 :height 220}])
+          _ (wait/until #(p/let [box (dom/box page ".hud-repl")] (= 700 (:x box))) 3000)
+          _ (harness/dispatch! page [:frame-all])
+          _ (wait/until #(harness/flying? page) 3000 50)
+          _ (harness/still! page)
+          dock-edge (p/let [box (dom/box page ".hud-dock")] (+ (:x box) (:width box)))
+          visible-ids (harness/state-at page [:visible-ids])
+          places (p/all (mapv #(harness/screen-of page %) visible-ids))
+          leftmost (reduce min (map (fn [[center-x _ half-width]] (- center-x half-width)) places))
+          _ (flip! false)
+          back (boxes page)
+          _ (flip! true)
+          again (boxes page)
+          _ (flip! false)
+          _ (harness/dispatch! page [:toggle-repl])]
+    (doseq [[selector box] before]
+      (check! (str "Flip the UI to the left mirrors " selector) (mirrored? box (get flipped selector)) [box (get flipped selector)]))
+    (check! "and the cloud stays put" (= page-before page-after) [page-before page-after])
+    (check! "the dock's inner edge widens it on the left too" (= 440 widened) widened)
+    (check! "everything is framed beside a dock on the left" (> leftmost dock-edge) [leftmost dock-edge])
+    (check! "flipping back finds the right side as it was" (= before back) [before back])
+    (check! "and the left side keeps what was changed there"
+            (= [440 700] [(:width (get again ".hud-dock")) (:x (get again ".hud-repl"))]) again)))
+
+(defn- uncovered?
+  "A click at its middle reaches it."
+  [page selector]
+  (dom/evaluate page "selector => { const found = document.querySelector(selector);
+                                    if (!found) return false;
+                                    const box = found.getBoundingClientRect();
+                                    return found.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)); }"
+                selector))
+
+(defn- searching-over-a-pane [page]
+  (p/let [views-open (harness/state-at page [:views-open?])
+          _ (press! page "/")
+          _ (harness/state-becomes! page [:search :open?] true?)
+          _ (.type (.-keyboard page) "orchard")
+          parts [".search-input" ".search-option" ".search-summary"]
+          reached (p/all (mapv (fn [part] (wait/until #(uncovered? page part) 3000)) parts))
+          _ (.press (.-keyboard page) "Escape")
+          _ (harness/state-becomes! page [:search :open?] false?)
+          still-open (harness/state-at page [:views-open?])]
+    (check! "the search opens above an open pane" (and views-open (every? true? reached)) (zipmap parts reached))
+    (check! "Escape closes it and leaves the pane open" (true? still-open))))
+
+(defn- closing-sections [page]
+  (p/let [heading ".hud-views [data-section='appearance-open?']"
+          folder ".hud-views .tree-disclosure[data-disclosure='src/orchard']"
+          switch-seen? #(dom/visible? page ".hud-views .names-only-toggle")
+          switch-hidden? #(p/let [seen (switch-seen?)] (not seen))
+          open-at-first (switch-seen?)
+          _ (dom/click! page heading)
+          closed (wait/until switch-hidden? 3000)
+          ;; Opening or closing a folder builds the pane again.
+          _ (dom/click! page folder)
+          _ (wait/until #(p/let [found (dom/count-of page ".hud-views .tree-page")] (zero? found)) 3000)
+          still-closed (switch-hidden?)
+          _ (dom/click! page folder)
+          _ (dom/click! page heading)
+          open-again (wait/until switch-seen? 3000)]
+    (check! "a section of the Views pane closes from its heading" (and open-at-first closed))
+    (check! "stays closed when the pane is built again" still-closed)
+    (check! "and opens from it" open-again)))
 
 (defn- hiding-bars [page]
   (p/let [_ (press! page "t")
           hiding (harness/state-becomes! page [:auto-hide-bars?] true?)
           marked (wait/until #(dom/has-class? page ".hud" "is-auto-hiding") 3000)
+          ;; The toolbar comes back at the top edge.
+          _ (.move (.-mouse page) 640 4)
+          _ (.hover (.locator page ".sky-button"))
+          menu-reached (wait/until #(uncovered? page ".sky-menu .sky-choice") 3000)
           _ (press! page "t")
           shown (harness/state-becomes! page [:auto-hide-bars?] false?)]
     (check! "T auto-hides the toolbars" (and (true? hiding) marked))
+    (check! "the environments still open above an open pane" menu-reached)
     (check! "T again keeps them" (false? shown))))
 
 (defn- arranging [page]
@@ -187,6 +293,39 @@
             (and views-box arrange-box (not= (:y views-box) (:y arrange-box))) {:views views-box :arrange arrange-box})
     (check! "Reset to default puts the arrangement and spacing back" (and (= :folders reset) (= spread-before spread-reset))
             [reset spread-reset])))
+
+(defn- arranging-by-changes
+  "The demo's core and harvest have two changes each, core's taking more
+  lines, and util one."
+  [chromium]
+  (p/let [page (harness/open! chromium {:data "orchard" :sky "night" :changes "demo"})
+          _ (harness/still! page)
+          _ (press! page "a")
+          _ (harness/state-becomes! page [:arrange-open?] true?)
+          _ (dom/click-text! page ".hud-arrange .option" "Most changes")
+          arranged (harness/state-becomes! page [:arrangement] #(= :changes %))
+          visible-ids (harness/state-at page [:visible-ids])
+          changed ["orchard.core" "orchard.harvest" "orchard.util"]
+          before? (fn [[[earlier-x earlier-y _ earlier-height] [later-x later-y _ later-height]]]
+                    (or (< earlier-x later-x) (< (- earlier-y earlier-height) (- later-y later-height))))
+          in-order? (fn [places]
+                      (and (every? some? places)
+                           (every? before? (partition 2 1 (take 3 places)))
+                           (every? #(before? [(nth places 2) %]) (drop 3 places))))
+          ;; The pages set off for the wall a frame after the arrangement changes.
+          ordered (wait/until #(p/let [places (p/all (mapv (fn [id] (harness/screen-of page id))
+                                                           (into changed (remove (set changed)) visible-ids)))]
+                                 (in-order? places))
+                              15000)
+          _ (harness/dispatch! page [:visit-namespace "orchard.core"])
+          ranking (wait/until #(dom/text page ".hud-inspector .inspector-rank") 5000)]
+    (check! "Most changes places the pages" (= :changes arranged) arranged)
+    (check! "the page with the most changes comes first, then the next, and unchanged pages last"
+            ordered)
+    (check! "the inspector counts its changes"
+            (= (str "#1 of " (count visible-ids) " in Most changes, with 2 changes") ranking) ranking)
+    (check! "the page of changes threw no errors" (empty? (harness/errors page)) (harness/errors page))
+    (harness/close! page)))
 
 (defn- dock [page]
   (p/let [_ (.click (.first (.locator page ".hud-arrange .pane-minimize")))
@@ -232,9 +371,14 @@
            (going-to page)
            (flying-after-everything page)
            (switches page)
+           (flipping page)
+           (searching-over-a-pane page)
+           (closing-sections page)
            (hiding-bars page)
            (arranging page)
            (dock page)
            (inspector page)
            (legend page)
-           (check! "the page threw no errors" (empty? (harness/errors page)) (harness/errors page))))))
+           (check! "the page threw no errors" (empty? (harness/errors page)) (harness/errors page))
+           (harness/close! page)
+           (arranging-by-changes chromium)))))

@@ -3,11 +3,11 @@
             [codecloud.presentation.editor-features :as editor-features]))
 
 (deftest which-files-read-through-the-editor
-  (is (editor-features/reads-through-editor? :java))
+  (is (editor-features/reads-through-editor? :kotlin))
   (is (not (editor-features/reads-through-editor? :clojure)))
   (is (not (editor-features/reads-through-editor? :markdown))))
 
-(def ^:private main-path "src/app/Main.java")
+(def ^:private main-path "src/app/Main.kt")
 
 (def ^:private snapshot
   {:namespaces {main-path {:files [{:path main-path :content-key "first"}]}}})

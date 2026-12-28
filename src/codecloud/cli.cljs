@@ -1,6 +1,6 @@
 (ns codecloud.cli
-  "Command-line entry point, which analyzes a folder without an editor and
-  writes the data files the browser harness draws."
+  "The command line: analyzes a folder and writes the data the browser
+  harness draws."
   (:require ["path" :as path]
             [cljs.reader :as reader]
             [clojure.string :as string]
@@ -95,9 +95,7 @@
       (doseq [{:keys [path]} listed]
         (println (str "  " (string/join " -> " path)))))))
 
-(defn- all-sources
-  "Resolves to {namespace-id files} for every namespace of a snapshot."
-  [project-analyzer configuration snapshot-value]
+(defn- all-sources [project-analyzer configuration snapshot-value]
   (let [parallel-reads 8]
     (task/then (task/map-limited parallel-reads
                                  (fn [namespace-id]
@@ -109,8 +107,7 @@
                #(into {} %))))
 
 (defn- commit-snapshots
-  "Resolves to {sha snapshot} for `commits`, analyzed one at a time since
-  each already reads its files in one git process."
+  "One commit at a time, since each already reads its files in one git process."
   [project-analyzer configuration commits]
   (task/then (task/map-limited 1
                                (fn [commit]
@@ -119,11 +116,7 @@
                                commits)
              #(into {} %)))
 
-(defn- bundle-of
-  "Resolves to what the browser harness draws, the working tree's snapshot
-  and sources with up to `history` commits and their snapshots, and the
-  further `languages` it read."
-  [project-analyzer configuration folder-name history languages working-snapshot]
+(defn- bundle-of [project-analyzer configuration folder-name history languages working-snapshot]
   (task/then (task/all [(all-sources project-analyzer configuration working-snapshot)
                         (analyzer/history project-analyzer configuration history)])
              (fn [[sources commits]]
@@ -145,10 +138,7 @@
                  (task/then (files/write-text out-path (pr-str bundle))
                             (fn [_] (println "Wrote" out-path "with" (count (:commits bundle)) "commits")))))))
 
-(defn- learned-languages
-  "Resolves to the languages the EDN file at `file-path` lists, learned by
-  the catalog, or to nil without a file."
-  [file-path]
+(defn- learned-languages [file-path]
   (if file-path
     (task/then (files/read-text file-path)
                (fn [text]
@@ -166,7 +156,8 @@
           (set! (.-exitCode js/process) 2))
       (let [root-directory (path/resolve folder)
             folder-name (path/basename root-directory)
-            ;; The grammars and the analysis threads' script sit beside this bundle in dist/.
+            ;; The grammars and the worker's script sit beside this bundle in
+            ;; dist/.
             project-analyzer (analyzer/create-analyzer {:root-directory root-directory
                                                         :bundle-directory js/__dirname})
             cloud-file-path (files/absolute-path root-directory config/cloud-file-name)

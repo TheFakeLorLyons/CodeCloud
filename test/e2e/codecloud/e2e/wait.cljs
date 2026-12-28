@@ -5,8 +5,8 @@
   (p/delay milliseconds))
 
 (defn until
-  "Resolves to the first truthy value of `test`, or its last value once
-  `patience` milliseconds pass. A test that throws counts as falsy."
+  "Resolves to the first truthy value, or the last after `patience`
+  milliseconds. One that throws is falsy."
   ([condition patience] (until condition patience 200))
   ([condition patience interval]
    (let [deadline (+ (js/Date.now) patience)]

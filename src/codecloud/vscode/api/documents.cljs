@@ -1,6 +1,5 @@
 (ns codecloud.vscode.api.documents
-  "Text documents and notebooks, read, edited, and saved, and the events
-  their changes raise."
+  "Text documents and notebooks, and their events."
   (:require [codecloud.vscode.api :as api]
             [codecloud.vscode.api.theme :as theme]))
 
@@ -24,14 +23,12 @@
     (new (.-Range api/vscode) (Position. line column) (Position. end-line end-column))))
 
 (defn text-in-range
-  "Text of a document within `span`, zero-based [line column end-line
-  end-column]."
+  "`span` is zero-based [line column end-line end-column]."
   [^js document span]
   (.getText document (zero-based-range span)))
 
 (defn replace-range!
-  "Replaces a zero-based `span` of a document with `text`, leaving it
-  unsaved, as typing in an editor does. Resolves to true once applied."
+  "Leaves the document unsaved. Resolves to true once applied."
   [^js document span text]
   (let [WorkspaceEdit (.-WorkspaceEdit api/vscode)
         ^js edit (WorkspaceEdit.)]
@@ -46,8 +43,7 @@
          (fn [applied?] (if applied? (.save document) false))))
 
 (defn insert-and-save!
-  "Inserts text at a one-based position and saves the file. Resolves to
-  true when both succeed."
+  "One-based. Resolves to true once saved."
   [^js document line column text]
   (let [WorkspaceEdit (.-WorkspaceEdit api/vscode)
         ^js edit (WorkspaceEdit.)]
@@ -55,16 +51,14 @@
     (apply-and-save! edit document)))
 
 (defn on-document-change!
-  "Calls `handler` with each document whose text or unsaved state changes,
-  and whether its text changed."
+  "`handler` takes the document and whether its text changed."
   [handler]
   (.onDidChangeTextDocument (.-workspace api/vscode)
                             (fn [^js event] (handler (.-document event) (pos? (.. event -contentChanges -length))))))
 
 (defn notebook-cells
-  "Resolves to the notebook's cells at `file-path` as VS Code reads them,
-  unsaved changes included, each {:markup? :language :source :outputs}, an
-  output mapping each kind, such as text/html, to its bytes."
+  "Resolves to [{:markup? :language :source :outputs}], unsaved changes
+  included. An output is {mime-type bytes}."
   [file-path]
   (.then (.openNotebookDocument (.-workspace api/vscode) (api/file-uri file-path))
          (fn [^js notebook]
@@ -79,13 +73,12 @@
                  (.getCells notebook)))))
 
 (defn on-notebook-change!
-  "Calls `handler` with the path of each notebook whose cells or outputs
-  change."
+  "`handler` takes the notebook's path."
   [handler]
   (.onDidChangeNotebookDocument (.-workspace api/vscode) (fn [^js event] (handler (.. event -notebook -uri -fsPath)))))
 
 (defn unsaved-texts
-  "Map of the path of each file open with unsaved changes to its text."
+  "{path text}."
   []
   (into {}
         (keep (fn [^js document]
@@ -97,20 +90,17 @@
   (.onDidSaveTextDocument (.-workspace api/vscode) handler))
 
 (defn- edit-reason
-  "What an edit to a document did beyond changing its text, :undo or :redo
-  when it undid or redid an earlier edit, else nil."
+  ":undo, :redo, or nil."
   [^js event]
   (let [^js reasons (.-TextDocumentChangeReason api/vscode)
         reason (.-reason event)]
     (cond
       (and reasons (some? reason) (= reason (.-Undo reasons))) :undo
-      (and reasons (some? reason) (= reason (.-Redo reasons))) :redo
-      :else nil)))
+      (and reasons (some? reason) (= reason (.-Redo reasons))) :redo)))
 
 (defn on-document-edit!
-  "Calls `handler` with each document on disk whose text changes and
-  {:reason :spans}, each span the one-based first and last line a change
-  covers in the new text."
+  "`handler` takes the document and {:reason :spans}, one-based [first
+  last] lines of the new text."
   [handler]
   (.onDidChangeTextDocument (.-workspace api/vscode)
                             (fn [^js event]
@@ -125,39 +115,31 @@
                                                          changes)}))))))
 
 (defn on-document-will-save!
-  "Calls `handler` with each document on disk VS Code is about to save,
-  before formatters and other save actions run."
+  "Before formatters run."
   [handler]
   (.onWillSaveTextDocument (.-workspace api/vscode)
                            (fn [^js event]
                              (when (api/on-disk? (.. event -document -uri))
                                (handler (.-document event))))))
 
-(defn on-document-open!
-  "Calls `handler` with each document on disk VS Code opens."
-  [handler]
+(defn on-document-open! [handler]
   (.onDidOpenTextDocument (.-workspace api/vscode)
                           (fn [^js document]
                             (when (api/on-disk? (.-uri document))
                               (handler document)))))
 
-(defn on-document-close!
-  "Calls `handler` with each document on disk VS Code closes."
-  [handler]
+(defn on-document-close! [handler]
   (.onDidCloseTextDocument (.-workspace api/vscode)
                            (fn [^js document]
                              (when (api/on-disk? (.-uri document))
                                (handler document)))))
 
-(defn open-documents
-  "The documents on disk VS Code holds open."
-  []
+(defn open-documents []
   (filterv #(api/on-disk? (.-uri ^js %)) (array-seq (.. api/vscode -workspace -textDocuments))))
 
 (defn format-edits
-  "Resolves to the edits the editor's formatter makes to `document`, each
-  {:range :text} zero-based, for lines `start-line` to `end-line`, or the
-  whole document when they are nil."
+  "Resolves to [{:range :text}], zero-based. The whole document when the
+  lines are nil."
   [^js document start-line end-line]
   (let [language-id (.-languageId document)
         options #js {:tabSize (theme/editor-setting language-id "tabSize" 2)

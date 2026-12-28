@@ -4,10 +4,7 @@
             [codecloud.presentation.pairing :as pairing]
             [codecloud.presentation.scene :as scene]))
 
-(defn- base
-  "A page base of `width` by `height` for the file at `path` in
-  `directory`, with the file's role and companion."
-  [path directory role companion width height]
+(defn- base [path directory role companion width height]
   {:id path
    :directory directory
    :files [(cond-> {:path path :file-role role} companion (assoc :companion companion))]
@@ -22,7 +19,7 @@
    "include/ring.hpp" (base "include/ring.hpp" "include" :header nil 30 30)})
 
 (def ^:private gap
-  "The gap between the pages of a row, read from the row's width."
+  "Read from a row's width."
   (- (:width (pairing/row-geometry [{:width 1 :height 1} {:width 1 :height 1}])) 2))
 
 (deftest rows-of-paired-pages

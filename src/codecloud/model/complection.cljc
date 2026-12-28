@@ -1,13 +1,11 @@
 (ns codecloud.model.complection
-  "How tangled each top-level definition is, from its length, branches,
-  nesting, asynchronous calls, state changes, and flags. Points count
-  only past a plain function, so straightforward code scores zero."
+  "How tangled a definition is. Points count only past a plain function, so
+  simple code scores zero."
   (:require [clojure.string :as string]
             [codecloud.model.forms :as forms]))
 
-(def asynchronous-calls
-  "Calls that start work for later or wait on it, by qualified name, or by
-  bare name for clojure.core functions and JavaScript methods."
+(def ^:private asynchronous-calls
+  "Qualified names, or bare ones for clojure.core and JavaScript methods."
   #{"clojure.core.async/go" "clojure.core.async/go-loop" "clojure.core.async/thread"
     "clojure.core.async/thread-call" "clojure.core.async/<!" "clojure.core.async/>!"
     "clojure.core.async/<!!" "clojure.core.async/>!!" "clojure.core.async/alts!"
@@ -26,14 +24,12 @@
     "manifold.deferred/chain" "manifold.deferred/let-flow" "manifold.deferred/future"
     "manifold.deferred/catch" "manifold.deferred/zip"})
 
-(def state-changes
-  "Calls that change mutable state in place."
+(def ^:private state-changes
   #{"swap!" "reset!" "swap-vals!" "reset-vals!" "vswap!" "vreset!" "set!" "aset"
     "alter" "ref-set" "commute" "alter-var-root"})
 
 (def default-thresholds
-  "For each measurement, how much a plain definition may have, and how
-  much more past that adds a point."
+  "For each measurement, how much is allowed, and how much more adds a point."
   {:lines {:allowed 25 :per-point 25}
    :branches {:allowed 6 :per-point 6}
    :nesting {:allowed 7 :per-point 4}
@@ -41,8 +37,7 @@
    :state {:allowed 2 :per-point 3}})
 
 (defn thresholds-with
-  "The default thresholds with allowed amounts taken from `allowed`, a map
-  such as {:lines 40 :branches 8}."
+  "`allowed` is a map such as {:lines 40 :branches 8}."
   [allowed]
   (reduce-kv (fn [thresholds measurement amount]
                (assoc-in thresholds [measurement :allowed] amount))
@@ -52,10 +47,7 @@
 (defn- core-name [qualified-name]
   (string/replace qualified-name #"^(?:clojure|cljs)\.core/" ""))
 
-(defn- qualified-name
-  "A symbol's name, qualified through the file's aliases and refers where
-  they cover it."
-  [{:keys [aliases refers]} symbol-value]
+(defn- qualified-name [{:keys [aliases refers]} symbol-value]
   (let [qualifier (namespace symbol-value)
         simple-name (name symbol-value)]
     (cond
@@ -63,17 +55,11 @@
       (contains? refers simple-name) (get refers simple-name)
       :else simple-name)))
 
-(defn call-name
-  "Qualified name of what a list form calls, or nil for anything but a
-  call."
-  [context form]
+(defn call-name [context form]
   (when (and (seq? form) (symbol? (first form)))
     (core-name (qualified-name context (first form)))))
 
-(defn- branches-of
-  "How many code paths a form adds, which is one for a simple conditional
-  or catch and one for each clause of a multi-way branch."
-  [form]
+(defn- branches-of [form]
   (let [clause-pairs (fn [leading-arguments]
                        (quot (max 0 (- (count form) 1 leading-arguments)) 2))]
     (case (forms/head-name form)
@@ -84,8 +70,7 @@
       0)))
 
 (defn compile-flags
-  "Indexes flags {name {:text :symbols}} as {:text [[name pattern]]
-  :by-symbol {pattern [name]} :by-name {pattern [name]}}."
+  "Indexes {name {:text :symbols}} for `text-flags` and `symbol-flags`."
   [flags]
   (reduce-kv (fn [index flag-name {:keys [text symbols]}]
                (reduce (fn [inner pattern]
@@ -98,8 +83,7 @@
              (or flags {})))
 
 (defn symbol-flags
-  "Names of the flags a symbol raises, matching it as written, as the
-  file's aliases and refers qualify it, and by its bare name."
+  "A symbol matches as written, as qualified, and by its bare name."
   [{:keys [by-symbol by-name]} context symbol-value]
   (let [written (str symbol-value)
         qualified (qualified-name context symbol-value)]
@@ -114,18 +98,14 @@
       (recur (+ index (count pattern)) (inc found))
       found)))
 
-(defn text-flags
-  "Map of flag name to occurrences of its text patterns in `text`."
-  [compiled-flags text]
+(defn text-flags [compiled-flags text]
   (reduce (fn [found [flag-name pattern]]
             (let [hits (occurrences text pattern)]
               (if (pos? hits) (update found flag-name (fnil + 0) hits) found)))
           {}
           (:text compiled-flags)))
 
-(defn- tally
-  "`tallies` with what one form inside a definition adds."
-  [context compiled-flags tallies form depth]
+(defn- tally [context compiled-flags tallies form depth]
   (let [called (call-name context form)]
     (cond-> (update tallies :branches + (branches-of form))
       (seq? form) (update :nesting max depth)
@@ -135,10 +115,7 @@
                                              %
                                              (symbol-flags compiled-flags context form))))))
 
-(defn- walk
-  "Folds `step` over `form` and its descendants, skipping comment blocks,
-  passing the number of enclosing lists."
-  [step initial form]
+(defn- walk [step initial form]
   (letfn [(visit [accumulated item depth]
             (cond
               (forms/comment-form? item) accumulated
@@ -157,8 +134,8 @@
       "")))
 
 (defn measure
-  "Measurements of a top-level form as {:lines :branches :nesting
-  :asynchronous :state :flags}, :flags mapping names to counts."
+  "{:lines :branches :nesting :asynchronous :state :flags}, :flags mapping
+  names to counts."
   [form context compiled-flags text-lines]
   (let [{:keys [line end-line]} (forms/location form)
         symbol-tallies (walk (fn [tallies item depth] (tally context compiled-flags tallies item depth))
@@ -172,8 +149,7 @@
                     (:flags symbol-tallies)))))
 
 (defn score
-  "Points for a definition's measurements, one for each step past a
-  threshold and half of one for each flagged occurrence."
+  "A point for each step past a threshold, and half of one for each flag."
   [measurements thresholds]
   (let [points-per-flag 0.5]
     (+ (reduce-kv (fn [total measurement {:keys [allowed per-point]}]
@@ -186,8 +162,7 @@
   (/ (Math/round (* 100.0 value)) 100.0))
 
 (defn excesses
-  "The measurements past their thresholds, and any flags, which the
-  inspector lists as the reasons for a score."
+  "What put the score above zero, for the inspector."
   [measurements thresholds]
   (merge (into {}
                (keep (fn [[measurement {:keys [allowed]}]]

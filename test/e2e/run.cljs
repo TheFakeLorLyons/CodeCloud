@@ -1,5 +1,5 @@
 (ns run
-  "npm run e2e: CodeCloud's whole test suite. See test/e2e/README.md."
+  "npm run e2e, the whole test suite. See test/e2e/README.md."
   (:require ["fs" :as fs]
             ["path" :as path]
             [clojure.string :as string]
@@ -57,8 +57,7 @@
     directory))
 
 (defn- prepare!
-  "Builds and installs what the selected jobs need, resolving to the
-  environment every job receives."
+  "Resolves to the environment every job gets."
   [{:keys [no-build? vsix vscode vscode-cli gpu? headed? scale update-goldens?]} selected root directory]
   (let [needs (into #{} (mapcat :needs) selected)
         log-file (path/join directory "prepare.log")

@@ -1,24 +1,19 @@
 (ns codecloud.render.results
-  "Results of evaluations, shown on the pages they came from as a small
-  tag after the last line of each evaluated form, kept in place every
-  frame while its page's code is large enough to read."
+  "Results of evaluations, as tags after the last line of each form."
   (:require [clojure.string :as string]
             [codecloud.render.dom :as dom]
             [codecloud.render.editing-view :as editing-view]
             [codecloud.render.pages :as pages]))
 
 (defn create-layer
-  "The layer holding result tags in the overlay, drawn over the labels in
-  `labels-root` and under the panels."
+  "Over the labels, under the panels."
   [^js labels-root]
   (let [root (dom/element [:div.result-layer {:aria-hidden "true"}])]
     (.after labels-root root)
     {:root root :tags (atom [])}))
 
 (defn- tag-text
-  "What a result's tag says, an arrow and the first line of the value, cut
-  short, Loaded for a whole file, an ellipsis while the REPL works, or
-  what went wrong."
+  "The first line of the value, or what went wrong."
   [{:keys [status text loading?]}]
   (let [longest-shown 80
         [first-line & more] (string/split-lines (or text ""))
@@ -36,9 +31,7 @@
          (> (:text-share page-object 0) text-showing))))
 
 (defn update-tags!
-  "Places a tag for each inline result whose page shows readable code in
-  the working tree, at the size of the code and within the page's right
-  edge where it fits, and hides the others."
+  "Only on readable code in the working tree."
   [layer page-layer {:keys [inline-results snapshot]}]
   (let [placed (when (= :working-tree (:id snapshot))
                  (for [{:keys [namespace-id path line column] :as result} (vals inline-results)
@@ -53,9 +46,8 @@
             style (.-style tag)
             line-pixels (:pixels-per-unit page-object)
             font-pixels (max 8 (js/Math.round (* 0.8 line-pixels)))
-            ;; The room from the line's end, less the tag's margin and
-            ;; padding, to the page's right edge. A tag stays wide enough
-            ;; for about a dozen characters.
+            ;; From the line's end to the page's right edge, less the tag's
+            ;; margin, but never under a dozen characters.
             room (- (+ (:screen-x page-object) (:half-width-pixels page-object)) x (* 1.5 font-pixels))
             class-name (str "inline-result is-" (name (:status result)))]
         (dom/set-text! tag (tag-text result))

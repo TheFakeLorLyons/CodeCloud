@@ -1,26 +1,26 @@
 (ns codecloud.agents.cloud-tools.reports
-  "The tools agents report their work with, announce_work and point_out,
-  and the coworkers tool, which lists what every agent reported."
+  "The tools agents report with, announce_work and point_out, and
+  coworkers, which lists the reports."
   (:require [clojure.string :as string]
             [codecloud.agents.cloud-tools.common :as common]
             [codecloud.agents.presence :as presence]
             [codecloud.counting :refer [ago counted]]
             [codecloud.languages.catalog :as catalog]
+            [codecloud.model.source :as source]
             [codecloud.presentation.page :as page]))
 
 ;; The presence tools, announce_work, point_out, and coworkers
 
 (defn- find-file
-  "{:path :page-id :line-count} for the file `given` names, or {:error}. A
-  bare name is a new path only when a language claims it, so a mistyped
-  namespace is no new file."
+  "{:path :page-id :line-count} or {:error}. A bare name is a new file only
+  when a language claims it, so a mistyped namespace isn't one."
   [{:keys [snapshot] :as context} given]
   (let [held (into {}
                    (for [[page-id node] (:namespaces snapshot)
                          {:keys [path line-count]} (:files node)]
                      [path {:path path :page-id page-id :line-count line-count}]))
         candidates (common/cloud-paths context given)
-        file-like? (or (string/includes? (common/forward-slashes given) "/") (some? (catalog/language-by-name given)))]
+        file-like? (or (string/includes? (source/forward-slashes given) "/") (some? (catalog/language-by-name given)))]
     (if (string/blank? given)
       {:error "Name a file, or a namespace such as app.core."}
       (or (some held candidates)
@@ -33,10 +33,9 @@
 (defn- without-final-stop [text]
   (string/replace text #"[.\s]+$" ""))
 
-(defn presence-request
-  "What announce_work or point_out asks the cloud to show, as {:effect
-  :text} or {:error}. Work may be announced on a file no page holds yet;
-  a pin needs a page."
+(defn- presence-request
+  "{:effect :text} or {:error}. Work can be announced on a file without a
+  page, but a pin needs one."
   [context tool-name arguments]
   (let [intent (without-final-stop (common/text-argument arguments "intent"))
         note (common/text-argument arguments "note")
@@ -76,9 +75,6 @@
        (when (and added removed) (str ", +" added " −" removed))))
 
 (defn- agent-row
-  "One agent's line for the coworkers tool, saying where it is, what it
-  does and intends, and what it read and changed last, or that it
-  connected and has yet to start."
   [{:keys [now caller] :as context} names {agent-name :name :keys [id parent place doing intent reads changes present?]}]
   (let [last-read (peek reads)
         last-change (peek changes)

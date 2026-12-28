@@ -1,10 +1,10 @@
 (ns codecloud.vscode.api.editors
-  "Editors and their tabs, carets, selections, and decorations."
+  "Editors, their tabs, carets, and decorations."
   (:require [codecloud.vscode.api :as api]))
 
 (defn active-editor-view
-  "What the active editor shows, its :path, :on-disk?, the one-based
-  :cursor-line and visible lines, and its :view-column, or nil."
+  "Its :path, :on-disk?, one-based :cursor-line and visible lines, and
+  :view-column, or nil."
   []
   (when-let [^js editor (.. api/vscode -window -activeTextEditor)]
     (let [^js document (.-document editor)
@@ -21,8 +21,7 @@
   (some-> (.. api/vscode -window -activeNotebookEditor) .-notebook .-uri .-fsPath))
 
 (defn editor-language-id
-  "VS Code's id for the language of the active text editor, or of the
-  first visible one while a cloud has focus, or nil."
+  "Of the active editor, or the first visible one while a cloud has the focus."
   []
   (some-> (or (.. api/vscode -window -activeTextEditor)
               (first (.. api/vscode -window -visibleTextEditors)))
@@ -30,35 +29,33 @@
           .-languageId))
 
 (defn symbol-kind-name
-  "The name VS Code gives symbol kind number `kind`, such as Class."
+  "Such as Class."
   [kind]
   (aget (.-SymbolKind api/vscode) kind))
 
-(defn show-text-document!
-  "Opens the file at `file-path` in `view-column` with the cursor at the
-  one-based `line` and `column`, centered in view."
-  [file-path line column view-column]
+(defn show-document-at!
+  "One-based, centered in view."
+  [^js uri line column view-column]
   (let [Selection (.-Selection api/vscode)
         cursor (api/position line column)
         ^js selection (Selection. cursor cursor)]
-    (.then (.showTextDocument (.-window api/vscode) (api/file-uri file-path)
+    (.then (.showTextDocument (.-window api/vscode) uri
                               #js {:viewColumn view-column :selection selection :preview false})
            (fn [^js editor]
              (.revealRange editor selection (.. api/vscode -TextEditorRevealType -InCenter))
              editor))))
 
+(defn show-text-document! [file-path line column view-column]
+  (show-document-at! (api/file-uri file-path) line column view-column))
+
 (defn open-with! [^js uri view-type view-column]
   (api/execute-command "vscode.openWith" uri view-type #js {:viewColumn view-column :preview false}))
 
-(defn open-as-text!
-  "Opens `uri` in the plain text editor beside the current one."
-  [^js uri]
+(defn open-as-text! [^js uri]
   (api/execute-command "vscode.openWith" uri "default" (.. api/vscode -ViewColumn -Beside)))
 
 (defn editor-tabs
-  "The tabs of VS Code's editor groups that show files on disk, each
-  {:label :path :active? :text?}, :text? true for a text editor's tab, in
-  group order."
+  "[{:label :path :active? :text?}] for files on disk, in order."
   []
   (for [^js group (.. api/vscode -window -tabGroups -all)
         ^js tab (.-tabs group)
@@ -70,20 +67,14 @@
      :active? (boolean (and (.-isActive tab) (.-isActive group)))
      :text? (instance? (.-TabInputText api/vscode) input)}))
 
-(defn on-tabs-change!
-  "Calls `handler` as VS Code's editor tabs open, close, move, or change.
-  Returns a disposable."
-  [handler]
+(defn on-tabs-change! [handler]
   (.onDidChangeTabs (.. api/vscode -window -tabGroups) (fn [_] (handler))))
 
-(defn window-focused?
-  "True while this VS Code window has the keyboard."
-  []
+(defn window-focused? []
   (boolean (some-> (.. api/vscode -window -state) .-focused)))
 
 (defn active-caret-lines
-  "The lines, counted from zero, of both ends of every selection in the
-  active editor when it shows `document`, else nil."
+  "Zero-based, both ends of every selection, or nil when `document` isn't active."
   [^js document]
   (let [^js editor (.. api/vscode -window -activeTextEditor)]
     (when (and editor (identical? document (.-document editor)))
@@ -91,15 +82,12 @@
             (mapcat (fn [^js selection] [(.. selection -active -line) (.. selection -anchor -line)]))
             (array-seq (or (.-selections editor) #js [(.-selection editor)]))))))
 
-(defn on-active-editor-change!
-  "Calls `handler` whenever another text editor becomes active."
-  [handler]
+(defn on-active-editor-change! [handler]
   (.onDidChangeActiveTextEditor (.-window api/vscode) (fn [_] (handler))))
 
 (defn- editor-selection
-  "`editor`'s caret and selection for a file on disk, as {:path :text
-  :language-id :line :column :anchor-line :anchor-column}, zero-based, or
-  nil."
+  "{:path :text :language-id :line :column :anchor-line :anchor-column},
+  zero-based, or nil."
   [^js editor]
   (when editor
     (let [^js document (.-document editor)
@@ -113,30 +101,22 @@
          :anchor-line (.. selection -anchor -line)
          :anchor-column (.. selection -anchor -character)}))))
 
-(defn active-editor-selection
-  "Where the active text editor's caret and selection are, as
-  editor-selection gives them, or nil."
-  []
+(defn active-editor-selection []
   (editor-selection (.. api/vscode -window -activeTextEditor)))
 
 (defn on-selection-change!
-  "Calls `handler` with {:path :line :column :anchor-line :anchor-column},
-  counted from zero, whenever the caret or the selection moves in an
-  editor showing a file on disk."
+  "`handler` takes {:path :line :column :anchor-line :anchor-column}, zero-based."
   [handler]
   (.onDidChangeTextEditorSelection (.-window api/vscode)
                                    (fn [^js event]
                                      (when-let [moved (editor-selection (.-textEditor event))]
                                        (handler (dissoc moved :text :language-id))))))
 
-(defn on-visible-editors-change!
-  "Calls `handler` whenever the text editors in view change."
-  [handler]
+(defn on-visible-editors-change! [handler]
   (.onDidChangeVisibleTextEditors (.-window api/vscode) (fn [_] (handler))))
 
 (defn line-end-decoration-type
-  "A decoration type writing text after the end of a line, in the color
-  of the theme color `color-id`."
+  "Text after the end of a line."
   [color-id]
   (.createTextEditorDecorationType (.-window api/vscode)
                                    #js {:after #js {:color (let [ThemeColor (.-ThemeColor api/vscode)] (ThemeColor. color-id))
@@ -144,9 +124,7 @@
                                         :rangeBehavior (.. api/vscode -DecorationRangeBehavior -ClosedClosed)}))
 
 (defn show-line-ends!
-  "Shows `entries`, each {:line :text} with the line counted from zero,
-  after the ends of their lines in every visible editor of the file at
-  `file-path`, with `decoration-type`, replacing what it showed there."
+  "`entries` are {:line :text}, zero-based, and replace those shown before."
   [file-path decoration-type entries]
   (doseq [^js editor (array-seq (.. api/vscode -window -visibleTextEditors))
           :let [^js document (.-document editor)]

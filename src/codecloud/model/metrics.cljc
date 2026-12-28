@@ -1,16 +1,14 @@
 (ns codecloud.model.metrics
-  "Measurements of each page, which codecloud.model.importance weighs and
-  color layers and arrangements may shade or rank by."
+  "Measurements of each page, for importance, color layers, and arrangements."
   (:require [codecloud.model.complection :as complection]
             [codecloud.model.parse :as parse]))
 
 (def measurements
-  "Each measurement of a graph node, by name. :references counts its uses
-  from other namespaces plus one for each namespace requiring it."
+  "Functions of a graph node, by name."
   {:functions (fn [node]
                 (+ (count (filter #(contains? parse/function-kinds (:kind %)) (:definitions node)))
                    (:method-count node 0)))
-   :definitions (comp count :definitions)
+   :definitions (fn [node] (count (remove #(= :selector (:kind %)) (:definitions node))))
    :lines (fn [node] (:line-count node 0))
    :references (fn [node] (:inbound-references node 0))
    :dependents (comp count :required-by)

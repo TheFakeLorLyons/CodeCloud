@@ -1,6 +1,5 @@
 (ns codecloud.vscode.api.folders
-  "Workspace folders and their files, watched for changes, with git's
-  view of them and the problems language tools report."
+  "Workspace folders, file watchers, git, and problems."
   (:require [codecloud.vscode.api :as api]))
 
 (defn workspace-folder-paths []
@@ -9,9 +8,7 @@
 (defn workspace-folder-path-of [file-path]
   (some-> (.getWorkspaceFolder (.-workspace api/vscode) (api/file-uri file-path)) .-uri .-fsPath))
 
-(defn find-files
-  "Resolves to the paths of workspace files matching `glob`."
-  [glob exclude-glob]
+(defn find-files [glob exclude-glob]
   (.then (.findFiles (.-workspace api/vscode) glob exclude-glob) #(mapv api/uri-path %)))
 
 (defn- watcher-listeners [^js watcher on-change]
@@ -22,8 +19,7 @@
      (.onDidDelete watcher notify)]))
 
 (defn watch!
-  "Watches files matching `glob` under `directory`, calling `on-change`
-  with each changed path. Returns a disposable."
+  "`on-change` takes the changed path."
   [directory glob on-change]
   (let [RelativePattern (.-RelativePattern api/vscode)
         parts (watcher-listeners (.createFileSystemWatcher (.-workspace api/vscode)
@@ -31,15 +27,12 @@
                                  on-change)]
     (api/disposable #(api/dispose! parts))))
 
-(defn watch-workspace!
-  "Watches workspace files matching `glob` anywhere. Returns a disposable."
-  [glob on-change]
+(defn watch-workspace! [glob on-change]
   (let [parts (watcher-listeners (.createFileSystemWatcher (.-workspace api/vscode) glob) on-change)]
     (api/disposable #(api/dispose! parts))))
 
 (defn git-api
-  "Resolves to the built-in git extension's API, or nil when that
-  extension is missing or turned off."
+  "Resolves to nil when VS Code's git extension is missing or off."
   []
   (if-let [^js extension (.getExtension (.-extensions api/vscode) "vscode.git")]
     (-> (.activate extension)
@@ -47,12 +40,18 @@
         (.catch (fn [_error] nil)))
     (js/Promise.resolve nil)))
 
+(defn uri-at-commit
+  "Of the file as it was, read-only in the editor. nil without `git`, or
+  when it has not opened the file's repository."
+  [^js git ^js uri sha]
+  (when (some-> git (.getRepository uri))
+    (.toGitUri git uri sha)))
+
 (defn git-path [^js git]
   (or (some-> git .-git .-path) "git"))
 
 (defn watch-head!
-  "Calls `on-change` whenever the commit checked out changes in a
-  repository whose root `holds?` accepts. Returns a disposable."
+  "Of repositories whose root `holds?` accepts."
   [^js git holds? on-change]
   (let [subscriptions (atom [])
         follow! (fn [^js repository]
@@ -71,22 +70,19 @@
     (api/disposable #(api/dispose! @subscriptions))))
 
 (def ^:private severity-names
-  "Problem severities in the order of VS Code's DiagnosticSeverity."
+  "In VS Code's order."
   [:error :warning :information :hint])
 
 (defn- problem-code
-  "A problem's code as text, which VS Code gives as a string, a number,
-  or an object holding the value with a link to its explanation."
+  "VS Code gives a string, a number, or an object with a link."
   [code]
   (cond
     (or (string? code) (number? code)) (str code)
-    (some? code) (some-> (.-value ^js code) str)
-    :else nil))
+    (some? code) (some-> (.-value ^js code) str)))
 
 (defn diagnostics
-  "Every problem VS Code knows of in files on disk, by path, each {:line
-  :column :end-line :end-column :severity :message :source :code},
-  zero-based."
+  "{path [{:line :column :end-line :end-column :severity :message :source
+  :code}]}, zero-based."
   []
   (into {}
         (keep (fn [^js entry]
@@ -107,7 +103,5 @@
                            (array-seq found))]))))
         (array-seq (.getDiagnostics (.-languages api/vscode)))))
 
-(defn on-diagnostics-change!
-  "Calls `handler` whenever the problems VS Code knows of change."
-  [handler]
+(defn on-diagnostics-change! [handler]
   (.onDidChangeDiagnostics (.-languages api/vscode) (fn [_event] (handler))))

@@ -1,5 +1,4 @@
 (ns vscode-agents
-  "Agents, with a stand-in for Claude Code."
   (:require ["fs" :as fs]
             ["path" :as path]
             [clojure.string :as string]
@@ -58,8 +57,8 @@
     (check! "a change the agent writes goes to it by name" credited (vscode/extension-log editor))))
 
 (defn- typing
-  "VS Code marks a saved file unsaved a moment after the keystroke that
-  changes it, so the first keystroke after a save is the hard case."
+  "The first keystroke after a save is the hard case, since VS Code marks
+  the file unsaved a moment later."
   [editor page folder]
   (p/let [_ (vscode/open-file! page "src/demo/core.cljc")
           _ (wait/pause 1000)

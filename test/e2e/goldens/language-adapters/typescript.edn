@@ -2,6 +2,7 @@
  {:language :markdown,
   :files ["README.md"],
   :parse-error? false,
+  :doc nil,
   :definitions [],
   :requires [],
   :external []},
@@ -9,6 +10,8 @@
  {:language :typescript,
   :files ["src/cli/escape.ts"],
   :parse-error? false,
+  :doc
+  "Plays a level: node --experimental-transform-types src/cli/escape.ts --seed 7 --moves ddssa",
   :definitions [],
   :requires ["src/cli/options.ts" "src/game.ts"],
   :external ["node:process" "node:stream/consumers"]},
@@ -16,6 +19,8 @@
  {:language :typescript,
   :files ["src/cli/noclip.ts"],
   :parse-error? false,
+  :doc
+  "Prints a level: node --experimental-transform-types src/cli/noclip.ts --seed 7",
   :definitions [],
   :requires ["src/cli/options.ts"],
   :external ["node:process"]},
@@ -23,6 +28,7 @@
  {:language :typescript,
   :files ["src/cli/options.ts"],
   :parse-error? false,
+  :doc "What both commands take on the command line.",
   :definitions
   [["Command" :type 0]
    ["Request" :type 0]
@@ -41,6 +47,8 @@
  {:language :typescript,
   :files ["src/game.ts"],
   :parse-error? false,
+  :doc
+  "Escape: walking a level to its exit before the hum or the smiler",
   :definitions
   [["MOVES" :value 0]
    ["WATER_RESTORES" :value 0]
@@ -56,6 +64,8 @@
  {:language :typescript,
   :files ["src/level.ts"],
   :parse-error? false,
+  :doc
+  "A level of the Backrooms: its theme, its exit, the almond water lying",
   :definitions
   [["Drawing" :type 0]
    ["Drawing.draw" :function 0]
@@ -73,6 +83,8 @@
  {:language :typescript,
   :files ["src/maze.ts"],
   :parse-error? false,
+  :doc
+  "Level 0's corridors: a grid of cells carved into a maze by a walk that",
   :definitions
   [["START" :value 5]
    ["STEPS" :value 0]
@@ -97,24 +109,28 @@
  {:language :typescript,
   :files ["src/notes.ts"],
   :parse-error? false,
+  :doc "Field notes left by earlier wanderers, shown under --help.",
   :definitions
   [["Note" :type 0]
    ["NOTES" :value 0]
    ["NoteTitle" :type 0]
    ["wrap" :function 0]
-   ["epilog" :function 0]],
+   ["epilog" :function 1]],
   :requires ["src/themes.ts"],
   :external []},
  "src/rng.ts"
  {:language :typescript,
   :files ["src/rng.ts"],
   :parse-error? false,
+  :doc
+  "Xorshift32, the generator every noclip shares, so one seed draws the",
   :definitions
   [["GOLDEN" :value 0]
    ["Xorshift32" :type 1]
    ["Xorshift32.constructor" :function 0]
    ["Xorshift32.next" :function 0]
    ["Xorshift32.below" :function 0]
+   ["Xorshift32.choice" :function 0]
    ["assert" :function 0]],
   :requires ["src/types.ts"],
   :external []},
@@ -122,6 +138,8 @@
  {:language :typescript,
   :files ["src/smiler.ts"],
   :parse-error? false,
+  :doc
+  "The smiler, which closes in one cell at a time along the shortest way.",
   :definitions [["stalk" :function 1]],
   :requires ["src/maze.ts" "src/types.ts"],
   :external []},
@@ -129,6 +147,7 @@
  {:language :typescript,
   :files ["src/themes.ts"],
   :parse-error? false,
+  :doc "The levels' looks, and the glyphs every level draws with.",
   :definitions
   [["LevelNumber" :type 6]
    ["Theme" :type 1]
@@ -141,6 +160,7 @@
  {:language :typescript,
   :files ["src/types.ts"],
   :parse-error? false,
+  :doc "The shapes every part of a level shares.",
   :definitions
   [["Cell" :type 38]
    ["Point" :type 1]

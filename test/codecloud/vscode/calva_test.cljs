@@ -1,6 +1,5 @@
 (ns codecloud.vscode.calva-test
-  "Checks a REPL tab joined to Calva's REPL against a stand-in for
-  Calva's extension API, answering as Calva's first API version does."
+  "A REPL tab joined to a stand-in for Calva's API."
   (:require ["path" :as path]
             [cljs.test :refer [async deftest is testing]]
             [codecloud.vscode.calva :as calva]
@@ -11,9 +10,8 @@
    {:replSessionKey "cljs" :replType "cljs" :currentRoutedTarget false}])
 
 (defn- stand-in-api
-  "A stand-in for Calva's API over the sessions the atom `sessions` holds,
-  answering each evaluation with `answer` of the code and options and
-  recording evaluations and listeners in `seen`."
+  "`sessions` is an atom, `answer` takes the code and options, and `seen`
+  records evaluations and listeners."
   [sessions answer seen]
   #js {:repl #js {:listSessions (fn [] (clj->js @sessions))
                   :evaluate (fn [code ^js options]
@@ -32,8 +30,7 @@
                                        #js {:dispose #(swap! seen update :disposed (fnil conj #{}) :sessions)})}})
 
 (defn- tab
-  "A Calva tab's context, its replies to the view gathered in `posted`
-  and its files' texts in `texts`."
+  "`posted` collects its replies. `texts` is {path text}."
   [api posted texts]
   {:calva (calva/create)
    :api api
@@ -49,12 +46,12 @@
   (keyword? (:status message)))
 
 (defn- statuses
-  "The connection statuses posted, each [status message]."
+  "[[status message]]."
   [posted]
   (mapv (juxt :status :message) (filter status? @posted)))
 
 (defn- replies
-  "What was posted besides connection statuses."
+  "Leaves out the statuses."
   [posted]
   (vec (remove status? @posted)))
 

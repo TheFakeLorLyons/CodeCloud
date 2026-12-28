@@ -1,5 +1,5 @@
 (ns codecloud.render.hud.legend
-  "What the colors, marks, and lines in view stand for, and the keys."
+  "What the colors, marks, and lines stand for, and the keys."
   (:require [codecloud.collections :as collections]
             [codecloud.presentation.layers :as layers]
             [codecloud.presentation.line-marks :as line-marks]
@@ -11,16 +11,13 @@
             [codecloud.render.icons :as icons]))
 
 (defn- entry-dot
-  "A legend entry's dot, which opens the color chooser when the entry has
-  a color to choose."
+  "Opens the color chooser when there is a color to choose."
   [dispatch colors target label]
   (if target
     (swatches/choosable dispatch colors target label)
     (swatches/dot colors)))
 
-(defn- layer-legend
-  "One layer's colors and what they stand for, or its ramp."
-  [dispatch {:keys [label kind legend]} context]
+(defn- layer-legend [dispatch {:keys [label kind legend]} context]
   (let [listed (legend context)]
     [:section.legend-layer
      [:h3 label]
@@ -41,13 +38,13 @@
   [:div.legend-row [:dt swatch] [:dd text]])
 
 (def ^:private quiet-edge-words
-  "What each kind of faint line stands for."
+  "For the faint lines."
   {:alias "alias"
    :implicit "use without a require or include"
    :link "link"})
 
 (defn- mark-rows
-  "Rows for the cycles, import loops, and parse errors in view."
+  "Cycles, import loops, and parse errors in view."
   [{:keys [totals]}]
   (list
    (when (pos? (:cycles totals 0))
@@ -58,8 +55,7 @@
      (key-row [:span.swatch.swatch-parse-error "⚠"] "Parse error"))))
 
 (defn- line-mark-rows
-  "Rows for the boxes behind changed lines, while a page in view has
-  changes since the last commit."
+  "While a page in view has changed lines."
   [{:keys [namespaces]}]
   (when (some #(pos? (get-in % [:metrics :changed-lines] 0)) (vals namespaces))
     (for [[kind words] [[:added "Added lines"]
@@ -102,11 +98,14 @@
    ["Double-click" "Fly there"]
    ["Ctrl or Alt drag" "Move a page"]
    ["Ctrl+Shift over a changed page" "See it as last committed, with Changes on"]
+   ["Ctrl+Shift+D over a changed page" "Keep its last commit beside it, column by column, or put it away"]
+   ["Ctrl+Shift+D in history" "Keep the code now beside the page as it was"]
    ["Click a window" "Use it until the pointer leaves"]
    ["Ctrl+scroll on a cell" "Zoom that grid cell"]
    ["Drag a cell's tab" "Move it to another cell"]
    ["/" "Find"]
    ["N" "Code or names"]
+   ["L" "Show or hide the dependency lines"]
    ["A" "Arrange"]
    ["R" "REPL"]
    ["Q" "Assistant"]
@@ -116,7 +115,7 @@
    ["?" "Legend"]])
 
 (defn- legend-content
-  [dispatch {:keys [layer-registry layer-contexts active-layers] snapshot :visible-snapshot}]
+  [dispatch {:keys [layer-registry layer-contexts active-layers lines-hidden?] snapshot :visible-snapshot}]
   (list
    [:header.panel-header
     [:h2 "Legend"]
@@ -130,23 +129,19 @@
    [:dl.legend-marks
     (mark-rows snapshot)
     (line-mark-rows snapshot)
-    (line-rows snapshot active-layers)]
+    (when-not lines-hidden? (line-rows snapshot active-layers))]
    [:table.legend-keys
     [:tbody (for [[gesture action] key-rows]
               [:tr [:th {:scope "row"} gesture] [:td action]])]]))
 
 (def panel
   {:id :legend
-   :mount (fn [dispatch]
-            {:root (dom/element [:aside.hud-legend {:aria-label "Legend"}])
-             :dispatch dispatch
-             :shown (atom nil)})
+   :mount (fn [_dispatch]
+            {:root (dom/element [:aside.hud-legend {:aria-label "Legend"}])})
    :update (fn [{:keys [root dispatch shown]} {:keys [legend-open? active-layers visible-snapshot
-                                                      layer-registry layer-contexts]
+                                                      layer-registry layer-contexts lines-hidden?]
                                                :as state}]
              (dom/toggle-class! root "is-open" legend-open?)
              (when legend-open?
-               (let [shown-key [active-layers visible-snapshot layer-registry layer-contexts]]
-                 (when (not= shown-key @shown)
-                   (reset! shown shown-key)
-                   (dom/replace-children! root (legend-content dispatch state))))))})
+               (dom/on-change! shown :content [active-layers visible-snapshot layer-registry layer-contexts lines-hidden?]
+                               #(dom/replace-children! root (legend-content dispatch state)))))})

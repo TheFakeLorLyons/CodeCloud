@@ -9,6 +9,13 @@
     (is (= "No nREPL answer on port 7888" (task/error-text error))))
   (is (= "plain words" (task/error-text "plain words"))))
 
+(deftest a-keyword-can-be-a-step
+  (async done
+    (-> (task/resolved {:snapshot "abc"})
+        (task/then :snapshot)
+        (task/then (fn [found] (is (= "abc" found))))
+        (task/then (fn [_] (done))))))
+
 (deftest map-limited-bounds-the-work-in-flight
   (async done
     (let [in-flight (atom 0)
@@ -25,6 +32,15 @@
                        (is (= 3 @most-in-flight))))
           (task/recover (fn [error] (is (nil? error))))
           (task/then (fn [_] (done)))))))
+
+(deftest within-gives-up-on-a-slow-task
+  (async done
+    (-> (task/all [(task/within 1000 (task/resolved :soon))
+                   (task/within 5 (task/then (task/pause 200) (constantly :late)))
+                   (task/recover (task/within 1000 (task/rejected :broken)) identity)])
+        (task/then (fn [results]
+                     (is (= [:soon nil :broken] results))
+                     (done))))))
 
 (deftest a-failed-step-reaches-recover
   (async done

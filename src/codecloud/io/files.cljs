@@ -1,31 +1,25 @@
 (ns codecloud.io.files
-  "File access for the analyzer, which reads text, hashes it as git does,
-  walks folders outside git, and lists what ignored folders hold."
+  "File access for the analyzer."
   (:require ["crypto" :as crypto]
             ["fs" :as fs]
             ["path" :as path]
             [clojure.string :as string]
             [codecloud.io.task :as task]
             [codecloud.languages.json :as json]
-            [codecloud.model.ignore :as ignore]))
+            [codecloud.model.ignore :as ignore]
+            [codecloud.model.source :as source]))
 
-(defn absolute-path
-  "Joins a root directory and a relative path that uses forward slashes,
-  producing a path in the platform's own form."
-  [root-directory relative]
+(defn absolute-path [root-directory relative]
   (apply path/join root-directory (string/split relative #"/")))
 
 (defn read-text
-  "Resolves to the UTF-8 contents of a file, or nil when it cannot be read
-  (deleted, a directory, or not permitted)."
+  "Promise of the text, or nil when it can't be read."
   [file-path]
   (-> (.readFile (.-promises fs) file-path "utf8")
       (task/recover (fn [_error] nil))))
 
 (defn read-json-file
-  "Resolves to the data of a JSON file, read with comments and trailing
-  commas as editor settings files hold them, or nil when it cannot be
-  read as JSON."
+  "Allows comments and trailing commas, as VS Code's settings do."
   [file-path]
   (task/then (read-text file-path)
              (fn [text]
@@ -35,37 +29,47 @@
                    (catch :default _error
                      (json/read-json text)))))))
 
-(defn write-text
-  "Writes UTF-8 text to a file, creating parent directories."
-  [file-path text]
+(defn write-text [file-path text]
   (-> (.mkdir (.-promises fs) (path/dirname file-path) #js {:recursive true})
       (task/then (fn [_] (.writeFile (.-promises fs) file-path text "utf8")))))
 
+(defn write-private-text
+  "Readable only by the file's owner, for secrets such as the hub's token."
+  [file-path text]
+  (let [owner-only-mode (js/parseInt "600" 8)
+        ^js file-system (.-promises fs)]
+    (-> (.mkdir file-system (path/dirname file-path) #js {:recursive true})
+        (task/then (fn [_] (.writeFile file-system file-path text #js {:encoding "utf8" :mode owner-only-mode})))
+        ;; An existing file keeps its mode, so it is set again.
+        (task/then (fn [_] (.chmod file-system file-path owner-only-mode))))))
+
+(defn path-within
+  "With forward slashes. nil outside `folder`, \"\" for the folder itself."
+  [folder file-path]
+  (let [relative (path/relative folder file-path)]
+    (when-not (or (string/starts-with? relative "..") (path/isAbsolute relative))
+      (source/forward-slashes relative))))
+
 (defn relative-path
-  "`file-path` relative to `root` with forward slashes, as the view names
-  files, or as it is when it lies outside `root`."
-  [root file-path]
-  (let [relative (path/relative root file-path)]
-    (if (or (string/starts-with? relative "..") (path/isAbsolute relative))
-      file-path
-      (string/replace relative "\\" "/"))))
+  "`file-path` itself outside `folder`."
+  [folder file-path]
+  (or (path-within folder file-path) file-path))
 
 (defn path-exists? [file-path]
   (.existsSync fs file-path))
 
 (defn content-key
-  "The git blob id of `text`, so a file on disk shares cache entries with
-  the same blob from history."
+  "The git blob id, so files on disk share cache entries with history. Git
+  for Windows checks files out with CRLF and stores them with LF."
   [text]
-  (let [^js content (js/Buffer.from text "utf8")]
+  (let [^js content (js/Buffer.from (string/replace text "\r\n" "\n") "utf8")]
     (-> (.createHash crypto "sha1")
         (.update (str "blob " (.-length content) "\u0000"))
         (.update content)
         (.digest "hex"))))
 
 (defn stamp
-  "Resolves to what changes with a file's content, its times, size, and
-  inode, or nil when it is not a readable file."
+  "Promise of the file's times, size, and inode."
   [file-path]
   (-> (.stat (.-promises fs) file-path)
       (task/then (fn [^js stats]
@@ -83,11 +87,7 @@
     (.-name entry)
     (str relative-directory "/" (.-name entry))))
 
-(defn- sorted-entries
-  "{:subdirectories :files :ignored-subdirectories :ignored-files} of a
-  directory's entries as relative paths, by whether the ignore rules keep
-  them."
-  [entries relative-directory rule-sets]
+(defn- sorted-entries [entries relative-directory rule-sets]
   (let [{subdirectories true ignored-subdirectories false}
         (group-by #(not (ignore/directory-ignored? rule-sets %))
                   (into [] (comp (filter #(.isDirectory ^js %)) (map #(relative-child relative-directory %))) entries))
@@ -100,9 +100,8 @@
      :ignored-files (vec ignored-files)}))
 
 (defn walk-tree
-  "Resolves to {:files :ignored-folders :ignored-files} under
-  `root-directory`, as each .gitignore and `base-rule-sets` decide, ignored
-  folders ending in a slash. For roots outside git."
+  "Promise of {:files :ignored-folders :ignored-files}, by each .gitignore
+  and `base-rule-sets`. For folders outside git."
   [root-directory base-rule-sets]
   (letfn [(walk-directory [relative-directory inherited-rule-sets]
             (let [directory (if (= "" relative-directory)
@@ -125,16 +124,13 @@
     (walk-directory "" (vec base-rule-sets))))
 
 (defn walk-files
-  "Relative paths under `root-directory` passing `wanted-file?`, honoring
-  each .gitignore and `base-rule-sets`. For roots outside git."
+  "Like walk-tree, only the files passing `wanted-file?`."
   [root-directory base-rule-sets wanted-file?]
   (task/then (walk-tree root-directory base-rule-sets)
              (fn [{:keys [files]}] (filterv wanted-file? files))))
 
 (defn files-under
-  "Resolves to the relative paths of every file inside the folder at
-  `relative-folder`, however deep and whatever ignores it, leaving out
-  .git folders."
+  "Every file inside, ignored or not, but for .git."
   [root-directory relative-folder]
   (letfn [(walk-directory [relative-directory]
             (let [parallel-walks 8]
@@ -152,10 +148,7 @@
                                         (fn [nested] (into found cat nested))))))))]
     (walk-directory relative-folder)))
 
-(defn folder-children
-  "Resolves to what the folder at `relative-folder` directly holds, as
-  [{:name :folder?}], \"\" standing for `root-directory` itself."
-  [root-directory relative-folder]
+(defn folder-children [root-directory relative-folder]
   (task/then (directory-entries (if (= "" relative-folder) root-directory (absolute-path root-directory relative-folder)))
              (fn [entries]
                (into []

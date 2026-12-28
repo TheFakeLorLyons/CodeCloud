@@ -1,26 +1,26 @@
 (ns codecloud.io.tree-sitter
-  "C and C++ syntax trees from tree-sitter's WebAssembly grammars, as plain
-  data, a query's captures as one map per match. The runtime and grammars
-  load once, when a cloud first holds such files."
+  "C and C++ syntax trees as plain data. The grammars load when a cloud
+  first holds such files."
   (:require ["path" :as path]
             ["web-tree-sitter" :as tree-sitter]
             [clojure.string :as string]
             [codecloud.io.task :as task]
             [codecloud.languages.catalog :as catalog]))
 
-(def ^:private grammar-files
-  "The WebAssembly grammar of each language, by file name."
-  {:c "tree-sitter-c.wasm"
-   :cpp "tree-sitter-cpp.wasm"})
+;; Hinted, since the worker's :advanced build renames whatever it can't tell
+;; is a library's.
+(def ^:private ^js Parser (.-Parser ^js tree-sitter))
+(def ^:private ^js Query (.-Query ^js tree-sitter))
+(def ^:private ^js Language (.-Language ^js tree-sitter))
+
+(def ^:private grammar-files (into {} (keep (fn [{:keys [id grammar]}] (when grammar [id grammar]))) catalog/languages))
 
 (defonce ^:private loading
-  ;; Directory to the promise of the parser loaded from it, shared by
-  ;; every cloud.
+  ;; {directory promise-of-parser}, shared by every cloud.
   (atom {}))
 
 (defn- capture-data
-  "A capture as {:type :line :column :end-line :end-column}, counted from
-  one, with the node's :text when the capture's name ends in name."
+  "Counts from one."
   [^js capture]
   (let [^js node (.-node capture)
         ^js start (.-startPosition node)
@@ -37,14 +37,10 @@
         (map (fn [^js capture] [(keyword (.-name capture)) (capture-data capture)]))
         (.-captures match)))
 
-(defn- parse-function
-  "A function of a grammar id, a text, and a query's source to the query's
-  matches in that text, with one parser per grammar and each query
-  compiled once."
-  [languages]
+(defn- parse-function [languages]
   (let [parsers (into {}
                       (map (fn [[grammar-id language]]
-                             (let [^js parser (tree-sitter/Parser.)]
+                             (let [^js parser (Parser.)]
                                (.setLanguage parser language)
                                [grammar-id parser])))
                       languages)
@@ -52,7 +48,7 @@
     (fn [grammar-id text query-source]
       (let [query-key [grammar-id query-source]
             ^js query (or (get @queries query-key)
-                          (let [compiled (tree-sitter/Query. (get languages grammar-id) query-source)]
+                          (let [compiled (Query. (get languages grammar-id) query-source)]
                             (swap! queries assoc query-key compiled)
                             compiled))
             ^js tree (.parse ^js (get parsers grammar-id) text)]
@@ -61,16 +57,14 @@
           (finally (.delete tree)))))))
 
 (defn load-parser
-  "Resolves to {:parse function} reading C and C++ with the WebAssembly
-  in `directory`, or to {:error message} when it cannot load. The parse
-  function takes a grammar id, a text, and a query's source."
+  "Promise of {:parse (fn [grammar-id text query])} or {:error message}."
   [directory]
   (or (get @loading directory)
       (let [located (fn [file-name] (path/join directory file-name))
-            started (-> (.init tree-sitter/Parser #js {:locateFile located})
+            started (-> (.init Parser #js {:locateFile located})
                         (task/then (fn [_]
                                      (task/all (map (fn [[grammar-id file-name]]
-                                                      (task/then (.load tree-sitter/Language (located file-name))
+                                                      (task/then (.load Language (located file-name))
                                                                  (fn [language] [grammar-id language])))
                                                     grammar-files))))
                         (task/then (fn [languages] {:parse (parse-function (into {} languages))}))
@@ -79,10 +73,8 @@
         started)))
 
 (defn parser-for
-  "Resolves to {:parse function} when any of `paths` is read through a
-  syntax tree, {:error message} when the grammars fail to load, and {}
-  when no file needs them or there is no `directory`."
+  "Like load-parser, or {} when none of `paths` needs a grammar."
   [directory paths]
-  (if (and directory (some #(:syntax-tree? (catalog/language-by-name %)) paths))
+  (if (and directory (some #(:grammar (catalog/language-by-name %)) paths))
     (load-parser directory)
     (task/resolved {})))

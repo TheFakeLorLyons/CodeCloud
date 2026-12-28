@@ -1,15 +1,10 @@
 (ns codecloud.render.pdf-view
-  "PDF pages drawn with pdf.js into a column of canvases, each drawn as it
-  scrolls near, rebuilt when the file changes. pdf.js loads on first use
-  from the copies the extension ships."
+  "PDFs, drawn page by page as they scroll near. pdf.js loads on first use."
   (:require [codecloud.render.dom :as dom]))
 
 (defonce ^:private library (atom nil))
 
-(defn- run-module!
-  "Resolves once the module script at `address` has run. A script the
-  bundle adds may load where the page's policy lets the bundle load."
-  [address]
+(defn- run-module! [address]
   (js/Promise. (fn [fulfill reject]
                  (let [^js script (js/document.createElement "script")]
                    (set! (.-type script) "module")
@@ -19,9 +14,8 @@
                    (.appendChild (.-head js/document) script)))))
 
 (defn- load-library!
-  "Resolves to pdf.js, which sets itself on the global object as it runs,
-  with its worker started. A webview starts workers only from its own
-  origin, so the worker's script arrives as text and runs from a blob."
+  "pdf.js sets itself on the global object. A webview only starts workers
+  from its own origin, so the worker runs from a blob."
   []
   (or @library
       (reset! library
@@ -37,9 +31,7 @@
                                pdfjs))))))))
 
 (defn- draw-page!
-  "Draws page `number` of `document` into `slot` at the slot's width,
-  sharp at the screen's density and a little beyond, for a view a little
-  closer than one to one."
+  "A little sharper than the screen, for a closer view."
   [^js document number ^js slot]
   (let [sharpness (min 3 (* 1.5 (or js/window.devicePixelRatio 1)))]
     (-> (.getPage document number)
@@ -54,10 +46,7 @@
                    (.-promise (.render pdf-page #js {:canvas canvas :viewport viewport})))))
         (.catch (fn [_error] (set! (.-drawn slot) false))))))
 
-(defn- draw-near-view!
-  "Draws the pages whose slots come within a screen of the visible part of
-  `column`, once each."
-  [^js column ^js document]
+(defn- draw-near-view! [^js column ^js document]
   (let [top (.-scrollTop column)
         bottom (+ top (.-clientHeight column))
         reach (.-clientHeight column)]
@@ -68,10 +57,7 @@
         (set! (.-drawn slot) true)
         (draw-page! document (inc index) slot)))))
 
-(defn- lay-out!
-  "Fills `column` with a slot per page, each as tall as its page, and draws
-  those near the view."
-  [^js column ^js document]
+(defn- lay-out! [^js column ^js document]
   (-> (js/Promise.all (into-array (map #(.getPage document %) (range 1 (inc (.-numPages document))))))
       (.then (fn [pdf-pages]
                (dom/replace-children!
@@ -83,8 +69,7 @@
                (draw-near-view! column document)))))
 
 (defn show!
-  "Shows the PDF at `address` in `column`, a scrolling element, keeping the
-  scroll when the file is shown again after a change."
+  "Keeps the scroll when the file changed."
   [^js column address]
   (set! (.-keptScroll column) (.-scrollTop column))
   (when-not (.-scrollFollowed column)

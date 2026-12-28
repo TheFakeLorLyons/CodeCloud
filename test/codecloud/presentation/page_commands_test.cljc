@@ -1,5 +1,6 @@
 (ns codecloud.presentation.page-commands-test
   (:require [clojure.test :refer [deftest is testing]]
+            [codecloud.presentation.event-runs :as event-runs]
             [codecloud.presentation.page-commands :as page-commands]
             [codecloud.presentation.ui-state :as ui-state]))
 
@@ -38,9 +39,9 @@
                                      {:file "/work/src/notes/intro.clj" :relative-file "src/notes/intro.clj" :line 12}))))
 
 (deftest a-page-runs-its-commands
-  (let [loaded (:state (ui-state/handle-all ui-state/initial-state
-                                            [[:host {:type :host/init :settings {:page-commands [clay]}}]
-                                             [:host {:type :host/snapshot :snapshot snapshot}]]))]
+  (let [loaded (:state (event-runs/handle-all ui-state/initial-state
+                                              [[:host {:type :host/init :settings {:page-commands [clay]}}]
+                                               [:host {:type :host/snapshot :snapshot snapshot}]]))]
     (testing "a command runs at the start of the page's file and shows its window"
       (let [{:keys [state effects]} (ui-state/handle loaded [:run-page-command 0 "notes.intro"])]
         (is (= [{:title "Clay: show this file" :command "calva.runCustomREPLCommand"
@@ -85,9 +86,9 @@
    {:title "Calva: Start a Project REPL and Connect (aka Jack-In)" :command "calva.jackIn" :places #{:sky}}])
 
 (deftest featured-commands-run-where-they-belong
-  (let [loaded (:state (ui-state/handle-all ui-state/initial-state
-                                            [[:host {:type :host/init :settings {:featured-commands featured}}]
-                                             [:host {:type :host/snapshot :snapshot snapshot}]]))
+  (let [loaded (:state (event-runs/handle-all ui-state/initial-state
+                                              [[:host {:type :host/init :settings {:featured-commands featured}}]
+                                               [:host {:type :host/snapshot :snapshot snapshot}]]))
         load-command (first (page-commands/featured-for loaded :clojure))
         jack-in-command (first (page-commands/featured-for loaded :sky))]
     (testing "each place offers only its own"

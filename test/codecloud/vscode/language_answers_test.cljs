@@ -6,6 +6,9 @@
 (defn- span [line column end-line end-column]
   #js {:start #js {:line line :character column} :end #js {:line end-line :character end-column}})
 
+(defn- file-uri [file-path]
+  #js {:scheme "file" :fsPath file-path})
+
 (deftest symbols-become-definitions
   (let [kind-names {4 "Class" 5 "Method"}
         nested #js [#js {:name "Greeter" :kind 4 :range (span 2 0 9 1)
@@ -40,11 +43,16 @@
         inside (path/join root "src" "app" "Greeter.java")
         outside (path/resolve "elsewhere" "Lib.java")]
     (is (= {:path "src/app/Greeter.java" :line 2 :column 13}
-           (language-answers/location root #js {:uri #js {:fsPath inside} :range (span 2 13 2 20)})))
+           (language-answers/location root #js {:uri (file-uri inside) :range (span 2 13 2 20)})))
     (testing "a location link points at the name it selects"
       (is (= {:path "src/app/Greeter.java" :line 4 :column 6}
-             (language-answers/location root #js {:targetUri #js {:fsPath inside}
+             (language-answers/location root #js {:targetUri (file-uri inside)
                                                   :targetRange (span 2 0 9 1)
                                                   :targetSelectionRange (span 4 6 4 13)}))))
     (testing "a file outside the cloud keeps its full path"
-      (is (= outside (:path (language-answers/location root #js {:uri #js {:fsPath outside} :range (span 0 0 0 1)})))))))
+      (is (= outside (:path (language-answers/location root #js {:uri (file-uri outside) :range (span 0 0 0 1)})))))
+    (testing "a place inside a jar keeps the address that opens it"
+      (let [address "jar:file:///home/m2/clojure.jar!/clojure/core.clj"
+            in-jar #js {:scheme "jar" :path "/clojure/core.clj" :toString (constantly address)}]
+        (is (= {:path "/clojure/core.clj" :uri address :line 7 :column 2}
+               (language-answers/location root #js {:uri in-jar :range (span 7 2 7 9)})))))))

@@ -1,24 +1,21 @@
 (ns codecloud.render.hud.dock
-  "The dock on the right where side panes stack. Each pane minimizes to its
-  header, panes share the height by weights set by dragging between them,
-  and dragging the left edge sets the width."
-  (:require [codecloud.render.dom :as dom]
+  "The dock at the side. Panes minimize to their headers and share the
+  height by weights, set by dragging between them."
+  (:require [codecloud.presentation.panes :as panes]
+            [codecloud.render.dom :as dom]
             [codecloud.render.icons :as icons]))
 
 (def pane-ids
-  "The panes the dock holds, top to bottom."
+  "Top to bottom."
   [:inspector :views :arrange :coworkers :assistant])
 
-(defn minimize-button
-  "The button minimizing side pane `pane` to its header, or expanding it."
-  [dispatch pane]
+(defn minimize-button [dispatch pane]
   [:button.icon-button.pane-minimize {:type "button" :title "Minimize or expand" :aria-label "Minimize or expand"
                                       :on-click #(dispatch [:toggle-pane-minimized pane])}
    icons/chevron-up])
 
 (defn- expanded-slots
-  "The slots showing a pane at more than its header, top to bottom, as
-  [pane-id slot]."
+  "[[pane-id slot]]."
   [slots]
   (filter (fn [[_pane ^js slot]]
             (and (.contains (.-classList slot) "is-shown") (not (.contains (.-classList slot) "is-minimized"))))
@@ -27,13 +24,11 @@
 (defn- height-of [^js element]
   (.-height (.getBoundingClientRect element)))
 
-(defn- start-width-drag!
-  "Follows the dock's left edge as the pointer drags it, then keeps the
-  width."
-  [{:keys [^js root dispatch dragging?]} event]
+(defn- start-width-drag! [{:keys [^js root dispatch dragging?]} event]
   (let [start-width (.-width (.getBoundingClientRect root))
         narrowest 260
-        width-at (fn [dx] (max narrowest (min (- js/window.innerWidth 32) (- start-width dx))))
+        outward (if (.closest root ".is-flipped") 1 -1)
+        width-at (fn [dx] (max narrowest (min (- js/window.innerWidth 32) (+ start-width (* outward dx)))))
         last-width (atom start-width)]
     (reset! dragging? true)
     (dom/follow-drag! event
@@ -45,9 +40,7 @@
                     (dispatch [:resize-dock (js/Math.round @last-width)])))))
 
 (defn- start-height-drag!
-  "Moves the border above pane `pane` as the pointer drags it, sharing the
-  height of the panes on either side, then keeps every expanded pane's
-  share."
+  "Moves the border above `pane`."
   [{:keys [slots dispatch dragging?]} pane event]
   (let [shown (vec (expanded-slots slots))
         index (first (keep-indexed (fn [position [shown-pane]] (when (= pane shown-pane) position)) shown))]
@@ -87,20 +80,14 @@
       (.addEventListener (dom/find-in slot ".pane-resize") "pointerdown" #(start-height-drag! dock pane %)))
     dock))
 
-(defn add-pane!
-  "Puts pane `pane`'s root element in its slot."
-  [{:keys [slots]} pane ^js pane-root]
+(defn add-pane! [{:keys [slots]} pane ^js pane-root]
   (.add (.-classList pane-root) "dock-pane")
   (.appendChild (get slots pane) pane-root))
 
-(defn update-dock!
-  "Shows the slots of the panes open now, minimized as the state or the
-  pane says, sized by the dock's width and the panes' shares, with a
-  border to drag above each expanded pane after the first."
-  [{:keys [^js root slots dragging?]} {:keys [dock]}]
-  (let [{:keys [width weights minimized]} dock
-        ;; A pane's share of the dock's height before the viewer sets one,
-        ;; in pixels as the shares dragged into place are.
+(defn update-dock! [{:keys [^js root slots dragging?]} state]
+  (let [{:keys [width weights minimized]} (panes/shown-dock state)
+        ;; A pane's share before the viewer sets one, in pixels as dragged
+        ;; shares are.
         default-weight 300]
     (when-not @dragging?
       (.setProperty (.-style root) "--dock-width" (str width "px")))

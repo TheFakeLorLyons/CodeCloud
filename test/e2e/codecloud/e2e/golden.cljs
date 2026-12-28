@@ -1,6 +1,6 @@
 (ns codecloud.e2e.golden
-  "Output held against a golden file under test/e2e/goldens, which a run
-  with --update-goldens rewrites instead."
+  "Compares output with files under test/e2e/goldens. --update-goldens
+  writes them instead."
   (:require ["fs" :as fs]
             ["path" :as path]
             [clojure.string :as string]
@@ -14,7 +14,7 @@
   (= "1" (job/setting "CODECLOUD_E2E_UPDATE_GOLDENS")))
 
 (defn first-difference
-  "The first line where `expected` and `actual` part, counted from one."
+  "One-based."
   [expected actual]
   (let [expected-lines (vec (string/split-lines expected))
         actual-lines (vec (string/split-lines actual))
@@ -24,16 +24,12 @@
     {:line (inc index) :expected (get expected-lines index) :actual (get actual-lines index)}))
 
 (defn read-text
-  "A text file's content with its line endings made Unix ones and its
-  trailing whitespace dropped, or nil when there is no such file."
+  "With Unix line endings and no trailing space, or nil."
   [file]
   (when (fs/existsSync file)
     (string/trimr (string/replace (str (fs/readFileSync file "utf8")) "\r\n" "\n"))))
 
-(defn check-against!
-  "Checks `actual` against the golden `file`, or writes it there when the
-  run updates goldens."
-  [label file actual]
+(defn check-against! [label file actual]
   (let [actual (string/trimr actual)]
     (if (update?)
       (do (fs/mkdirSync (path/dirname file) #js {:recursive true})

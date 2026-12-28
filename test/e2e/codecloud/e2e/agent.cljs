@@ -1,14 +1,12 @@
 (ns codecloud.e2e.agent
-  "An MCP client that reaches the hub as Claude Code does and calls the
-  cloud's tools."
+  "An MCP client that reaches the hub as Claude Code does."
   (:require ["fs" :as fs]
             ["http" :as http]
             [clojure.string :as string]
             [promesa.core :as p]))
 
 (defn registration
-  "{:url :token} the stand-in for claude kept when CodeCloud registered
-  the hub, or nil."
+  "{:url :token} as the stand-in for claude kept them, or nil."
   [config-file]
   (when (and config-file (fs/existsSync config-file))
     (js->clj (js/JSON.parse (fs/readFileSync config-file "utf8")) :keywordize-keys true)))
@@ -20,7 +18,7 @@
              session-id (assoc "Mcp-Session-Id" session-id))))
 
 (defn- read-reply
-  "The JSON-RPC message in a reply sent as JSON or as an event stream."
+  "Sent as JSON or as an event stream."
   [text]
   (let [payload (or (some #(when (string/starts-with? % "data:") (string/trim (subs % 5))) (string/split-lines text))
                     text)]
@@ -43,10 +41,7 @@
     (.end request)
     request))
 
-(defn connect!
-  "Opens a session with the hub as `client-name`, resolving to the session
-  to call tools with."
-  ([registered] (connect! registered "claude-code"))
+(defn connect! ([registered] (connect! registered "claude-code"))
   ([{:keys [url token]} client-name]
    (p/let [{:keys [session-id status]} (post! {:url url :token token}
                                               {:jsonrpc "2.0" :id 1 :method "initialize"
@@ -58,16 +53,14 @@
      (assoc session :stream (listen! session)))))
 
 (defn call-tool!
-  "Calls one of the cloud's tools, resolving to the text it answered."
+  "Resolves to the text."
   [session tool-name arguments]
   (p/let [id (swap! (:next-id session) inc)
           {:keys [reply]} (post! session {:jsonrpc "2.0" :id id :method "tools/call"
                                           :params {:name tool-name :arguments arguments}})]
     (string/join "\n" (keep :text (get-in reply [:result :content])))))
 
-(defn close!
-  "Ends the session as a quitting agent does."
-  [{:keys [^js stream] :as session}]
+(defn close! [{:keys [^js stream] :as session}]
   (when stream (.destroy stream))
   (.catch (js/fetch (:url session) #js {:method "DELETE" :headers (headers session "application/json")})
           (constantly nil)))

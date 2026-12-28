@@ -1,7 +1,5 @@
 (ns codecloud.render.hud.repl-view
-  "The REPL pane: tabs of REPLs and shells over the sky, with tools for the
-  shown tab and a body for its session. The header moves the pane and its
-  edges resize it, both remembered."
+  "The REPL pane. Its header moves it and its edges resize it."
   (:require [clojure.string :as string]
             [codecloud.presentation.repl-state :as repl-state]
             [codecloud.presentation.windows-state :as windows-state]
@@ -15,8 +13,7 @@
 (def ^:private smallest-height 150)
 
 (defn- pin-to-corner!
-  "Anchors the pane by its top left corner where it now is, so dragging
-  and resizing move the edges they hold."
+  "Anchors the pane by its top left corner, so edges being dragged move."
   [^js root]
   (let [style (.-style root)]
     (when (string/blank? (.-top style))
@@ -24,12 +21,16 @@
       (set! (.-left style) (str (.-offsetLeft root) "px"))
       (set! (.-bottom style) "auto"))))
 
+(defn- unpin!
+  "Back to where the stylesheet has it."
+  [^js root]
+  (doseq [property ["left" "top" "bottom" "width" "height"]]
+    (.removeProperty (.-style root) property)))
+
 (defn- current-geometry [^js root]
   {:left (.-offsetLeft root) :top (.-offsetTop root) :width (.-offsetWidth root) :height (.-offsetHeight root)})
 
-(defn- place!
-  "Sets the pane's place and size, kept within the window."
-  [^js root {:keys [left top width height]}]
+(defn- place! [^js root {:keys [left top width height]}]
   (let [style (.-style root)
         window-width js/window.innerWidth
         window-height js/window.innerHeight
@@ -42,17 +43,12 @@
     (set! (.-bottom style) "auto")))
 
 (defn- keep-in-window!
-  "Moves a pane pinned by its corner back inside a window that changed
-  size, as when VS Code's panel opens below the cloud, returning it to the
-  place the person chose once there is room again."
-  [^js root placed]
+  "Goes back to the chosen place once there is room."
+  [^js root shown]
   (when-not (string/blank? (.. root -style -top))
-    (place! root (or @placed (current-geometry root)))))
+    (place! root (or (second (:placement @shown)) (current-geometry root)))))
 
-(defn- start-drag!
-  "Moves the pane with the pointer pressed on its header, keeping the
-  header in view, and remembers where it lands."
-  [dispatch ^js root ^js event]
+(defn- start-drag! [dispatch ^js root ^js event]
   (when (and (zero? (.-button event)) (not (.closest (.-target event) "button")))
     (pin-to-corner! root)
     (let [header-margin 40
@@ -69,8 +65,7 @@
                         #(dispatch [:save-repl-geometry (current-geometry root)])))))
 
 (defn- start-resize!
-  "Resizes the pane from the edges `edges` names, a set of :n, :s, :e,
-  and :w, within the window, and remembers the size it ends at."
+  "`edges` is a set of :n, :s, :e, and :w."
   [dispatch ^js root edges ^js event]
   (when (zero? (.-button event))
     (.stopPropagation event)
@@ -98,11 +93,7 @@
                                     (repl-state/tab-title tab-session)]))
                        tabs)])
 
-(defn- draw-tabs!
-  "Rebuilds the tab strip, each tab with a status light and a close button,
-  marks tabs whose session stands in the grid, and scrolls the active tab
-  into view."
-  [dispatch ^js strip {:keys [tabs active sessions]} pinned]
+(defn- draw-tabs! [dispatch ^js strip {:keys [tabs active sessions]} pinned]
   (dom/replace-children!
    strip
    (for [tab tabs
@@ -129,11 +120,7 @@
     (.preventDefault event)
     (set! (.-scrollLeft strip) (+ (.-scrollLeft strip) (.-deltaY event)))))
 
-(defn- draw-menu!
-  "Fills the menu of new tabs with a REPL, Calva's REPL when Calva is
-  there, a shell, Claude Code in a shell, and each terminal VS Code has
-  open."
-  [dispatch ^js menu terminals calva?]
+(defn- draw-menu! [dispatch ^js menu terminals calva?]
   (dom/replace-children!
    menu
    (list
@@ -190,51 +177,43 @@
                            [:div {:class ["repl-resize" (str "is-" edge-name)] :aria-hidden "true"
                                   :data-edge edge-name}])])
                   ^js header (dom/find-in root ".repl-header")
-                  placed (atom nil)
-                  shown-tab (atom nil)]
+                  shown (atom {})]
               (.addEventListener root "pointerdown" #(pin-to-corner! root) #js {:capture true})
               (.addEventListener header "pointerdown" #(start-drag! dispatch root %))
               (doseq [^js handle (array-seq (.querySelectorAll root ".repl-resize"))]
                 (.addEventListener handle "pointerdown"
                                    #(start-resize! dispatch root (get resize-edges (.. handle -dataset -edge)) %)))
-              (.addEventListener js/window "resize" #(keep-in-window! root placed))
+              (.addEventListener js/window "resize" #(keep-in-window! root shown))
               (.addEventListener (dom/find-in root ".repl-pin") "click"
-                                 #(when-let [tab @shown-tab] (dispatch [:pin-session tab])))
+                                 #(when-let [tab (:tab @shown)] (dispatch [:pin-session tab])))
               (.addEventListener (dom/find-in root ".repl-bring-back") "click"
-                                 #(when-let [tab @shown-tab] (dispatch [:unpin {:kind :repl :id tab}])))
+                                 #(when-let [tab (:tab @shown)] (dispatch [:unpin {:kind :repl :id tab}])))
               (let [^js strip (dom/find-in root ".repl-tabs")]
                 (.addEventListener strip "wheel" #(scroll-tabs! strip %) #js {:passive false}))
-              {:root root
-               :dispatch dispatch
-               :shown-tab shown-tab
-               :drawn-tabs (atom nil)
-               :drawn-menu (atom nil)
-               :placed placed}))
-   :update (fn [{:keys [^js root dispatch shown-tab drawn-tabs drawn-menu placed]}
+              {:root root :shown shown}))
+   :update (fn [{:keys [^js root dispatch shown]}
                 {:keys [repl] :as state}]
-             (let [{:keys [open? active geometry menu-open? terminals calva? following]} repl
+             (let [{:keys [open? active menu-open? terminals calva? following]} repl
+                   geometry (repl-state/shown-geometry state)
                    {:keys [kind status pending terminal?] :as tab-session} (repl-state/active-session state)
                    pinned (into #{} (keep (fn [{:keys [kind id]}] (when (= :repl kind) id)))
                                 (mapcat :tabs (get-in state [:grid :cells])))
                    elsewhere? (contains? (windows-state/shown-session-ids state) active)]
-               (reset! shown-tab active)
+               (swap! shown assoc :tab active)
                (dom/toggle-class! root "is-open" open?)
                (dom/toggle-class! root "has-tabs" (some? tab-session))
                (dom/toggle-class! root "is-elsewhere" elsewhere?)
                (doseq [shown-status [:connecting :connected :failed]]
                  (dom/toggle-class! root (str "is-" (name shown-status)) (and (= :repl kind) (= shown-status status))))
-               (when (and geometry (not= geometry @placed))
-                 (reset! placed geometry)
-                 (place! root geometry))
+               (dom/on-change! shown :placement [(:ui-flipped? state) geometry]
+                               #(if geometry (place! root geometry) (unpin! root)))
                (when open?
-                 (let [summary (tabs-summary repl pinned)]
-                   (when (not= summary @drawn-tabs)
-                     (reset! drawn-tabs summary)
-                     (draw-tabs! dispatch (dom/find-in root ".repl-tabs") repl pinned)))
+                 (dom/on-change! shown :tabs (tabs-summary repl pinned)
+                                 #(draw-tabs! dispatch (dom/find-in root ".repl-tabs") repl pinned))
                  (dom/toggle-class! (dom/find-in root ".repl-menu") "is-open" menu-open?)
-                 (when (and menu-open? (not= [terminals calva?] @drawn-menu))
-                   (reset! drawn-menu [terminals calva?])
-                   (draw-menu! dispatch (dom/find-in root ".repl-menu") terminals calva?)))
+                 (when menu-open?
+                   (dom/on-change! shown :menu [terminals calva?]
+                                   #(draw-menu! dispatch (dom/find-in root ".repl-menu") terminals calva?))))
                (dom/toggle-class! (dom/find-in root ".repl-connect") "is-hidden"
                                   (or (not= :repl kind) (contains? #{:connected :connecting} status)))
                (dom/toggle-class! (dom/find-in root ".repl-disconnect") "is-hidden"

@@ -10,7 +10,7 @@
 (def harvest-path "src/orchard/harvest.clj")
 
 (def ^:private untouched-line
-  "Line 4 of the harvest page before any typing."
+  "Line 4 of harvest, before any typing."
   "  (util/round-to x))")
 
 (defn- lines [page]
@@ -22,7 +22,7 @@
 (defn- keyboard [page] (.-keyboard page))
 
 (defn- begin [page]
-  (p/let [_ (harness/fly-to! page "orchard.harvest" "harvest")
+  (p/let [_ (harness/lift-page! page "orchard.harvest" "harvest")
           [x y] (harness/point-of page "orchard.harvest" harvest-path 4 6)
           _ (.click (.-mouse page) x y)
           path (harness/state-becomes! page [:editing :path] #(= harvest-path %))
@@ -42,9 +42,7 @@
     (check! "an opening bracket brings its closer" (some? paired) paired)
     (check! "typing the closer where it stands steps over it" (string/ends-with? (get stepped 4) "(inc)") (get stepped 4))))
 
-(defn- undone!
-  "Undoes until line 4 reads as it did before the typing."
-  [page]
+(defn- undone! [page]
   (wait/until (fn []
                 (p/let [_ (.press (keyboard page) "Control+z")
                         _ (wait/pause 150)
@@ -130,19 +128,6 @@
           editing (harness/state-becomes! page [:editing] nil?)]
     (check! "Escape stops editing" (nil? editing) editing)))
 
-(defn- history-read-only [page]
-  (p/let [_ (harness/dispatch! page [:step-history -1])
-          _ (harness/state-becomes! page [:snapshot :id] #(not= :working-tree %))
-          _ (harness/dispatch! page [:begin-editing {:namespace-id "orchard.harvest" :path harvest-path :position [4 2]}])
-          notices (wait/until #(p/let [found (dom/texts page ".hud-notices .notice span")]
-                                 (when (some (fn [notice] (string/includes? notice "read-only")) found) found))
-                              5000)
-          editing (harness/state-at page [:editing])]
-    (check! "history refuses edits and says so" (and (some? notices) (nil? editing)) notices)
-    (p/do (harness/dispatch! page [:step-history 99])
-          (harness/state-becomes! page [:snapshot :id] #(= :working-tree %))
-          (harness/dispatch! page [:dismiss-notice 0]))))
-
 (defn- new-file [page]
   (p/let [_ (dom/evaluate page "() => { window.codecloudNewFileName = 'src/orchard/fresh.clj'; }")
           _ (dom/click! page ".new-file-button")
@@ -167,6 +152,5 @@
            (finding page)
            (replacing page)
            (ending page)
-           (history-read-only page)
            (new-file page)
            (check! "the page threw no errors" (empty? (harness/errors page)) (harness/errors page))))))

@@ -1,10 +1,8 @@
 (ns codecloud.io.process
-  "Runs child processes such as git."
   (:require ["child_process" :as child-process]))
 
 (defn run
-  "Runs `executable` in `directory`, resolving to {:exit-code :stdout
-  :stderr} whatever the exit code; :stdout is a Buffer when `binary?`."
+  "Promise of {:exit-code :stdout :stderr}, whatever the exit code."
   [executable arguments {:keys [directory input binary?]}]
   (js/Promise.
    (fn [fulfill reject]

@@ -1,14 +1,12 @@
 (ns codecloud.presentation.clojure-format
-  "Clojure's indentation as cljfmt lays it out by default, which Calva
-  follows: bodies of forms such as defn two spaces in, call arguments under
-  the first, and collection elements just inside the bracket."
+  "Indents Clojure as cljfmt does by default, which is what Calva uses."
   (:require [clojure.string :as string]
             [codecloud.presentation.highlight :as highlight]))
 
-(def indentation-rules
-  "cljfmt's default rules by form name. [:block n] indents the body two
-  spaces once n arguments are done, unless a later argument shares their
-  line; [:inner 0] always does, and [:inner 1] inside each nested form."
+(def ^:private indentation-rules
+  "cljfmt's defaults. [:block n] indents the body two spaces once n
+  arguments are done, unless a later one shares their line. [:inner 0]
+  always does, and [:inner 1] inside each nested form."
   {"alt!" [[:block 0]] "alt!!" [[:block 0]] "are" [[:block 2]] "as->" [[:block 2]]
    "binding" [[:block 1]] "bound-fn" [[:inner 0]] "case" [[:block 1]] "catch" [[:block 2]]
    "comment" [[:block 0]] "cond" [[:block 0]] "condp" [[:block 2]] "cond->" [[:block 1]]
@@ -29,8 +27,7 @@
    "with-redefs" [[:block 1]]})
 
 (def ^:private named-rules
-  "Rules for names no rule above lists, by pattern, as cljfmt's defaults
-  give them."
+  "cljfmt's defaults for names matched by pattern."
   [[#"^def(?!ault)(?!late)(?!er)" [[:inner 0]]]
    [#"^with-" [[:inner 0]]]])
 
@@ -41,8 +38,6 @@
           (some (fn [[pattern rules]] (when (re-find pattern unqualified) rules)) named-rules)))))
 
 ;; Reading the forms open at each line
-
-(def ^:private symbol-kinds #{:text :special :definition})
 
 (defn- list-bracket? [bracket]
   (contains? #{"(" "#("} bracket))
@@ -63,8 +58,7 @@
     stack))
 
 (defn- step
-  "The reading after one token at `column`, its open forms each a frame
-  {:bracket :column :elements}."
+  "Open forms are frames, {:bracket :column :elements}."
   [{:keys [pending in-string? content?] :as reading} [kind text] column]
   (let [starts-form (fn [current head-name]
                       (if (pos? pending)
@@ -92,15 +86,12 @@
           (= :string kind)
           (cond-> (starts-form reading nil) (opens-string? text) (assoc :in-string? true))
 
-          :else (starts-form reading (when (contains? symbol-kinds kind) text)))
+          :else (starts-form reading (when (contains? highlight/name-kinds kind) text)))
         (cond-> (not= :space kind) (assoc :content? true)))))
 
 ;; Indentation
 
-(defn- list-indent
-  "Where an element at `index` of a list lines up, under the list's first
-  argument from the second argument on, and else just inside the bracket."
-  [{:keys [bracket column elements]} index]
+(defn- list-indent [{:keys [bracket column elements]} index]
   (if (and (> index 1) (> (count elements) 1))
     (:column (nth elements 1))
     (+ column (count bracket))))
@@ -109,18 +100,14 @@
   (+ column (count bracket) 1))
 
 (defn- block-indent
-  "Where element `index` of a [:block `argument-count`] list goes, two
-  spaces in once those arguments are done, else lined up as a call."
+  "Two spaces in once the arguments are done, else lined up as a call."
   [frame index argument-count]
   (let [after (get (:elements frame) (inc argument-count))]
     (if (and (or (nil? after) (:first-in-line? after)) (> index argument-count))
       (inner-indent frame)
       (list-indent frame index))))
 
-(defn- indentation
-  "The column a line goes to when its first form is the next element of
-  the innermost open form in `stack`, or 0 at the top level."
-  [stack]
+(defn- indentation [stack]
   (if-let [frame (peek stack)]
     (if (list-bracket? (:bracket frame))
       (let [index (count (:elements frame))
@@ -142,20 +129,14 @@
 (defn- leading-width [line]
   (count (re-find #"^[ \t]*" line)))
 
-(defn- reindented-line
-  "`line` begun at `width` columns, its trailing whitespace trimmed; an
-  empty line stays empty."
-  [line width]
+(defn- reindented-line [line width]
   (let [content (string/trim line)]
     (if (= "" content) "" (str (apply str (repeat width " ")) content))))
 
 (def ^:private fresh-reading
   {:stack [] :pending 0 :in-string? false :content? false})
 
-(defn- read-line-tokens
-  "The reading after the `tokens` of one line, their columns moved by
-  `shift` past a leading space, which a re-indented line replaces."
-  [reading tokens shift]
+(defn- read-line-tokens [reading tokens shift]
   (let [columns (reductions + 0 (map (comp count second) tokens))]
     (reduce (fn [current [[kind :as token] column]]
               (if (and (= :space kind) (zero? column))
@@ -165,9 +146,8 @@
             (map vector tokens columns))))
 
 (defn reindent
-  "`lines` with lines `from` to `to` indented as cljfmt does by default
-  and trimmed, reading forms from line `start`. A line starting inside a
-  string keeps its text."
+  "Reads forms from line `start`. A line that starts inside a string keeps
+  its text."
   [lines start from to]
   (let [token-lines (highlight/tokenize-lines :clojure (subvec lines start (inc to)))]
     (loop [line start
@@ -184,16 +164,12 @@
                                    (- (leading-width written) (leading-width original)))))))))
 
 (defn form-start
-  "The line where the top-level form holding line `line` begins, the
-  nearest line at or above it opening a form at its first column, or the
-  first line."
+  "The nearest line at or above `line` that opens a form at its first column."
   [lines line]
   (or (some #(when (re-find #"^(?:#\??@?)?[(\[{]" (nth lines %)) %) (range line -1 -1)) 0))
 
 (defn- form-line-spans
-  "[first last] lines of each top-level collection in `token-lines`, read
-  by bracket depth from the first line, or nil when a bracket is left
-  open at the end."
+  "[[first last]] of each top-level collection, or nil when a bracket stays open."
   [token-lines]
   (loop [line 0
          depth 0
@@ -216,9 +192,8 @@
         (recur (inc line) depth-after opened-after spans-after)))))
 
 (defn top-level-lines
-  "[first last] lines of the top-level forms that lines `from` to `to`
-  touch. When brackets do not balance, a line opening a form at its first
-  column begins one."
+  "[first last]. When brackets don't balance, a line opening a form at its
+  first column begins one."
   [lines from to]
   (if-let [spans (form-line-spans (highlight/tokenize-lines :clojure lines))]
     (let [touched (filter (fn [[first-line last-line]] (and (<= first-line to) (>= last-line from))) spans)]
@@ -229,9 +204,7 @@
            (dec (count lines)))])))
 
 (defn line-indentation
-  "The column line `line` of `lines` begins at under cljfmt's rules, read
-  from the lines above as they stand, or nil for a line starting inside
-  a string."
+  "nil for a line that starts inside a string."
   [lines line]
   (let [start (form-start lines (max 0 (dec line)))
         token-lines (highlight/tokenize-lines :clojure (subvec lines start line))
@@ -246,10 +219,7 @@
 (defn- whitespace? [character]
   (boolean (re-matches #"\s" character)))
 
-(defn- offset-past
-  "The offset in `text` just past its `kept`th character that is not
-  whitespace, or its start when `kept` is zero."
-  [text kept]
+(defn- offset-past [text kept]
   (loop [index 0
          seen 0]
     (cond
@@ -264,9 +234,8 @@
     [(count (filter #(= \newline %) head)) (- offset line-start)]))
 
 (defn caret-after-change
-  "Where the caret at `position` in `before` belongs in `after`, the same
-  text with only whitespace changed. It keeps beside the same character,
-  or on a blank line, the same distance below the code above."
+  "Where the caret belongs once whitespace changed: beside the same
+  character, or on a blank line, the same distance below the code above."
   [before after [line column]]
   (let [text-before (string/join "\n" before)
         text-after (string/join "\n" after)

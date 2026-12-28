@@ -1,7 +1,6 @@
 (ns codecloud.render.shaders
-  "GLSL for the backdrops, the folder clouds, the namespace pages, and the
-  dependency edges. Colors arrive as gamma-encoded sRGB vectors computed
-  by the palette, and the shaders write them out unconverted.")
+  "GLSL. Colors arrive gamma-encoded from the palette and are written out
+  as they are.")
 
 (def ^:private noise-functions
   "float hash12(vec2 point) {
@@ -44,8 +43,7 @@
    }")
 
 (def backdrop-vertex
-  "A quad over the whole screen, behind everything, for the backdrops.
-  Each looks up what it shows along the view direction of its pixel."
+  "The whole screen. Each pixel looks up what its view direction shows."
   "varying vec2 screenPosition;
    void main() {
      screenPosition = position.xy;
@@ -53,9 +51,6 @@
    }")
 
 (def sky-fragment
-  "The sky looked up along each pixel's view direction, with cumulus above
-  the horizon, a sea of cloud below, the sun by day, and moon, stars, and
-  aurora by night, crossed by birds and airplanes."
   (str
    "uniform mat4 inverseProjection;
     uniform mat4 cameraWorld;
@@ -221,8 +216,6 @@
     }"))
 
 (def plain-fragment
-  "The plain backdrop, a gradient from horizon to zenith in the sky's day
-  or night colors, or in colors of a person's choosing."
   "uniform mat4 inverseProjection;
    uniform mat4 cameraWorld;
    uniform float night;
@@ -246,9 +239,8 @@
    }")
 
 (def room-fragment
-  "A room or maze around an eye 1.5 meters above the floor, walked cell by
-  cell until a wall stops the view. Maze walls are 16 centimeter boxes with
-  posts where they meet; patterns follow environments/patterns."
+  "Walks the maze cell by cell until a wall stops the view. The eye is 1.5
+  meters up. Patterns follow environments/patterns."
   (str
    "uniform mat4 inverseProjection;
     uniform mat4 cameraWorld;
@@ -507,9 +499,8 @@
     }"))
 
 (def folder-puff-vertex
-  "Every folder cloud's puffs as camera-facing quads. A puff fades once it
-  would cover much of the screen, so flying into a folder parts its
-  cloud."
+  "A puff fades before it covers the screen, so flying into a folder parts
+  its cloud."
   "attribute vec3 puffCenter;
    attribute vec2 corner;
    attribute float puffSize;
@@ -580,45 +571,89 @@
     }"))
 
 (def page-vertex
-  "varying vec2 pageUv;
+  "attribute vec4 pagePlace;
+   attribute vec4 pageShape;
+   attribute vec4 pagePanel;
+   attribute vec4 pageAccent;
+   attribute vec4 pageColumns;
+   attribute vec4 pageCode;
+   attribute vec4 pageBorder;
+   varying vec2 pageUv;
+   flat varying float opacity;
+   flat varying vec2 size;
+   flat varying float minimapOpacity;
+   flat varying float minimapRow;
+   flat varying vec3 panelColor;
+   flat varying float highlight;
+   flat varying vec3 accentColor;
+   flat varying float pulse;
+   flat varying float columnWidth;
+   flat varying float gutterWidth;
+   flat varying float characterWidth;
+   flat varying float rows;
+   flat varying float columns;
+   flat varying float lineCount;
+   flat varying float codeCharacters;
+   flat varying float pill;
+   flat varying float cornerRadius;
+   flat varying float borderWidth;
+   flat varying float borderPixels;
    void main() {
      pageUv = uv;
-     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+     opacity = pagePlace.w;
+     size = pageShape.xy;
+     minimapOpacity = pageShape.z;
+     minimapRow = pageShape.w;
+     panelColor = pagePanel.rgb;
+     highlight = pagePanel.a;
+     accentColor = pageAccent.rgb;
+     pulse = pageAccent.a;
+     columnWidth = pageColumns.x;
+     gutterWidth = pageColumns.y;
+     characterWidth = pageColumns.z;
+     rows = pageColumns.w;
+     columns = pageCode.x;
+     lineCount = pageCode.y;
+     codeCharacters = pageCode.z;
+     cornerRadius = pageBorder.x;
+     borderWidth = pageBorder.y;
+     borderPixels = pageBorder.z;
+     pill = pageBorder.w;
+     vec4 center = viewMatrix * vec4(pagePlace.xyz, 1.0);
+     gl_Position = projectionMatrix * (center + vec4(position.xy * size, 0.0, 0.0));
    }")
 
 (def page-fragment
-  "A page's glass, accent edge, and name band, with its code drawn from
-  the minimap as bars far away and colored words closer, fading once text
-  tiles take over."
-  "uniform vec2 size;
-   uniform vec3 panelColor;
-   uniform vec3 accentColor;
-   uniform vec3 inkColor;
-   uniform float opacity;
+  "Code is bars far away and colored words closer, fading once text tiles
+  take over."
+  "uniform vec3 inkColor;
    uniform float headerHeight;
    uniform float padding;
-   uniform float columnWidth;
    uniform float columnGap;
-   uniform float gutterWidth;
-   uniform float characterWidth;
-   uniform float rows;
-   uniform float columns;
-   uniform float lineCount;
-   uniform float codeCharacters;
-   uniform sampler2D minimap;
-   uniform vec2 minimapSize;
-   uniform float minimapOpacity;
-   uniform float hasMinimap;
+   uniform highp sampler2D minimap;
    uniform vec3 syntaxColors[10];
-   uniform vec3 markColors[3];
+   uniform vec3 markColors[5];
    uniform vec3 markStrengths;
-   uniform float highlight;
-   uniform float pulse;
-   uniform float pill;
-   uniform float cornerRadius;
-   uniform float borderWidth;
-   uniform float borderPixels;
    varying vec2 pageUv;
+   flat varying float opacity;
+   flat varying vec2 size;
+   flat varying float minimapOpacity;
+   flat varying float minimapRow;
+   flat varying vec3 panelColor;
+   flat varying float highlight;
+   flat varying vec3 accentColor;
+   flat varying float pulse;
+   flat varying float columnWidth;
+   flat varying float gutterWidth;
+   flat varying float characterWidth;
+   flat varying float rows;
+   flat varying float columns;
+   flat varying float lineCount;
+   flat varying float codeCharacters;
+   flat varying float pill;
+   flat varying float cornerRadius;
+   flat varying float borderWidth;
+   flat varying float borderPixels;
 
    float roundedBoxDistance(vec2 point, vec2 halfSize, float radius) {
      vec2 inner = abs(point) - halfSize + radius;
@@ -626,8 +661,10 @@
    }
 
    vec4 runAt(float line, float slot) {
-     vec2 texel = vec2(mod(line, 16.0) * 17.0 + slot, floor(line / 16.0));
-     return texture2D(minimap, (texel + 0.5) / minimapSize) * 255.0;
+     int row = int(line + 0.5);
+     ivec2 texel = ivec2((row % LINES_PER_TEXTURE_ROW) * SLOTS_PER_LINE + int(slot + 0.5),
+                         int(minimapRow + 0.5) + row / LINES_PER_TEXTURE_ROW);
+     return texelFetch(minimap, texel, 0) * 255.0;
    }
 
    // A changed line's box, its changed characters' deeper box, and the
@@ -669,7 +706,7 @@
      float header = (1.0 - pill) * (1.0 - smoothstep(padding + headerHeight - 0.2, padding + headerHeight + 0.2, fromTop));
      color = mix(color, accentColor, 0.34 * header);
 
-     if (hasMinimap > 0.5 && pill < 0.5 && minimapOpacity > 0.001) {
+     if (minimapRow > -0.5 && pill < 0.5 && minimapOpacity > 0.001) {
        vec2 codePoint = vec2(local.x + halfSize.x - padding, fromTop - padding - headerHeight);
        float stride = columnWidth + columnGap;
        float column = floor(codePoint.x / stride);

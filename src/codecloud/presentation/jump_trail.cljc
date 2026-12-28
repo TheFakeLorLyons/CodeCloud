@@ -1,25 +1,20 @@
 (ns codecloud.presentation.jump-trail
-  "The jumps from names to their definitions, and from the camera's view to
-  the files and folders the Views pane goes to, walked back and forward
-  like a browser's history. Each jump keeps the place it left, :from, and
-  the place it reached, :to. A new jump drops the jumps ahead of :at.")
+  "Jumps, walked back and forward like a browser's history. Each has the
+  place it left, :from, and reached, :to, and a place's :snapshot-id says
+  when it was. A new jump drops those ahead of :at.")
 
 (def initial
   {:jumps [] :at 0})
 
 (defn- same-place?
-  "Whether `to` is the place `from` left. A line's place keeps the camera's
-  view only to return to it, while a view left on a page is another place
-  than the page a go-to frames."
+  "Ignores the camera's view, unless the place is a view left on a page."
   [from to]
-  (let [place-identity (fn [place] (select-keys place (cond-> [:namespace-id :path :line :folder :camera]
+  (let [place-identity (fn [place] (select-keys place (cond-> [:snapshot-id :namespace-id :path :line :folder :camera]
                                                          (not (:line place)) (conj :view))))]
     (= (place-identity from) (place-identity to))))
 
 (defn jumped
-  "`trail` after a jump from place `from` to place `to`, the jumps
-  ahead dropped and the oldest let go once the trail is full. A jump to
-  the line it left joins nothing."
+  "A jump to the line it left isn't one."
   [{:keys [jumps at] :as trail} from to]
   (if (same-place? from to)
     trail
@@ -28,16 +23,11 @@
           trimmed (if (> (count kept) most-jumps) (subvec kept (- (count kept) most-jumps)) kept)]
       {:jumps trimmed :at (count trimmed)})))
 
-(defn back-place
-  "Where a step back goes, the place the last jump behind left, or nil."
-  [{:keys [jumps at]}]
+(defn back-place [{:keys [jumps at]}]
   (when (pos? at)
     (:from (nth jumps (dec at)))))
 
-(defn forward-place
-  "Where a step forward goes, the place the next jump ahead reached, or
-  nil."
-  [{:keys [jumps at]}]
+(defn forward-place [{:keys [jumps at]}]
   (when (< at (count jumps))
     (:to (nth jumps at))))
 

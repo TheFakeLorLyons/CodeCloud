@@ -1,5 +1,4 @@
 (ns codecloud.agents.mcp-test
-  "Checks how the hub classifies, routes, and answers MCP messages."
   (:require [clojure.test :refer [deftest is testing]]
             [codecloud.agents.mcp :as mcp]))
 

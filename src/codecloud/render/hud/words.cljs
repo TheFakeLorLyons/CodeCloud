@@ -4,24 +4,19 @@
             [codecloud.counting :as counting]))
 
 (defn points
-  "A complection score in words, to one decimal place."
+  "To one decimal place."
   [score]
   (let [rounded (/ (js/Math.round (* 10 (or score 0))) 10)]
     (str (.toLocaleString rounded "en-US") (if (= 1 rounded) " point" " points"))))
 
-(defn snapshot-caption
-  "What the shown snapshot is, the working tree or a commit's subject and
-  age."
-  [{:keys [snapshot commits]}]
+(defn snapshot-caption [{:keys [snapshot commits]}]
   (let [snapshot-id (:id snapshot)]
     (if (or (nil? snapshot-id) (= :working-tree snapshot-id))
       "Working tree"
       (let [commit (some #(when (= snapshot-id (:sha %)) %) commits)]
         (str (:subject commit) ", " (counting/ago (js/Date.now) (:time commit)))))))
 
-(defn capitalized
-  "`text` with its first letter in capitals and the rest as written."
-  [text]
+(defn capitalized [text]
   (if (string/blank? text)
     text
     (str (string/upper-case (subs text 0 1)) (subs text 1))))

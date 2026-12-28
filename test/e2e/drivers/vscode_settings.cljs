@@ -1,5 +1,4 @@
 (ns vscode-settings
-  "VS Code's settings reaching the open cloud, and the Ignored list."
   (:require ["fs" :as fs]
             [clojure.string :as string]
             [codecloud.e2e.check :as check :refer [check!]]
@@ -14,7 +13,7 @@
   (dom/attribute frame ".sky-button" "aria-label"))
 
 (defn- sky-region
-  "A stretch of bare sky near the canvas's left edge, below the toolbar."
+  "Bare sky near the left edge, below the toolbar."
   [frame]
   (p/let [{:keys [x y height]} (dom/box frame "canvas")]
     {:x (+ x 20) :y (+ y (* height 0.55)) :width 60 :height 60}))
@@ -27,8 +26,8 @@
     (check! "codecloud.sky changes the environment of the open cloud" (some? after) after)))
 
 (defn- simple-color
-  "Simple lightens the color it is given, so the check wants green to
-  lead, well away from the theme's color."
+  "Simple lightens its color, so the check wants green to lead, away from
+  the theme's."
   [editor frame]
   (p/let [_ (vscode/write-settings! editor {"codecloud.sky" "simple"})
           _ (wait/until #(p/let [label (sky-label frame)] (string/includes? (str label) "Simple")) 15000)
@@ -70,7 +69,7 @@
 (defn- ignored [frame]
   (p/let [_ (dom/click! frame ".views-button")
           _ (wait/until #(dom/visible? frame ".hud-views") 10000)
-          _ (dom/click! frame ".ignored-heading")
+          _ (dom/click! frame ".ignored-section .section-toggle")
           listed (wait/until #(p/let [found (dom/texts frame ".ignored-list li")]
                                 (when (some (fn [text] (string/includes? text "build")) found) found))
                              15000)]

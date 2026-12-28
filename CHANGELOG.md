@@ -1,5 +1,352 @@
 # Changelog
 
+## 0.4.7, pre-alpha
+
+### 0.4.7-10
+
+BUGFIXES:
+- A commit shows the first time you choose it. The cloud used to stay as it was
+  until you chose the same commit again, so playing the history never moved
+  and the arrow keys seemed dead.
+- Stepping quickly no longer falls behind. Each press used to start another
+  full read. Now one commit is read at a time, those passed over are skipped,
+  and the one likely next is read ahead.
+- A click between two ticks of the history bar shows the nearest commit, where
+  it used to do nothing.
+- The arrow keys, Space, and the cloud's other keys work after you tick a
+  checkbox in the Arrange or Views pane, where they used to do nothing until
+  you clicked the sky.
+- A commit that cannot be read leaves what shows, where it used to leave the
+  history waiting for good.
+- Opening a file in the editor from an earlier commit opens it as it was then,
+  read-only, where it used to open the file as it is now without saying so.
+- The first step into history no longer reads every file again where Git
+  checks files out with Windows line endings, as Git for Windows does by
+  default. For this repository that is 0.7 seconds, down from 7.
+- A commit being read while the cloud's settings change is read again with the
+  new ones.
+IMPROVEMENTS:
+- A click on the code of an earlier commit says that history is read-only.
+- The commit chosen pulses on the history bar while it is read.
+- A step through history takes about half the work it did. The cloud is sent
+  only what changed since the commit before, where it used to be sent every
+  page, and pages whose files are the same keep their shape.
+- Commits kept in memory share the pages they have in common.
+- Coloring pages by folder and by dependents is quicker.
+FEATURES:
+- Ctrl-click, or Cmd-click on macOS, on a name in an earlier commit flies to
+  its definition as it is now. Alt+Left returns to the commit. A definition
+  that moved is offered on the pages that may have it, and one that no page
+  shown has now shows where it was.
+- Ctrl+Shift+D, or Cmd+Shift+D on macOS, over a page of an earlier commit puts
+  the code now beside it, in the cloud and in the grid, and the arrow keys
+  change which commit is on the left.
+Impl details:
+- `:host/snapshot-patch` carries any snapshot as its difference from one the view holds, page by page and part by part. The host and the view each keep the last commit and the last working tree sent, as `:held-snapshots`.
+- `codecloud.io.commit-reads` reads commits one at a time for a viewer. The view names the next one as `:next-id` in `:view/select-snapshot`, and `:host/snapshot-unread` answers for one that could not be read.
+- Places on the jump trail have a `:snapshot-id`.
+- The first choice of a commit was lost because a promise ignores a bare keyword given as its step. `task/then` and `task/recover` now accept one.
+- `files/content-key` takes CRLF as LF, as Git does when it stores a file. A file that Git stores with CRLF has another key than its blob, so a commit reads that file once more.
+
+### 0.4.7-9
+
+IMPROVEMENTS:
+- The committed text under Ctrl+Shift comes up sooner on long files with many
+  changes.
+FEATURES:
+- Ctrl+Shift+D, or Cmd+Shift+D on macOS, over a changed page with the
+  **Changes** layer on keeps the last commit beside it until you press it
+  again. Each column of old code stands left of its column of new code, a line
+  on the same row in both, and gray marks the rows one side lacks. It works in
+  the cloud, on a page brought closer, and in the grid, and follows the file
+  as it changes.
+Impl details:
+- A page side by side is drawn once, as an ordinary page with twice the columns, and kept until either version changes. With none, a frame does no more than before.
+- The line diff numbers the lines of both versions once and compares numbers instead of text.
+
+### 0.4.7-8
+
+BUGFIXES:
+- Search opens above an open pane, where it used to open behind it, and its
+  count of matches has a background, so it reads over whatever is under it.
+- While the toolbars auto-hide, the toolbar's menus of environments and
+  windows open above an open pane, where they used to open behind it.
+FEATURES:
+- Every section of the Views pane but **Folders** closes from its heading, as
+  **Ignored** did, and one you close stays closed in every cloud.
+  **Everything** and the views you saved have a heading, **Saved views**.
+- **Flip the UI to the left**, a switch under **HUD appearance** in the Views
+  pane, beside the one for the dependency lines, puts the toolbar, search, and
+  the dock of panes on the left, and the cloud's name, the legend, and the
+  REPL on the right. Each side opens at its default places and sizes until you
+  change them, then keeps its own. The cloud stays where it is.
+Impl details:
+- `switches/views-sections` holds the sections that close, each a switch like any other.
+- The right side keeps the `dock` and `repl-geometry` it had, and the left has `left-dock` and `left-repl-geometry`, so a layout from an earlier version is still there.
+- Framing and the grid go by the part of the view beside the dock, on whichever side that is.
+
+### 0.4.7-7
+
+BUGFIXES:
+- Java pages color words such as `record`, `sealed`, `yield`, and `when` as
+  words of the language only where they are, so a variable named `record`
+  reads as a name. `@interface` declares a type, and names with accents or
+  dollar signs are read whole.
+- Ctrl-click on a Rust name imported from a module written inside a file goes
+  to that module's.
+- An agent asking for the uses of a member, as `Packet::widen`, is told of
+  those in files that never write the name in full, and a definition under an
+  attribute no longer counts its own line.
+IMPROVEMENTS:
+- Holding the inspect key over a name, and listing a definition's uses, no
+  longer slow down in files of thousands of lines.
+- A Clojure namespace that imports many Java classes finds them sooner.
+- C# has its color, cyan, for when it is read in depth.
+FEATURES:
+- Java is read in depth. A page lists its classes, interfaces, enums, records,
+  annotations, methods, constructors, fields, and tests, tells which are
+  private, and says what its file is for from the Javadoc of its first type.
+  Lines, counts, lists of uses, and Ctrl-click follow each name as the
+  compiler does: to the types around it, by imports, through the package, to
+  inherited members, and on through what a field holds or a method returns.
+- Java pages can be edited in the cloud, as those of every language read in
+  depth can.
+- Java has a color of its own on the Language layer, magenta.
+- The Backrooms example comes in Java, with records, sealed types, patterns,
+  and text blocks.
+Impl details:
+- `languages/java` reads tokens, and never needs a JDK or a language server. Held against `javac` over Gson, JavaPoet, and Spring PetClinic, it finds all 6,085 definitions, of which 41 fields go by the method of their name, 1,415 of 1,418 pairs of files where one uses the other, and 96 in 100 uses. Those missing are mostly fields being set, left out by design, and calls on values whose type only the compiler works out.
+- Reading Java costs less than Rust for each line, and after an edit the 214 files of Gson are linked again in 4 ms.
+- `languages/links.cljc` holds what the links of Rust and Java share, and `structure.cljc` the walk over brackets that began in Rust's reader.
+- `names/name-at` reads only the name under the pointer, and `names/names-on-lines` a page's names in one pass.
+- `:doc-rules` can say what may stand above a file's first comment, and that the comment on its first definition describes the file.
+- An import with `:own-names?` says where names lead within its own file, as members that a nested type inherits do.
+- Kotlin stands in for Java in the tests of languages read only as text.
+- `language-adapters` builds and runs the Java example where Java 21 or later has its compiler, `polyglot` holds a small Java program, and `harness-definitions` clicks a method in it that its class inherits.
+
+### 0.4.7-6
+
+IMPROVEMENTS:
+- The source is a tenth shorter and does what it did.
+FEATURES:
+- The lines between pages can be hidden, by a switch under **HUD appearance**
+  in the Views pane or with `L`. Every cloud remembers it. Pages stay where
+  they are, and a large cloud has less to draw.
+Impl details:
+- Docstrings are plain and short, 25,000 words where there were 69,000. A function whose name and arguments say enough has none.
+- A panel, a layer, or the analyzer keeps its state in one atom holding a map, about 130 atoms where there were 219. What can be worked out from another value is no longer kept.
+- The on/off preferences are one table in `codecloud.presentation.switches`, and one event, `[:toggle switch]`, flips any of them.
+- Functions, arities, and fields that nothing used are gone, 110 functions used only in their own file are private, and helpers that several files wrote out live in one.
+
+### 0.4.7-5
+
+IMPROVEMENTS:
+- A folder shows about a fifth sooner, and reading it takes less memory. The
+  crates of clap took 8.5 seconds where they took 11.
+- A shell script is tied to the files it runs with `ash`, `luajit`, and
+  `kotlin` too, and to those of any language added later.
+- Adding a language takes one folder and a line in each of two lists, and
+  `src/codecloud/languages/README.md` shows how, with a small language
+  written out whole.
+Impl details:
+- The threads that read files run a script compiled with `:advanced`, 1.0 MB where it was 3.0. It gives the same facts, byte for byte, for 2,260 files. The rest of the extension is compiled as before.
+- `languages/<language>/look.cljc` holds how a language's files are known and how its pages look, `read.cljc` its reader and its adapter, `resolve.cljc` where its imports lead, `link.cljc` the one step its files take together, and `names.cljc` how it writes names. The view still loads the looks alone.
+- An adapter is a map of `:read`, `:link`, `:manifests`, `:index`, and `:resolvers`. `codecloud.model.resolution` no longer knows any language's rules of import, and what a language's resolvers need of the whole cloud is worked out only when one of its imports asks.
+- The colors of the Language layer, indentation, the advice on import loops, theme scopes, VS Code's ids, and the grammars of tree-sitter are read from the looks, where nine files each had a table of languages.
+- The extensions that VS Code's menus list in `package.json` are held against the catalog by a test.
+
+### 0.4.7-4
+
+BUGFIXES:
+- Rust pages color comments within comments, raw, byte, and C strings,
+  characters such as `'"'` beside lifetimes, and numbers beside dots, as
+  `0..10`, as Rust reads them. A quote or a bracket in one of them could
+  color the code after it as text.
+- An HTML page with an attribute that has no value, as in `<a rel>`, is read,
+  where it had shown that it could not be analyzed.
+- A name that an R test assigns inside its block stays there whatever the
+  function that tests is called, as `tar_test`, where only `test_that`'s had.
+IMPROVEMENTS:
+- A new Rust file indents by four spaces.
+- An R pipeline of the targets package is drawn with the scripts that its
+  `tar_source()` loads.
+FEATURES:
+- Rust is read in depth. A page lists its functions, methods, structs, enums,
+  unions, traits, type aliases, constants, statics, macros, and tests, tells
+  which are private, and says what its file is for from its `//!` comment.
+  Lines, counts, lists of uses, and Ctrl-click follow `mod`, `use`, and the
+  paths written in the code, such as `crate::level::draw()`, as the compiler
+  does: through modules in files, folders, and braces, names passed on by
+  `pub use` or a `*`, `#[path]`, macros, type aliases, and the crates of a
+  workspace with the names their `Cargo.toml` gives them. A module with a
+  file for each platform leads to all of them.
+- Rust has a color of its own on the Language layer, a rust brown.
+- The Backrooms example comes in Rust, as a library with two programs and
+  tests.
+Impl details:
+- `languages.rust` reads statements from tokens, and never needs `cargo` or a language server. Held against the `syn` parser over the 1,123 files of 14 published crates, all 21,716 definitions agree in name, kind, lines, and visibility, but for 14 methods on types without a name, such as `[T]`, which go by their trait. It lists about 950 more, inside macro calls that `syn` cannot look into.
+- `languages.rust-modules` builds each crate's tree of modules and follows paths through it. Of the 9,120 uses rust-analyzer finds in ripgrep it finds 9,098, of 13,419 in clap 13,227, and of 4,800 in serde 4,702. The rest are mostly reached through a trait or a type parameter, or are locals that rust-analyzer lists under the name of a definition. It counts more besides, within macros such as `assert_eq!` and in code that a crate's default features leave out.
+- A Rust file that no `mod` declares belongs to the module of its folder, unless Cargo builds it as a program or a test. `automod::dir!` declares files that way.
+- Held against R 4.3.3 over ten CRAN packages, R's reader agrees on all 12,797 top-level forms, and on 5,823 of the 5,826 uses between files that `codetools` finds.
+- An adapter's `with-modules` turns written paths into imports whose resolver, `:known-file`, takes the file as given.
+- After an edit within a function, only that file's paths are followed again. For the 502 files of tokio that takes 2 ms in Node where following every path takes about 500, as a changed name, `use`, `mod`, or `impl` still does.
+- Rust costs 31 to 33 ms per 1,000 lines on the JVM, where Clojure costs 29 on the same machine, and slightly less than Clojure in the extension.
+- `Cargo.toml` is read as a manifest, for the names of its package, library, and renamed dependencies, and for its edition.
+- Words such as `await` weigh as concurrency after a dot too, as in `read().await`.
+- `language-adapters` builds and runs the example where Rust 1.66 or later is installed.
+- The `polyglot` fixture holds a small crate, and `harness-definitions` clicks a method in it that its library only passes on.
+
+### 0.4.7-3
+
+BUGFIXES:
+- R pages color raw strings, such as `r"(C:\dir)"`, names with accents, and
+  members named by reserved words as R reads them. A raw string holding a
+  quote or a bracket colored the code after it as text.
+- Ctrl-click follows a name written without a letter, such as R's `%||%` or
+  a Clojure function named `<+>`, as its preview already did.
+FEATURES:
+- R is read in depth. A page lists its functions, values, and operators, its
+  S4 generics and methods, and its S4, R6, S7, ggproto, and reference
+  classes with their members, and counts the uses of all but members, as in
+  Python and JavaScript. Lines, counts, and Ctrl-click follow `source`, a
+  folder of scripts listed and sourced, `library` of a package in the cloud,
+  and `pkg::name`. The files of a package see one another's names, its tests
+  see those and what their helper files define, and a Shiny app sees the
+  scripts of its `R` folder, all without a word in the code to say so, as in
+  R.
+- R has a color of its own on the Language layer, a steel blue.
+- The Backrooms example comes in R, as a package with two scripts and tests.
+Impl details:
+- `languages.r` reads statements by R's own rule, that a line's end ends one unless a bracket, an operator, or a header leaves it open. Held against R 4.3's parser over 1,300 files of eight open source projects, all 714,516 tokens agree, the last line of all 3,042 functions does, and the names files define at the top level do in all but seven files, which define operators such as `$<-`, or assign in a block R only quotes. Of the 19,843 names those functions take from outside, by `codetools`, it misses one and adds 135.
+- Files share names through scopes. An adapter's `with-scopes` gives each file's facts `:shares-in` and `:sees`, and `resolution/with-shared-uses` adds a requirement of kind `:shared` for each file whose names it uses, past those an import brings. In seven R projects it finds every use of another file's function that `codetools` does, but for `:=`, an operator. Nothing in it is R's own, and Java's packages and C#'s namespaces can use it.
+- An adapter may give `read-structured` its own `:joined-tokens` and `:chains-in`, for a lexer that reads operators whole and names that hold dots. `names/member-parts` and `member-named?` say how a language's members join to their owners.
+- `DESCRIPTION` is read as a manifest, for the package's name.
+- `names-in` hands each language's reader the tokens before and after one, where a reader searched the whole line for each. A style sheet with a line of 36,000 characters reads in 1 second where it took 15.
+- R costs 24 to 58 ms per 1,000 lines on the JVM, by how dense they are, where Clojure costs 60, and as much as Clojure in the extension.
+- `language-adapters` runs the example where R 4.1 or later is installed.
+- The `polyglot` fixture holds a small R package, and `harness-definitions` clicks its `%||%`. The job's C++ click passed without a jump, since it clicked text too small to click into and `Board.cpp` was in view anyway. It lifts the page first now, and reads where the jump led from the jump trail.
+
+### 0.4.7-2
+
+BUGFIXES:
+- Ctrl-click finds a name through the file's own imports in every language,
+  then asks VS Code, and goes by the name alone only when neither knows it.
+  Outside Clojure it went by the name alone, so a name could lead to a
+  definition of the same name in a file never imported, or in another
+  language. The preview under Ctrl looks in the same order.
+- VS Code's language extensions answer on every page of code. A language
+  CodeCloud reads with an adapter of its own, such as Clojure or Python, was
+  never asked about, so it had no jumps into libraries or to locals, no
+  hovers, and no lists of uses on Ctrl+Shift-click.
+- A name defined inside an archive, such as `clojure.core/map` in its jar,
+  opens in VS Code's editor.
+- JavaScript and TypeScript files no longer lose the definitions below some
+  lines. A closing tag, an apostrophe, a web address, or a slash in the text
+  of a JSX element, and a regular expression with a slash between square
+  brackets, could swallow the brackets after them. A template string that
+  holds another, or a backtick among the words between tags, no longer does
+  so either, and the code within `${ }` reads and colors as code.
+- Shell pages keep the functions around a `case`, whose `)` ended them, and
+  around arithmetic, nested `${ }`, `$'...'`, and words such as `while` among
+  a command's arguments.
+- C and C++ code that `#if 0` leaves out, or the `#else` of an `#if 1`, no
+  longer counts as includes, definitions, or uses.
+- A C or C++ header in another folder than its source finds it though other
+  files share their name, by the folders the two have in common. One other
+  `util.h` or `util.c` anywhere in the cloud left them apart, so a jump had
+  to go through VS Code or a menu, and uses did not count toward the source.
+IMPROVEMENTS:
+- A large cloud draws faster. Its pages are drawn together, far to near,
+  where each was a draw call of its own, and what each frame works out about
+  pages, labels, dependency lines, and folder clouds costs a third less. A
+  cloud of 600 pages seen from afar takes 3 draw calls where it took 602.
+- Minimaps come with the cloud. The analysis works them out as it reads each
+  file, so the view neither asks for the text of a page seen from afar nor
+  reads it again. Pages being edited, showing changes, or in a language VS
+  Code colors work theirs out from their text, as before.
+- Code is read two to three times as fast in Clojure, Python, JavaScript,
+  TypeScript, and C, and 1.3 to 2 times in the rest, both when a cloud is
+  analyzed and when its pages are colored.
+- What the analysis threads find, and every message between VS Code and the
+  cloud, travels in a lighter form. The view reads this repository's cloud in
+  43 ms where it took 1.5 seconds.
+- A jump follows a name through scripts that only pass it on, as an index
+  that re-exports a folder does, and a default import finds what the script
+  calls its default.
+- A jump that goes by the name alone looks only on the page and those it
+  imports. A name defined only on other pages opens a menu that offers them,
+  where it flew to the first.
+FEATURES:
+- Every language read in depth lists what its files define far more fully.
+  JavaScript and TypeScript gain default and CommonJS exports, every name a
+  declaration binds, and class fields that hold functions; Python every name a
+  module or class assigns; shell scripts their variables; style sheets their
+  custom properties, animations, classes, ids, and Sass and Less names; HTML
+  its ids and what the scripts and styles inside it define.
+- Ctrl-click, the preview under Ctrl, and the list of uses work on the names
+  style sheets, HTML, and shell scripts write, as one class among several in
+  `class="cell map"`, or `${SEED}` within a string.
+- Pages of every language read in depth say what their file is for, as
+  Clojure pages do, from a docstring, the comment at the top, or an HTML
+  page's description.
+Impl details:
+- `render.page-bodies` draws every page's glass as instances of one square. A page's look is 28 numbers in an array of its own, which `draw-bodies!` copies, sorted far to near, into a run's buffer. A run ends at a page with text or marks over it, at a change of layer, as a grid cell's page has, and at the depth of each window. Page meshes stay, unseen, for the pointer to meet.
+- `render.minimap` keeps every minimap in one texture of 1,904 texels a row, 112 rows of code to each, sending only the rows that changed. `presentation.table-rows` hands stretches of it out and joins them again. It grows to the tallest texture the graphics card takes; when that is full, pages off screen give theirs up.
+- `languages.runs` works out a file's `:minimap-rows` in `analyze-file`, one character to a number. The first analysis of a cloud takes about half a second longer for it.
+- `pages/settled?` tells the pages with nothing to build or fade, most of a cloud's at most frames, which skip `built-page`. `pages/placing` grows only when a page moves or fades in or out, so folder clouds are not written again as the camera turns.
+- `codecloud.packed` writes messages as JSON with each keyword and each map's keys written once. `protocol-version` is 2. On the JVM they stay EDN.
+- `languages.lexer` tries a lexicon's patterns as one regular expression and keeps its state between tokens in locals. Over 46,888 files, 7.1 million lines, it gives the same tokens as before.
+- `facts` gains `:doc`, `:default-name`, and `:minimap-rows`, and `language-adapters` records each page's doc in its goldens. Classes and ids of a style sheet are left out of a page's count of definitions.
+- `harness-frames` checks that at most 40 calls draw a cloud of 600 pages, and that the view highlights no file whose minimap the host worked out. Drawn in software, a frame of this repository's cloud took 58 ms of script while turning, where it took 87 before pages, labels, lines, and folder clouds were lightened.
+- `graph/names-imported` keeps, for each page outside Clojure, `:imported-names`, from each name an import binds to its page and the name there, and `:imported-pages`, those that bring in all their names. An adapter marks such an import `:brings-all?`, as an `#include`, a C++ module import, a shell `source`, and a CSS `@import` do; a star import is one by its bind. `definitions/exact-choices` reads them.
+- `inspection/written-name` reads the name under the pointer with what it is reached through, as `level.draw` or `Board::read`. A name reached through anything else, such as a call, keeps a leading joiner, so `.draw` is never taken for the page's own `draw`.
+- `:jump-to-name` and `:preview-name` carry the name's place in its file and take the place of `:jump-through-editor`, `:editor-hover`, and `:end-editor-hover`. `editor-features/asked-about-name` asks for a definition, a hover, or uses, and never about a file type or an earlier commit. A preview's answer is dropped once the pointer has left the name.
+- `:most-milliseconds` in a question bounds the host's answer, through `task/within`. A location in no file on disk carries its `:uri`, which `:view/open-location` opens.
+- In a lexicon, a span may say what it `:fits?` on its line, that it `:must-close?` there, and the `:shelter` within which its close is an ordinary character. Compared over the 9,371 scripts in `node_modules`, 94 read differently: 21 gain 493 definitions, such as 345 in Playwright's test runner, and the names dropped were locals that had passed for definitions.
+- The harness answers about names in Java, Python, and the languages its bundle declares, where it answered in all. The `features` fixture gains two Python pages, and `harness-asking` jumps from one through an import and through a value.
+
+### 0.4.7
+
+BUGFIXES:
+- A cloud of hundreds of pages no longer lags while its pages fill in, or
+  while many of them are close enough to read. Every frame highlighted the
+  code of every page still waiting for its minimap, and of every readable
+  page once more than 48 showed, over and over. Each page's code is now
+  highlighted once, a few pages a frame, as the frame's time allows.
+- Claude Code started from CodeCloud connects to the agent hub. It connected
+  only where the hub was registered with Claude Code for that very folder,
+  with the token it holds now, so a Claude Code started in the cloud's
+  folder, after the token was replaced, or by a person who never registered
+  the hub, did not connect, and there was nothing to follow. The start now
+  gives Claude Code the hub, and the cloud follows it once it connects.
+- **Claude Code** in the + menu, **Claude Code here** in Connect an Agent, and
+  **CodeCloud: Start Claude Code in a Shell Tab** show the shell tab where
+  Claude Code is at work, or on its way to connect, instead of opening
+  another shell with another Claude Code, and follow it. A Claude Code
+  connected from outside the cloud is followed, with a notice, and no shell
+  opens. The + menu closes whichever way the click goes.
+- Claude Code started through a command path with spaces, such as
+  `C:\Program Files\nodejs\claude.cmd`, is followed once it connects. Its
+  words hid the program from the cloud, so no start was reported.
+FEATURES:
+- **Most changes** in the Arrange pane places pages by how many uncommitted
+  changes they hold, the most first. Each edited spot counts once,
+  whether code was added, updated, removed, or replaced there, and pages
+  with equally many go by the lines changed. A page's details say its place
+  and its count.
+Impl details:
+- `pages/apply-page!` highlights a source only when its page needs rows and the frame has time, inside `page-text/building`, so highlighting counts against `:build-budget`. It ran before the budget was asked, for every page with a source, and the cache behind it holds 48, so more pages than that pushed each other out at every frame. `rows-current?` answers from the rows a page already holds, by the `:highlighting-key` they were made from. A page whose text the frame had no time to look at is marked `:text-behind?` and asks for another frame, so an edit never waits for the pointer to move.
+- The new `harness-frames` job opens a generated cloud of 600 pages, turns it, and moves in until its pages can be read, checking that each file was highlighted once. It counts files, through the harness's `codecloudHighlighted`, and times nothing, so a busy machine cannot fail it. Without the fix it counts 849 to 3,110 highlightings of the 600 files.
+- `line-changes/change-counts` takes the place of `changed-line-count` and gives a file's `:changes`, the hunks of its diff, beside its `:changed-lines`; both reach a page's metrics summed over its files. An arrangement may name a `:tie-breaker`, and `arrangement/ranked-ids` takes the arrangement's key in place of its metric. `harness-panes` picks Most changes over the harness's demo changes and checks the order on screen.
+- `codecloud.agents.launch/agent-command` builds the command that starts Claude Code, quoting for PowerShell, the command interpreter, and POSIX shells, and ending in `--mcp-config` naming a file that `hub-config` describes. `codecloud.vscode.agents/claude-code-command!` writes that file, `claude-code-hub.json`, afresh at each start into the workspace's storage folder, or the extension's when no workspace is open, through `codecloud.io.files/write-private-text`, which sets its mode to the owner's alone, and removes it when the hub stops. Without a serving hub or a folder to write, Claude Code starts as before. Run against Claude Code 2.1.352, `--mcp-config` connects in a folder where the hub was never registered, and outranks a registration with a stale token, which fails with HTTP 401. That version keeps local registrations by exact folder, so one made for the first workspace folder does not reach a shell that starts in another folder, as a cloud's can, and hides header values in `claude mcp get`.
+- `:host/agent-launched` carries `:tab`, the shell tab whose shell ran the command. The presence keeps `:tab-agents`, the agent each tab started, set when the agent that was awaited connects, and `presence-state/at-work` tells which Claude Code is at work or on its way. `codecloud.presentation.agents/start-claude-code` handles `:start-agent` and `:host/start-agent` in place of `repl-state`, and `repl-state/show-tab` shows a tab in the pane, or leaves a tab pinned in the grid to its cell. A launch that the host starts by name is reported by name.
+- The stand-in for Claude Code in the e2e suite reads `--mcp-config` as Claude Code does. `vscode-shells` starts Claude Code with no registration, where it registered the hub first, which hid the fault, and checks the hub was never registered. `harness-repl` clicks Claude Code while it starts and again once it connected, a check that fails without the change.
+- `harness-repl`, `harness-definitions`, `harness-asking`, and `harness-editing` no longer fail on a busy machine. Their helper waited for the camera to fly to the page searched for, but search lifts the page to the camera, so it gave up after three seconds and pointed at a page still on its way, too small to take a click. `harness/lift-page!` takes the place of `fly-to!` and waits until the page rests with its code readable, which the harness's `codecloudReadyToPointInto` tells.
+- Unit tests cover the command in each shell, the hub's configuration, the file's mode, which tab started which agent, and the click in each state: nothing at work, starting, connected, gone, overdue, pinned, and from outside the cloud.
+- `package-lock.json` moves the development packages under vsce and wavescope's MCP SDK past three advisories: `@azure/msal-node` to 7.2.5 and `@azure/identity` to 4.14.1 (high), and `cross-spawn` to 7.1.2 (critical, on Windows), with `semver` 7.8.6. None of them reaches the `.vsix`. vsce's `minimatch` keeps two moderate advisories until a vsce after 4.1.1 is released.
+- Code nothing used is gone: `cloud-tools/presence-request`, `line-marks/views`, `placement/order` with the `:order` a ranked wall's layout request carried for it, `sessions/shown-in-grid?`, `terminal-view/focused?`, and the `:close-windows-menu` handler. So is code only tests called: `runner/run-question!`, `presence-state/place-location`, `source/line-count`, `mcp-stdio/list-tools!` and `running?`, and `c-family/grammar-text`, whose tests now see the grammar's text where analysis hands it to the parser. `ui-state/handle-all` moves to the test namespace `codecloud.presentation.event-runs`, and `config/source-path?` to `codecloud.fixtures`.
+- Two tables nothing read now do the checking: `protocol/message` refuses a `:view/ask` whose `:intent` `protocol/intents` does not list, and `facts/contract` is the ordered list of facts that `facts/problems` checks, each with what it holds, whether an adapter may leave it out, and its test.
+
 ## 0.4.6, pre-alpha
 
 ### 0.4.6

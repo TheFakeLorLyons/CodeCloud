@@ -1,0 +1,11 @@
+Package: backrooms
+Title: Levels of the Backrooms, Drawn from a Seed
+Version: 0.1.0
+Description: Generates the Backrooms as text, the same level for the same
+    seed as every other example, and plays an escape from one.
+License: MIT
+Encoding: UTF-8
+Depends: R (>= 4.1)
+Imports: methods, stats, utils
+Suggests: testthat (>= 3.0.0)
+Config/testthat/edition: 3

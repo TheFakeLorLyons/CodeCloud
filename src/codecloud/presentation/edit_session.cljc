@@ -1,7 +1,6 @@
 (ns codecloud.presentation.edit-session
-  "Editing a page's file from the cloud, from beginning an edit to its
-  end, with each change sent to the host, formatting, find and replace,
-  and the inline results an edit to their line drops."
+  "Editing a page's file: the caret, changes sent to the host, formatting,
+  find and replace."
   (:require [clojure.string :as string]
             [codecloud.languages.catalog :as catalog]
             [codecloud.model.source :as source]
@@ -18,8 +17,7 @@
   (update state :inline-results #(into {} (remove (fn [[[result-path] _result]] (= path result-path))) %)))
 
 (defn results-still-matching
-  "The state keeping the inline results on the file at `path` only where
-  their line still reads as it did, now that the file holds `lines`."
+  "Drops inline results whose line has changed."
   [state path lines]
   (update state :inline-results
           #(into {}
@@ -33,17 +31,12 @@
 
 ;; The edit
 
-(defn editable?
-  "True while the working tree shows and the file at `path` on page `node`
-  is of a kind the cloud edits."
-  [state node path]
+(defn editable? [state node path]
   (and (= :working-tree (get-in state [:snapshot :id]))
        (catalog/editable? (page/file-language node path))))
 
 (defn- comment-marker
-  "What comments out a line of the file at `path` in `language-id`, or nil
-  for files whose comments only enclose text, as HTML's and plain CSS's
-  do."
+  "nil when comments only enclose text, as in HTML and plain CSS."
   [path language-id]
   (when-not (= "css" (source/file-extension path))
     (:line-comment (catalog/language language-id))))
@@ -63,17 +56,20 @@
 (defn- with-dirty [state path dirty?]
   (update state :dirty-paths (if dirty? conj disj) path))
 
-(defn begin-editing
-  "Puts the caret at `position` in the file at `path` on a page, opening a
-  buffer for it, or explains why the file cannot be edited."
-  [state {:keys [namespace-id path position select columns rows]}]
+(defn- refuse-in-history
+  "Says why once, however often the code is clicked."
+  [state]
+  (let [notice "History is read-only. Return to Now to edit."]
+    (unchanged (cond-> state (not= notice (peek (:notices state))) (with-notice notice)))))
+
+(defn begin-editing [state {:keys [namespace-id path position select columns rows]}]
   (let [node (get-in state [:snapshot :namespaces namespace-id])
         language (page/file-language node path)
         existing (get-in state [:buffers path])
         source-file (some #(when (= path (:path %)) %) (shown/source-of state namespace-id))]
     (cond
       (not= :working-tree (get-in state [:snapshot :id]))
-      (unchanged (with-notice state "History is read-only. Return to Now to edit."))
+      (refuse-in-history state)
 
       (not (catalog/editable? language))
       (unchanged (with-notice state (str (:label (catalog/language language)) " is read-only until CodeCloud reads it.")))
@@ -97,8 +93,7 @@
                        (repl-state/follow-page namespace-id)))))))
 
 (defn- edited
-  "The state after `edit` changed the buffer being edited. A change to
-  the text goes to the host and clears the file's inline results."
+  "A change to the text goes to the host and clears the file's inline results."
   [state edit]
   (let [path (get-in state [:editing :path])
         before (get-in state [:buffers path])
@@ -114,9 +109,7 @@
                  (send-effect :view/edit (assoc change :path path :revision revision :epoch (:epoch before)))))
       (unchanged (assoc-in state [:buffers path] after)))))
 
-(defn- edit
-  "Applies an editing `command` to the buffer being edited."
-  [state command & arguments]
+(defn- edit [state command & arguments]
   (let [{:keys [path rows]} (:editing state)
         {:keys [language unit]} (get-in state [:buffers path])
         options {:language language :tab-size page/tab-size :page-lines (max 1 (or rows 1))}
@@ -153,8 +146,8 @@
                           (update-in [:buffers path] assoc :acked revision :acked-key content-key))))
 
 (defn- take-document
-  "Keeps the epoch even with no buffer open for `path`, since the host
-  drops edits built on an older one."
+  "Keeps the epoch even without a buffer, since the host drops edits built
+  on an older one."
   [state {:keys [path text content-key epoch dirty?]}]
   (shown/settle-buffers
    (cond-> (-> state
@@ -169,9 +162,7 @@
                                                :acked-key content-key))))))
 
 (defn- request-format
-  "Asks the host to format the file being edited with the editor's
-  formatter, the top-level forms at the caret for :form and the whole
-  file for :file."
+  "`scope` is :form for the forms at the caret, or :file."
   [state scope]
   (let [path (get-in state [:editing :path])
         {:keys [lines language revision epoch] :as buffer} (get-in state [:buffers path])]
@@ -183,9 +174,7 @@
       (unchanged state))))
 
 (defn- tab
-  "Formats the top-level form at the caret of code written as lists when
-  Tab is pressed while editing, as Calva does in Clojure, and otherwise
-  indents the selected lines, or the caret's."
+  "Formats the form in Lisps, as Calva does, and indents elsewhere."
   [state]
   (let [{:keys [language] :as buffer} (get-in state [:buffers (get-in state [:editing :path])])]
     (if (and buffer (:lisp? (catalog/language language)) (not (editing-state/selected? buffer)))
@@ -193,9 +182,7 @@
       (edit state :indent))))
 
 (defn- take-formatted
-  "The state after the host formatted the text of `path`, the buffer
-  taking the formatted text as one change undo takes back, unless it
-  changed after the text was sent."
+  "One change to undo. Ignored when the text changed since it was sent."
   [state {:keys [path revision epoch text]}]
   (let [buffer (get-in state [:buffers path])]
     (if (and buffer text (= path (get-in state [:editing :path]))
@@ -214,27 +201,19 @@
   (let [{:keys [lines language]} (edited-buffer state)]
     (find-state/matches lines (:find state) language)))
 
-(defn- reveal-caret
-  "An effect bringing the caret of the file being edited into view."
-  [state]
+(defn- reveal-caret [state]
   (let [{:keys [namespace-id path]} (:editing state)
         [line column] (:caret (edited-buffer state))]
     [:reveal-line {:namespace-id namespace-id :path path :line (inc line) :column column}]))
 
-(defn- selecting
-  "The outcome of selecting `match` in the file being edited and bringing
-  it into view, after `effects`, or of `state` and `effects` as they are
-  without a match."
-  [state match & effects]
+(defn- selecting [state match & effects]
   (if-let [{:keys [from to]} match]
     (let [selected (update-in state [:buffers (get-in state [:editing :path])] editing-state/select-range from to)]
       (apply changed selected (concat effects [(reveal-caret selected)])))
     (apply changed state effects)))
 
 (defn- seed
-  "What a find opening over `buffer` searches for, as {:text :from}, the
-  search beginning at :from: the selected text on one line from where it
-  begins, or the word at the caret from where the word begins, or nil."
+  "{:text :from} to search for: the selection, or the word at the caret."
   [{:keys [lines language] :as buffer}]
   (let [[[start-line start-column :as start] [end-line end-column]] (editing-state/ordered buffer)
         line-text (nth lines start-line)]
@@ -250,11 +229,7 @@
         (when (and (seq word) (editing-state/word-character? (subs word 0 1) language))
           {:text word :from word-start})))))
 
-(defn- open-find
-  "Opens the find over the edited file, seeded with the selection or the
-  word at the caret, selecting the next match; an open find keeps its query.
-  With no file edited, a notice says how to begin."
-  [state {:keys [replace?]}]
+(defn- open-find [state {:keys [replace?]}]
   (if-let [buffer (edited-buffer state)]
     (let [{:keys [open?] :as find-session} (:find state)
           keeps-query? (and open? (find-state/current-index (found-matches state) buffer))
@@ -264,29 +239,24 @@
           focus (if (and replace? (seq (get-in opened [:find :query]))) :replacement :query)
           start (or from (first (editing-state/ordered buffer)))]
       (selecting opened (find-state/following (found-matches opened) start) [:focus-find focus]))
-    (unchanged (with-notice state "Click into a page's code to find in its file."))))
+    (if (shown/history? state)
+      (refuse-in-history state)
+      (unchanged (with-notice state "Click into a page's code to find in its file.")))))
 
-(defn- refound
-  "The outcome of changing the find with `change`, the selection moving
-  to the first match from where it begins, as the query grows letter by
-  letter."
-  [state change]
+(defn- refound [state change]
   (let [changed-find (update state :find change)]
     (if-let [buffer (edited-buffer changed-find)]
       (let [[start] (editing-state/ordered buffer)]
         (selecting changed-find (find-state/following (found-matches changed-find) start)))
       (unchanged changed-find))))
 
-(defn- find-step
-  "Selects the next or previous match, `direction` :next or :previous."
-  [state direction]
+(defn- find-step [state direction]
   (if-let [buffer (edited-buffer state)]
     (selecting state (find-state/stepped (found-matches state) buffer direction))
     (unchanged state)))
 
 (defn- replace-match
-  "Replaces the current match and selects the next, or with no match
-  selected, selects the next match first, as an editor's replace does."
+  "With no match selected, selects the next one first, as editors do."
   [state]
   (let [found (found-matches state)
         buffer (edited-buffer state)
@@ -296,19 +266,13 @@
         (apply selecting replaced (find-state/following (found-matches replaced) (:caret (edited-buffer replaced))) effects))
       (find-step state :next))))
 
-(defn- replace-all
-  "Replaces every match in the file being edited as one change, which
-  undo takes back whole."
-  [state]
+(defn- replace-all [state]
   (let [found (found-matches state)]
     (if (and (edited-buffer state) (seq found))
       (edited state #(find-state/replaced-all % (:find state) found))
       (unchanged state))))
 
-(defn close-find
-  "The outcome of closing the find, the keyboard going back to the page
-  being edited."
-  [state]
+(defn close-find [state]
   (changed (assoc-in state [:find :open?] false) [:focus-editor]))
 
 ;; Handlers
@@ -334,10 +298,10 @@
    :edit edit
    :tab tab
    :format-code request-format
-   ;; The first key of a chord, such as Ctrl+Alt+C, waiting for its second.
+   ;; The first key of a chord such as Ctrl+Alt+C.
    :chord (fn [state first-key] (unchanged (assoc state :chord first-key)))
-   ;; Escape closes the find, then takes away inline results and notices,
-   ;; before it stops editing.
+   ;; Escape closes the find, then clears results and notices, then stops
+   ;; editing.
    :end-editing (fn [state]
                   (if (get-in state [:find :open?])
                     (close-find state)
@@ -347,7 +311,7 @@
                   (changed state (send-effect :view/save {:path path}))
                   (unchanged state)))})
 
-(def handlers (merge editing-handlers find-handlers))
+(def handlers (merge editing-handlers find-handlers {:refuse-in-history refuse-in-history}))
 
 (def message-handlers
   {:host/edited (quietly acknowledge-edit)

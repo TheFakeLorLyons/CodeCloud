@@ -1,22 +1,20 @@
 (ns codecloud.agents.cloud-tools.common
-  "Helpers the cloud's tools share, for their wording, their arguments,
-  paths within the cloud's folder, and finding pages and definitions."
+  "What the cloud's tools share: wording, arguments, paths, and finding
+  pages and definitions."
   (:require [clojure.string :as string]
             [codecloud.counting :refer [counted]]
             [codecloud.languages.catalog :as catalog]
-            [codecloud.model.source :as source]
+            [codecloud.model.source :as source :refer [forward-slashes]]
             [codecloud.presentation.page :as page]))
 
 ;; The tools as agents see them
 
 (def read-only
-  "Annotations telling clients a tool only reads, so they may run it
-  without asking first."
+  "Tells clients they may run a tool without asking."
   {"readOnlyHint" true "openWorldHint" false})
 
 (def marking
-  "Annotations telling clients a tool changes only what the cloud shows
-  the person."
+  "For tools that only change what the cloud shows."
   {"readOnlyHint" false "destructiveHint" false "idempotentHint" false "openWorldHint" false})
 
 (def page-property
@@ -26,7 +24,7 @@
 ;; Wording
 
 (defn hundredths
-  "`value` written with two decimal places, the same on every platform."
+  "The same text on every platform."
   [value]
   (let [scaled (Math/round (* 100.0 (double value)))]
     (str (quot scaled 100) "." (when (< (rem scaled 100) 10) "0") (rem scaled 100))))
@@ -37,8 +35,7 @@
     (str "lines " line "-" end-line)))
 
 (defn some-of
-  "The first `most-listed` of `items` joined by commas, saying how many
-  more there are."
+  "The first `most-listed`, and how many more there are."
   [items most-listed]
   (let [total (count items)]
     (str (string/join ", " (take most-listed items))
@@ -65,17 +62,12 @@
 
 ;; Paths
 
-(defn forward-slashes [path-text]
-  (string/replace path-text "\\" "/"))
-
 (def absolute-start
-  "The start of an absolute path with forward slashes, which is a slash or
-  a Windows drive."
+  "A slash, or a Windows drive."
   #"^(?:/|[A-Za-z]:/)")
 
-(defn normalized-path
-  "`path-text` with . and .. steps followed, or nil when it climbs above
-  where it starts."
+(defn- normalized-path
+  "Follows . and .., or nil when it climbs out."
   [path-text]
   (let [start (re-find absolute-start path-text)
         steps (reduce (fn [kept step]
@@ -88,20 +80,17 @@
     (when steps (str start (string/join "/" steps)))))
 
 (defn within-folder
-  "`absolute-path` relative to the folder `folder`, or nil when it lies
-  outside. A folder on a Windows drive compares without letter case."
+  "Relative to `folder`, or nil outside it."
   [folder absolute-path]
   (let [folder (string/replace folder #"/+$" "")
         fold (if (re-find #"^[A-Za-z]:/" folder) string/lower-case identity)]
     (cond
       (= (fold folder) (fold absolute-path)) ""
-      (string/starts-with? (fold absolute-path) (fold (str folder "/"))) (subs absolute-path (inc (count folder)))
-      :else nil)))
+      (string/starts-with? (fold absolute-path) (fold (str folder "/"))) (subs absolute-path (inc (count folder))))))
 
 (defn cloud-paths
-  "The paths relative to the cloud's folder that `given` may mean. An
-  absolute path within the folder means one, and a relative path means
-  itself as written and the same path within each workspace folder."
+  "The relative paths `given` may mean: as written, and within each
+  workspace folder."
   [{:keys [root workspace-roots]} given]
   (let [root (forward-slashes (or root ""))
         given (forward-slashes given)]
@@ -113,8 +102,7 @@
                                                 (within-folder root)))))))))
 
 (defn file-index
-  "Map from the path of every file of the snapshot to {:page-id
-  :language}."
+  "{path {:page-id :language}}."
   [snapshot]
   (into {}
         (for [[page-id node] (:namespaces snapshot)
@@ -123,9 +111,8 @@
 
 ;; Finding pages and definitions
 
-(defn ids-ending-with
-  "Ids of the pages whose id, or a path of whose files, ends with `given`
-  after a dot or a slash, as orchard.core ends with core."
+(defn- ids-ending-with
+  "As core for orchard.core."
   [snapshot given]
   (let [wanted (string/lower-case (forward-slashes given))
         ends? (fn [candidate]
@@ -136,16 +123,13 @@
           (keep (fn [[id node]] (when (or (ends? id) (some (comp ends? :path) (:files node))) id)))
           (:namespaces snapshot))))
 
-(defn ids-holding
-  "Ids of the pages whose id holds `given`, ignoring letter case."
-  [snapshot given]
+(defn- ids-holding [snapshot given]
   (let [wanted (string/lower-case given)]
     (into (sorted-set) (filter #(string/includes? (string/lower-case %) wanted)) (keys (:namespaces snapshot)))))
 
 (defn find-page
-  "{:id} of the page `given` names by its id, by the path of one of its
-  files, or by the end of either when only one page ends so; otherwise
-  {:error} with the pages it might mean."
+  "{:id} or {:error}. `given` is an id, a file's path, or the end of either
+  when only one page ends so."
   [{:keys [snapshot] :as context} given]
   (let [most-listed 12]
     (cond
@@ -163,13 +147,12 @@
                                (when (seq similar) (str " Pages whose names hold it: " (some-of similar most-listed) ".")))})
               {:error (str given " could mean " (some-of endings most-listed) ". Name one of them.")})))))))
 
-(defn definition-named [node definition-name]
+(defn- definition-named [node definition-name]
   (some #(when (= definition-name (:name %)) %) (:definitions node)))
 
 (defn find-definition
-  "{:id :definition} for the definition `arguments` name, its \"name\"
-  qualified by its page, as app.db/save!, or bare beside a \"page\", or
-  bare and defined by one page alone. Otherwise {:error}."
+  "{:id :definition} or {:error}. The \"name\" is app.db/save!, or bare
+  with a \"page\", or bare when only one page defines it."
   [{:keys [snapshot] :as context} arguments]
   (let [given (text-argument arguments "name")
         page-given (text-argument arguments "page")
@@ -214,8 +197,7 @@
                                (when (seq similar) (str " Definitions whose names hold it: " (some-of similar most-listed) ".")))}))))))
 
 (defn definition-around
-  "The innermost definition of `node` in the file at `path` whose lines
-  hold `line`, or nil."
+  "The innermost, or nil."
   [node path line]
   (->> (:definitions node)
        (filter (fn [{definition-path :path start :line end :end-line}]
@@ -224,8 +206,7 @@
        first))
 
 (defn page-label
-  "A page's id, followed by its file's path when the id is a namespace's
-  name."
+  "The id, with the file's path for a namespace."
   [node]
   (if (page/named-by-path? node)
     (:id node)
@@ -238,7 +219,7 @@
   (source/split-lines (source/normalize-text text)))
 
 (defn clipped
-  "`text` trimmed, and cut short past `longest` characters."
+  "Trimmed too."
   [text longest]
   (let [trimmed (string/trim text)]
     (if (> (count trimmed) longest) (str (subs trimmed 0 longest) "…") trimmed)))
@@ -252,7 +233,7 @@
 ;; page_details
 
 (defn edge-note
-  "An edge's kind and its number of uses, as (load, 4 uses)."
+  "As (load, 4 uses)."
   [{:keys [kind reference-count cross-language?]}]
   (str "(" (string/join ", " (remove nil? [(name (or kind :load))
                                            (when cross-language? "across languages")
@@ -263,7 +244,7 @@
   (into {} (map (juxt (juxt :from :to) identity)) (:edges snapshot)))
 
 (defn cloud-relative
-  "An absolute path relative to the cloud's folder when it lies there."
+  "Leaves a path outside the cloud as it is."
   [{:keys [root]} absolute-path]
   (when absolute-path
     (let [given (forward-slashes absolute-path)]

@@ -1,17 +1,16 @@
 (ns codecloud.presentation.editor-features
-  "Language features asked of the host for files highlighted without an
-  adapter, such as Java: symbols become definitions and semantic tokens
-  color pages, cached by file and content."
+  "What VS Code's language features tell the cloud: definitions and colors
+  for languages without an adapter, and where any name is defined and used."
   (:require [codecloud.collections :as collections]
             [codecloud.languages.catalog :as catalog]
             [codecloud.presentation.asking :as asking]))
 
-(defn reads-through-editor? [language-id]
+(defn reads-through-editor?
+  "Its definitions and colors come from the host."
+  [language-id]
   (and (not (catalog/analyzed? language-id)) (not (catalog/file-type? language-id))))
 
-(defn page-holding
-  "The id of the page in `snapshot` holding the file at `path`, or nil."
-  [snapshot path]
+(defn page-holding [snapshot path]
   (some (fn [[page-id {:keys [files]}]] (when (some #(= path (:path %)) files) page-id))
         (:namespaces snapshot)))
 
@@ -19,18 +18,14 @@
   (some #(when (= path (:path %)) (:content-key %)) (get-in snapshot [:namespaces page-id :files])))
 
 (defn kept
-  "What the host answered of `intent` for the file at `path` in the content
-  with `content-key`, or nil."
+  "The host's answer, if it was for this content."
   [state intent path content-key]
   (let [{answered-key :content-key :keys [value]} (get-in state [:editor-answers intent path])]
     (when (and content-key (= content-key answered-key)) value)))
 
 ;; Symbols and semantic tokens
 
-(defn with-editor-definitions
-  "`snapshot` whose pages read through the editor carry, as definitions,
-  the symbols the host gave for their files' current content."
-  [snapshot answers]
+(defn with-editor-definitions [snapshot answers]
   (let [symbols (:file-symbols answers)]
     (if (or (nil? snapshot) (empty? symbols))
       snapshot
@@ -46,18 +41,13 @@
                           %
                           %)))))
 
-(defn- intents-for
-  "What the host is asked about a file of `language-id` when its text
-  arrives: symbols and semantic tokens for a file the editor reads, plus the
-  grammar's tokens for a language learned from VS Code."
-  [language-id]
+(defn- intents-for [language-id]
   (cond-> []
     (reads-through-editor? language-id) (into [:file-symbols :semantic-tokens])
     (:editor? (catalog/language language-id)) (conj :syntax-tokens)))
 
 (defn asked-about-sources
-  "[state effects] asking the host about each arrived working tree file
-  read through the editor, unless asked already about its content."
+  "Skips files already asked about with the same content."
   [state entries]
   (let [snapshot (:working-snapshot state)
         wanted (for [{:keys [namespace-id files]} entries
@@ -76,24 +66,19 @@
             [state []]
             wanted)))
 
-(defn- with-page-definitions
-  "The state whose snapshots in hand carry the editor's symbols."
-  [{:keys [snapshot editor-answers] :as state}]
+(defn- with-page-definitions [{:keys [snapshot editor-answers] :as state}]
   (cond-> (update state :working-snapshot #(when % (with-editor-definitions % editor-answers)))
     (= :working-tree (:id snapshot)) (-> (update :snapshot with-editor-definitions editor-answers)
                                          (update :visible-snapshot #(when % (with-editor-definitions % editor-answers))))))
 
-(defn take-answer
-  "The state keeping the host's answer about `intent` for the file at
-  `path`, when the answer is still for the content asked about."
-  [state intent path content-key value]
+(defn take-answer [state intent path content-key value]
   (if (= content-key (get-in state [:editor-answers intent path :content-key]))
     (cond-> (assoc-in state [:editor-answers intent path] {:content-key content-key :value value})
       (= :file-symbols intent) with-page-definitions)
     state))
 
 (def ^:private kind-of-type
-  "The token kind each semantic token type colors as."
+  "Token kinds for VS Code's semantic token types."
   {:namespace :special :type :special :class :special :enum :special :interface :special :struct :special
    :typeParameter :special :enumMember :constant :keyword :keyword :modifier :keyword :comment :comment
    :string :string :regexp :string :number :number :decorator :reader :macro :reader})
@@ -101,23 +86,18 @@
 (def ^:private defining-types
   #{:function :method :class :interface :enum :struct :type :namespace :macro})
 
-(defn semantic-kind
-  "The token kind a semantic token of `type` with `modifiers` colors as, or
-  nil to keep the lexer's."
+(defn- semantic-kind
+  "nil keeps the lexer's kind."
   [token-type modifiers]
   (if (and (contains? defining-types token-type) (some #{:declaration :definition} modifiers))
     :definition
     (kind-of-type token-type)))
 
 (def ^:private recolored-kinds
-  "Lexer kinds the host's tokens may recolor; comments, strings, brackets,
-  and space keep theirs."
+  "Comments, strings, brackets, and space keep the lexer's."
   #{:text :special :keyword :constant :definition :number})
 
-(defn- overlaid-line
-  "The tokens of one line, each [kind text], their parts under `marks`,
-  each [column length kind], taking the mark's kind."
-  [tokens marks]
+(defn- overlaid-line [tokens marks]
   (if (empty? marks)
     tokens
     (let [kind-at (fn [column]
@@ -137,9 +117,7 @@
                [[] 0]
                tokens)))))
 
-(defn- with-marks
-  "`token-lines` recolored by `marks`, each [line column length kind]."
-  [token-lines marks]
+(defn- with-marks [token-lines marks]
   (let [marks-by-line (reduce (fn [by-line [line column length kind]]
                                 (update by-line line (fnil conj []) [column length kind]))
                               {}
@@ -149,36 +127,46 @@
       (vec (map-indexed (fn [line tokens] (overlaid-line tokens (get marks-by-line line))) token-lines)))))
 
 (defn with-syntax-kinds
-  "`token-lines`, each a vector of [kind text], colored by the tokens VS
-  Code's grammar gives the file, each [line column length kind]."
+  "Tokens from VS Code's grammar, each [line column length kind]."
   [token-lines syntax-tokens]
   (with-marks token-lines syntax-tokens))
 
 (defn with-semantic-kinds
-  "`token-lines`, each a vector of [kind text], recolored by the host's
-  semantic tokens for the file, each [line column length type modifiers]."
+  "Tokens from a language server, each [line column length type modifiers]."
   [token-lines semantic-tokens]
   (with-marks token-lines (keep (fn [[line column length token-type modifiers]]
                                   (when-let [kind (semantic-kind token-type (set modifiers))]
                                     [line column length kind]))
                                 semantic-tokens)))
 
-;; Hovers
+;; Names in the code
 
-(defn asked-hover
-  "[state effect] asking what the editor says of the name at `request`'s
-  :path, :line, and :column, unless it is the name already asked about."
-  [state {:keys [path line column] :as request}]
+(defn- place-in-files?
+  "Not in an earlier commit, which the host can't answer about."
+  [state {:keys [path line column language-id]}]
+  (and path line column
+       (not (catalog/file-type? language-id))
+       (= :working-tree (get-in state [:snapshot :id]))))
+
+(defn asked-about-name
+  "The answer is appended to event `then`. A definition asked about too
+  long counts as unknown where an adapter reads the page."
+  [state intent {:keys [path line column language-id] :as request} then]
+  (let [most-milliseconds 500]
+    (if (place-in-files? state request)
+      (asking/asked state intent
+                    (cond-> {:path path :line line :column column}
+                      (and (= :definition intent) (catalog/analyzed? language-id))
+                      (assoc :most-milliseconds most-milliseconds))
+                    then)
+      [state nil])))
+
+(defn asked-hover [state {:keys [path line column x y] :as request}]
   (let [at [path line column]]
-    (if (= at (get-in state [:editor-hover :at]))
-      [state nil]
-      (asking/asked (assoc state :editor-hover {:at at :x (:x request) :y (:y request)})
-                    :hover {:path path :line line :column column}
-                    [:editor-hover-answered at]))))
+    (asked-about-name (assoc state :editor-hover {:at at :x x :y y}) :hover request [:editor-hover-answered at])))
 
 (defn take-hover
-  "The state showing what the editor said of the name at `at`, when the
-  pointer still rests there."
+  "Only when the pointer still rests there."
   [state at value]
   (if (and (= at (get-in state [:editor-hover :at])) (seq (:html value)))
     (assoc-in state [:editor-hover :html] (:html value))

@@ -1,22 +1,18 @@
 (ns codecloud.presentation.forms-state
-  "Clojure forms of a file, read from the lexer's tokens, for Calva's
-  evaluation scopes. A form has a :kind, a :start taking in reader prefixes,
-  an :end, :closed?, and :children or :text. Positions are zero-based."
+  "Clojure forms read from the lexer's tokens, for Calva's evaluation
+  scopes. A form has :kind, :start with its reader prefixes, :end,
+  :closed?, and :children or :text. Zero-based."
   (:require [clojure.string :as string]
             [codecloud.presentation.highlight :as highlight]))
 
 (def ^:private passed-over
-  "Token kinds that hold no form, which are spacing, comments, and the
-  discard mark, whose form still counts, as one written to be evaluated
-  by hand."
+  "A discarded form still counts, as one written to be evaluated by hand."
   #{:space :comment :discard})
 
 (def ^:private collection-kinds
   {"(" :list "[" :vector "{" :map "#{" :set "#(" :function})
 
-(defn- positioned-tokens
-  "The tokens of `lines` that hold forms, each [kind text line column]."
-  [lines]
+(defn- positioned-tokens [lines]
   (into []
         (comp (map-indexed (fn [line-index line-tokens]
                              (loop [column 0
@@ -46,8 +42,7 @@
   (boolean (re-find #"(?:^|[^\\])(?:\\\\)*\"$" body)))
 
 (defn- read-atom
-  "[form next-index] for the atom at token `index`. A string the lexer
-  split across lines takes in the lines it runs on."
+  "[form next-index]. Joins a string the lexer split across lines."
   [tokens index]
   (let [[kind text :as token] (get tokens index)
         atom-form (fn [end closed? next-index]
@@ -64,23 +59,20 @@
       (atom-form (token-end token) true (inc index)))))
 
 (defn- starts-top-level?
-  "True for an opening bracket at the first column of its line, where a
-  top-level form begins by convention, so a form left open above it ends
-  there."
+  "A bracket in the first column. A form left open above it ends there."
   [[_kind _text _line column :as token]]
   (and (opener? token) (zero? column)))
 
 (defn- read-form
-  "[form next-index] for the form starting at token `index`, or nil. With
-  `recover?` an unclosed collection stops before a bracket at a line's
-  first column, so the forms below stay whole."
+  "[form next-index]. With `recover?`, an unclosed collection stops before
+  a bracket in a first column."
   [tokens index recover?]
   (when-let [token (get tokens index)]
     (cond
       (closer? token) nil
 
       (= :reader (first token))
-      ;; Metadata is a form of its own before the one it marks.
+      ;; Metadata is a form before the one it marks.
       (let [[target after] (if (= "^" (second token))
                              (when-let [[_metadata after-metadata] (read-form tokens (inc index) recover?)]
                                (read-form tokens after-metadata recover?))
@@ -109,10 +101,7 @@
 
       :else (read-atom tokens index))))
 
-(defn- forms-of
-  "Every top-level form of `tokens`, read as read-form reads with
-  `recover?`. A closing bracket with nothing open is passed over."
-  [tokens recover?]
+(defn- forms-of [tokens recover?]
   (let [token-count (count tokens)]
     (loop [forms []
            index 0]
@@ -122,11 +111,7 @@
           (recur forms (inc index)))
         forms))))
 
-(defn read-forms
-  "Every top-level form of `lines`, a vector of strings. An opening
-  bracket at the first column of a line begins a top-level form, ending
-  any form left open above it."
-  [lines]
+(defn read-forms [lines]
   (forms-of (positioned-tokens lines) true))
 
 (defn- at-or-before? [first-position second-position]
@@ -139,9 +124,8 @@
   (and (touches? form position) (not= position start) (not= position end)))
 
 (defn form-at
-  "The innermost form at `position`, or the collection holding it between
-  elements, or nil. Where two forms meet, the one ending there wins, as
-  the caret usually follows a form just typed."
+  "The innermost form, else the collection around `position`. Where two
+  meet, the one that ends there wins."
   [forms position]
   (when-let [form (first (filter #(touches? % position) forms))]
     (if (and (:children form) (inside? form position))
@@ -149,8 +133,7 @@
       form)))
 
 (defn- open-at
-  "The collections among `forms` that hold `position` inside them, off
-  their edges, outermost first."
+  "Outermost first."
   [forms position]
   (loop [level forms
          found []]
@@ -158,16 +141,11 @@
       (recur (:children form) (conj found form))
       found)))
 
-(defn enclosing-at
-  "The innermost collection among `forms` holding `position` inside it,
-  or nil when `position` lies outside every collection."
-  [forms position]
+(defn enclosing-at [forms position]
   (peek (open-at forms position)))
 
 (defn closing-brackets
-  "The brackets closing every collection among `forms` that holds
-  `position` and starts at `start` or after it, innermost first, so the
-  text from `start` to `position` reads whole with them after it."
+  "What to add after `position` so the text from `start` reads whole."
   [forms start position]
   (let [closers {:list ")" :vector "]" :map "}" :set "}" :function ")"}]
     (->> (open-at forms position)
@@ -180,9 +158,7 @@
   (and (= :list kind) (= "comment" (:text (first children)))))
 
 (defn top-level-at
-  "The top-level form holding or touching `position`, or else the last
-  one ending before it on its line. Inside a (comment ...) form, the
-  form within it at `position`, the way a rich comment is evaluated."
+  "Else the last form before it on the line. Inside (comment ...), the form within."
   [forms position]
   (let [[line] position
         form (or (first (filter #(touches? % position) forms))
@@ -192,8 +168,7 @@
       form)))
 
 (defn namespace-at
-  "The namespace named for code at `position` by the last top-level ns or
-  in-ns form before it, else the file's first, or nil."
+  "The last ns or in-ns before `position`, else the file's first."
   [forms position]
   (let [named (keep (fn [{:keys [kind children start]}]
                       (when (= :list kind)
@@ -204,9 +179,7 @@
     (second (or (last (filter #(at-or-before? (first %) position) named))
                 (first named)))))
 
-(defn namespace-form
-  "The first closed (ns ...) form at the top level among `forms`, or nil."
-  [forms]
+(defn namespace-form [forms]
   (some (fn [{:keys [kind children closed?] :as form}]
           (when (and (= :list kind) closed? (= "ns" (:text (first children))))
             form))
@@ -219,8 +192,5 @@
                               (subvec lines (inc start-line) end-line)
                               [(subs (nth lines end-line) 0 end-column)]))))
 
-(defn complete?
-  "True when the forms of `lines` close every bracket and string they
-  open, so the text reads as written, wherever its lines begin."
-  [lines]
+(defn complete? [lines]
   (every? :closed? (forms-of (positioned-tokens lines) false)))

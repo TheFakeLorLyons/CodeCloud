@@ -1,5 +1,5 @@
 (ns vscode-editing
-  "Editing in the cloud beside writes from outside."
+  "Editing in the cloud, beside writes from outside."
   (:require ["path" :as path]
             [clojure.string :as string]
             [codecloud.e2e.check :as check :refer [check!]]

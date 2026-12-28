@@ -1,15 +1,13 @@
 (ns codecloud.presentation.arranging
-  "Arranging the cloud from the Arrange pane, which sets how pages stand,
-  where folder headers sit, which color layers show, and the spacing."
+  "What the Arrange pane changes."
   (:require [codecloud.presentation.arrangement :as arrangement]
-            [codecloud.presentation.handling :refer [changed quietly remember remembered remembered-toggle unchanged]]
+            [codecloud.presentation.handling :refer [changed quietly remember remembered unchanged]]
             [codecloud.presentation.layer-coloring :as layer-coloring]
             [codecloud.presentation.pairing :as pairing]
             [codecloud.presentation.shown :as shown]))
 
 (defn arranged-by-default?
-  "True when the cloud is arranged, colored, spaced, and placed the usual
-  way, so the Arrange pane has nothing to reset."
+  "Whether the pane has nothing to reset."
   [{:keys [arrangement header-mode moved-pages] cloud-spread :spread :as state}]
   (let [spread-tolerance 0.01]
     (and (= :folders arrangement)
@@ -19,7 +17,7 @@
          (empty? moved-pages))))
 
 (def spread-limits
-  "Least and greatest spacing, as a multiple of the layout's own."
+  "Multiples of the layout's own spacing."
   {:least 0.4 :most 3.0})
 
 (defn bounded-spread [cloud-spread]
@@ -33,10 +31,7 @@
       (let [[settled lift-effects] (shown/set-down-everything (assoc state :arrangement chosen :moved-pages {} :menu nil))]
         (apply changed settled (remember :arrangement chosen) (conj lift-effects [:refit]))))))
 
-(defn- set-header-mode
-  "Puts header pages beside their sources, on their own, or out of the
-  cloud, remembering the choice."
-  [state mode-key]
+(defn- set-header-mode [state mode-key]
   (let [chosen (pairing/header-mode mode-key)]
     (if (= chosen (:header-mode state))
       (unchanged state)
@@ -52,8 +47,7 @@
     (choose-layers state (into [] (comp (map :key) (filter toggled)) (:layer-registry state)))))
 
 (defn- with-chosen-color
-  "The state recolored with `colors` chosen for `target`, [layer-key
-  entry], or with the choice undone when `colors` is nil."
+  "nil `colors` undoes the choice."
   [state [layer-key entry] colors]
   (let [overrides (if colors
                     (assoc-in (:color-overrides state) [layer-key entry] colors)
@@ -71,16 +65,11 @@
   (remembered :spread [:spread] (fn [_state cloud-spread] (bounded-spread cloud-spread))))
 
 (defn- then-handle
-  "The outcome of `handler` on the state `outcome` leaves, its effects
-  after those `outcome` holds."
+  "Runs `handler` on an outcome's state and keeps both sets of effects."
   [{:keys [state effects]} handler & arguments]
   (update (apply handler state arguments) :effects #(into effects %)))
 
-(defn- reset-arrangement
-  "Puts back everything the Arrange pane changes, so pages stand by
-  folder, headers beside their sources, colors as they start, the
-  spacing usual, and no page where a hand moved it."
-  [state]
+(defn- reset-arrangement [state]
   (-> (unchanged (assoc state :moved-pages {} :menu nil))
       (then-handle set-arrangement :folders)
       (then-handle set-header-mode :beside)
@@ -93,15 +82,11 @@
    :set-header-mode set-header-mode
    :toggle-color-layer toggle-color-layer
    :set-color-layers (fn [state layer-keys] (choose-layers state (some-> layer-keys vec)))
-   :toggle-cloud-tint (remembered-toggle :tint-clouds? [:tint-clouds?])
    :open-color-chooser (quietly (fn [state chooser] (assoc state :color-chooser chooser :menu nil)))
    :close-color-chooser (quietly #(assoc % :color-chooser nil))
    :preview-color (quietly with-chosen-color)
    :choose-color choose-color
    :reset-color (fn [state target] (choose-color state target nil))
-   :toggle-totals (remembered-toggle :totals-open? [:totals-open?])
-   :toggle-title-summary (remembered-toggle :title-summary-hidden? [:title-summary-hidden?])
-   :toggle-auto-hide-bars (remembered-toggle :auto-hide-bars? [:auto-hide-bars?])
    :preview-spread (quietly (fn [state cloud-spread] (assoc state :spread (bounded-spread cloud-spread))))
    :set-spread set-spread
    :step-spread (fn [state direction]

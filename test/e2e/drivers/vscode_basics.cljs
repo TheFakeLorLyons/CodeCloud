@@ -1,5 +1,4 @@
 (ns vscode-basics
-  "CodeCloud starting, its commands, and its cloud."
   (:require ["fs" :as fs]
             ["http" :as http]
             ["path" :as path]
@@ -73,8 +72,8 @@
     (check! "the fourth press opens the file's cloud" opened)))
 
 (defn- stand-in-model!
-  "Serves the OpenAI chat API on `port` with one model, stand-in, which
-  streams `answer` to any question, resolving to the server."
+  "The OpenAI chat API with one model, stand-in, giving `answer` to any
+  question. Resolves to the server."
   [port answer]
   (js/Promise.
    (fn [fulfill _reject]
@@ -91,8 +90,7 @@
        (.listen server port "127.0.0.1" #(fulfill server))))))
 
 (defn- choose-stand-in!
-  "Adds the stand-in at `port` as another OpenAI-compatible server and
-  chooses its model, as a person would through the pickers."
+  "Through the pickers, as a person would."
   [page port]
   (p/let [_ (vscode/run-command! page "CodeCloud: Choose the Assistant's Model" "Another OpenAI-compatible server")
           _ (vscode/answer-input! page "Another OpenAI-compatible server" (str "http://127.0.0.1:" port "/v1"))
@@ -102,9 +100,7 @@
     ;; focus back from the key's box; the command offers them again.
     (or picked (vscode/run-command! page "CodeCloud: Choose the Assistant's Model" "stand-in"))))
 
-(defn- assistant-pane!
-  "Opens the cloud's assistant pane, unless it already shows."
-  [page frame]
+(defn- assistant-pane! [page frame]
   (p/let [shown (dom/visible? frame ".hud-assistant .assistant-input")]
     (when-not shown
       (p/do (vscode/focus-cloud! frame)
@@ -112,8 +108,7 @@
             (wait/until #(dom/visible? frame ".hud-assistant .assistant-input") 10000)))))
 
 (defn- conversation-shown
-  "The questions and answers in the pane of the cloud in `frame` once they
-  hold the test's question and the stand-in's answer, or nil."
+  "Once it holds the test's question and answer, or nil."
   [frame]
   (p/let [questions (dom/texts frame ".hud-assistant .assistant-question")
           answers (dom/texts frame ".hud-assistant .assistant-answer")]
@@ -122,8 +117,7 @@
       [questions answers])))
 
 (defn- keeping-the-conversation
-  "Asks the stand-in model a question in the cloud, closes the cloud's tab,
-  and opens the cloud again, whose pane still holds the conversation."
+  "Closes the cloud's tab and opens it again."
   [page]
   (p/let [port (process/free-port)
           server (stand-in-model! port "At the folder holding its cloud file.")
@@ -145,8 +139,7 @@
     (check! "the conversation outlasts its cloud's tab" (and closed kept) {:closed closed :kept kept})))
 
 (defn- explorer-click!
-  "Opens a file at the top of the folder from the explorer with one click,
-  as VS Code opens a preview."
+  "One click, which opens a preview."
   [page file-name]
   (p/let [_ (vscode/run-command! page "View: Show Explorer")
           row (wait/until #(p/let [present (dom/present? page (str ".explorer-folders-view .monaco-list-row[aria-label*='" file-name "']"))]
@@ -155,8 +148,7 @@
     (.click row)))
 
 (defn- keeping-the-tab
-  "Opens the cloud from the explorer, as a preview, then another file the
-  same way, which would take a preview's place."
+  "Another preview must not take the cloud's place."
   [page]
   (p/let [_ (vscode/run-command! page "View: Close All Editors")
           _ (explorer-click! page "codecloud.cld")

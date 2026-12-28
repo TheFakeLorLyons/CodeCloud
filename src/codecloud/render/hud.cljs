@@ -1,7 +1,7 @@
 (ns codecloud.render.hud
-  "The overlay, made of panels. A panel is {:id :mount :update}: :mount
-  builds its elements once from the dispatch function, and :update keeps
-  them current with the state."
+  "The overlay. A panel is {:id :mount :update}. :mount takes the dispatch
+  function and returns {:root element} with whatever :update needs next to
+  it. :update also gets :dispatch and :shown, an atom of what it last drew."
   (:require [codecloud.presentation.palette :as palette]
             [codecloud.render.dom :as dom]
             [codecloud.render.hud.arrange :as arrange]
@@ -25,7 +25,7 @@
             [codecloud.render.hud.views :as views]))
 
 (def panel-definitions
-  "Every overlay panel in drawing order."
+  "In drawing order."
   [title/panel toolbar/panel find-bar/panel search/panel
    messages/status-panel messages/notices-panel messages/empty-panel
    legend/panel views/panel arrange/panel coworkers/panel assistant-view/panel inspector/panel
@@ -34,9 +34,8 @@
    preview/panel hover/panel pointer/tooltip-panel pointer/dive-panel])
 
 (defn- follow-edges!
-  "Marks `root` while the pointer is near the top or the bottom edge of
-  the view, or over the bars along it, so bars that hide themselves come
-  back there, and lets the mark go a moment after the pointer leaves."
+  "Bars that hide themselves come back while the pointer is near the top or
+  bottom edge."
   [^js root]
   (let [;; Narrower than the grid's margin, so the pointer reaches the
         ;; headers of the cells along an edge without calling a bar over them.
@@ -60,8 +59,8 @@
                          (let [x (.-clientX event)
                                y (.-clientY event)
                                ^js target (.-target event)
-                               ;; Over a bar's own box or anything it holds,
-                               ;; such as a menu hanging below the toolbar.
+                               ;; Over a bar or what it holds, such as an open
+                               ;; menu.
                                over? (fn [selector]
                                        (or (and (instance? js/Element target) (some? (.closest target selector)))
                                            (some (fn [^js bar]
@@ -73,10 +72,7 @@
                                                        (over? ".hud-timeline")))))
                        #js {:passive true})))
 
-(defn create-hud
-  "Mounts every panel into `container`, the side panes into the dock,
-  which takes the place of the first of them."
-  [^js container dispatch]
+(defn create-hud [^js container dispatch]
   (let [^js root (dom/element [:div.hud])
         side-dock (dock/create-dock dispatch)
         dock-panes (set dock/pane-ids)
@@ -87,44 +83,36 @@
                                  (do (when-not (.-parentNode (:root side-dock)) (.appendChild root (:root side-dock)))
                                      (dock/add-pane! side-dock id (:root instance)))
                                  (.appendChild root (:root instance)))
-                               [id (assoc instance :update (:update panel))])))
+                               [id (merge {:dispatch dispatch :shown (atom {})} instance (select-keys panel [:update]))])))
                       panel-definitions)]
     (.appendChild container root)
     (follow-edges! root)
     {:root root :panels mounted :dock side-dock}))
 
-(defn update-hud!
-  "Brings every panel up to date with the interface state, then the
-  dock holding the side panes, and hides the bars along the edges until
-  the pointer reaches them when the viewer chose so."
-  [{:keys [^js root panels dock]} state]
+(defn update-hud! [{:keys [^js root panels dock]} state]
   (dom/toggle-class! root "is-auto-hiding" (:auto-hide-bars? state))
+  (dom/toggle-class! root "is-flipped" (:ui-flipped? state))
   (doseq [[_id {update-panel! :update :as instance}] panels]
     (update-panel! instance state))
   (dock/update-dock! dock state))
 
 (defn update-pointer-overlays!
-  "Moves the tooltip and dive ring with the pointer and keeps the preview
-  of a definition beside it. Runs every frame."
+  "Runs every frame."
   [{:keys [panels]} pointer-state]
   (preview/update-preview! (:preview panels) pointer-state)
   (pointer/update-overlays! (:tooltip panels) (:dive panels) pointer-state))
 
 (defn scroll-preview!
-  "Scrolls an open preview of a definition too tall for the window,
-  returning true when it took the scroll."
+  "True when a preview took the scroll."
   [{:keys [panels]} pixels]
   (preview/scroll! (:preview panels) pixels))
 
 (defn focus-find!
-  "Gives the keyboard to the find bar's query field, or its replace field
-  for `target` :replacement."
+  "`target` is :query or :replacement."
   [{:keys [panels]} target]
   (find-bar/focus! (:find panels) target))
 
-(defn apply-theme!
-  "Sets the overlay's colors from the palette for the sky's current theme."
-  [{:keys [^js root]} theme-name]
+(defn apply-theme! [{:keys [^js root]} theme-name]
   (let [^js document-element (.-documentElement js/document)
         properties [["--ink" :ink] ["--ink-soft" :ink-soft] ["--cycle" :cycle] ["--cycle-warning" :cycle-warning]
                     ["--parse-error" :parse-error] ["--panel" :panel] ["--panel-edge" :panel-edge]

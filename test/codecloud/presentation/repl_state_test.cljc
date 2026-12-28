@@ -1,5 +1,6 @@
 (ns codecloud.presentation.repl-state-test
   (:require [clojure.test :refer [deftest is testing]]
+            [codecloud.presentation.event-runs :as event-runs]
             [codecloud.presentation.repl-state :as repl-state]
             [codecloud.presentation.ui-state :as ui-state]
             [codecloud.presentation.windows-state :as windows-state]))
@@ -33,7 +34,7 @@
   (mapv (juxt :kind :text) (get-in state [:repl :sessions tab :log])))
 
 (defn- after-all [state events]
-  (:state (ui-state/handle-all state events)))
+  (:state (event-runs/handle-all state events)))
 
 (defn- connected [state tab]
   (:state (ui-state/handle state [:host {:type :host/repl-status :tab tab :status :connected :port 7888
@@ -53,9 +54,9 @@
         (is (= [false []] [(get-in closed [:repl :open?]) closing-effects]))
         (is (= [{:type :view/repl-connect :tab "tab-1"}] (sent-messages (:effects (ui-state/handle disconnected [:toggle-repl])))))))
     (testing "after a failure, connecting again waits for the viewer"
-      (let [failed (:state (ui-state/handle-all opened [[:toggle-repl]
-                                                        [:host {:type :host/repl-status :tab "tab-1" :status :failed
-                                                                :message "No nREPL port file."}]]))]
+      (let [failed (:state (event-runs/handle-all opened [[:toggle-repl]
+                                                          [:host {:type :host/repl-status :tab "tab-1" :status :failed
+                                                                  :message "No nREPL port file."}]]))]
         (is (get-in failed [:repl :open?]) "a failure opens the pane, which says why")
         (is (= [[:info "No nREPL port file."]] (log-of failed "tab-1"))
             "the log notes each change")))))
@@ -94,9 +95,9 @@
         (is (empty? (:effects (ui-state/handle last-closed [:repl-close-tab "tab-9"]))))))))
 
 (deftest a-tab-joined-to-calvas-repl
-  (let [{menu :state} (ui-state/handle-all ui-state/initial-state
-                                           [[:toggle-repl]
-                                            [:host {:type :host/terminals :terminals [] :calva? true}]])
+  (let [{menu :state} (event-runs/handle-all ui-state/initial-state
+                                             [[:toggle-repl]
+                                              [:host {:type :host/terminals :terminals [] :calva? true}]])
         {joined :state join-effects :effects} (ui-state/handle menu [:repl-new-tab :calva])]
     (testing "with Calva there, the menu offers its REPL, and the tab joins it"
       (is (get-in menu [:repl :calva?]))
@@ -109,9 +110,9 @@
             "Calva tabs never connect to a port")
         (is (= [{:type :view/repl-connect :tab "tab-2" :via :calva}] (sent-messages (:effects (ui-state/handle waiting [:repl-connect])))))))
     (testing "code Calva evaluated elsewhere shows as input with its output"
-      (let [mirrored (:state (ui-state/handle-all joined
-                                                  [[:host {:type :host/repl-output :tab "tab-2" :id "calva-1" :input "(+ 1 1)" :ns "app.db"}]
-                                                   [:host {:type :host/repl-output :tab "tab-2" :id "calva-1" :value "2" :ns "app.db"}]]))]
+      (let [mirrored (:state (event-runs/handle-all joined
+                                                    [[:host {:type :host/repl-output :tab "tab-2" :id "calva-1" :input "(+ 1 1)" :ns "app.db"}]
+                                                     [:host {:type :host/repl-output :tab "tab-2" :id "calva-1" :value "2" :ns "app.db"}]]))]
         (is (= [[:input "app.db=> (+ 1 1)"] [:value "2"]] (vec (take-last 2 (log-of mirrored "tab-2")))))))
     (testing "a reloaded view learns which tabs join Calva"
       (is (= :calva (get-in (:state (ui-state/handle ui-state/initial-state
@@ -129,9 +130,9 @@
     (testing "code evaluates in the tab's namespace, which follows the pane's own replies"
       (let [ready (connected opened "tab-1")
             {sent :state sent-effects :effects} (ui-state/handle ready [:repl-submit "(in-ns 'app.db)"])
-            answered (:state (ui-state/handle-all sent [[:host {:type :host/repl-output :tab "tab-1" :id "eval-0"
-                                                                :value "#namespace[app.db]" :ns "app.db"}]
-                                                        [:host {:type :host/repl-output :tab "tab-1" :id "eval-0" :status ["done"]}]]))
+            answered (:state (event-runs/handle-all sent [[:host {:type :host/repl-output :tab "tab-1" :id "eval-0"
+                                                                  :value "#namespace[app.db]" :ns "app.db"}]
+                                                          [:host {:type :host/repl-output :tab "tab-1" :id "eval-0" :status ["done"]}]]))
             {again :state again-effects :effects} (ui-state/handle answered [:repl-submit "7888"])]
         (is (= [{:type :view/repl-eval :tab "tab-1" :id "eval-0" :code "(in-ns 'app.db)"}] (sent-messages sent-effects)))
         (is (= [:input "user=> (in-ns 'app.db)"] (last (log-of sent "tab-1"))))
@@ -141,11 +142,11 @@
             "a number is code once connected")
         (is (= ["(in-ns 'app.db)" "7888"] (get-in again [:repl :sessions "tab-1" :history])))))
     (testing "the host's notes, output, and errors join the log, one entry for each stream"
-      (let [state (:state (ui-state/handle-all opened
-                                               [[:host {:type :host/repl-output :tab "tab-1" :id "eval-0" :note "Loaded its ns form first."}]
-                                                [:host {:type :host/repl-output :tab "tab-1" :id "eval-0" :out "a"}]
-                                                [:host {:type :host/repl-output :tab "tab-1" :id "eval-0" :out "b\n"}]
-                                                [:host {:type :host/repl-output :tab "tab-1" :id "eval-0" :err "oops\n"}]]))]
+      (let [state (:state (event-runs/handle-all opened
+                                                 [[:host {:type :host/repl-output :tab "tab-1" :id "eval-0" :note "Loaded its ns form first."}]
+                                                  [:host {:type :host/repl-output :tab "tab-1" :id "eval-0" :out "a"}]
+                                                  [:host {:type :host/repl-output :tab "tab-1" :id "eval-0" :out "b\n"}]
+                                                  [:host {:type :host/repl-output :tab "tab-1" :id "eval-0" :err "oops\n"}]]))]
         (is (= [[:info "Loaded its ns form first."] [:out "ab\n"] [:err "oops\n"]] (log-of state "tab-1")))
         (is (empty? (get-in (:state (ui-state/handle state [:repl-clear])) [:repl :sessions "tab-1" :log])))))
     (testing "interrupting asks the host only while something runs"
@@ -154,8 +155,8 @@
              (sent-messages (:effects (ui-state/handle (assoc-in opened [:repl :sessions "tab-1" :pending "eval-0"] {:origin :pane})
                                                        [:repl-interrupt]))))))
     (testing "Ctrl+Alt+C Ctrl+Alt+D interrupts every REPL tab still evaluating, whichever tab shows"
-      (let [two-running (:state (ui-state/handle-all opened [[:repl-new-tab :repl]
-                                                             [:repl-new-tab :shell]]))
+      (let [two-running (:state (event-runs/handle-all opened [[:repl-new-tab :repl]
+                                                               [:repl-new-tab :shell]]))
             evaluating (-> two-running
                            (assoc-in [:repl :sessions "tab-1" :pending "eval-0"] {:origin :pane})
                            (assoc-in [:repl :sessions "tab-2" :pending "eval-1"] {:origin :page}))]
@@ -164,21 +165,21 @@
         (is (empty? (:effects (ui-state/handle two-running [:interrupt-evaluations]))))))))
 
 (deftest typing-into-a-shell-tab
-  (let [opened (:state (ui-state/handle-all ui-state/initial-state
-                                            [[:repl-new-tab :shell]
-                                             [:host {:type :host/shell-status :tab "tab-1" :status :ready :label "bash"
-                                                     :cwd "/work/orchard" :message "Opened a terminal running bash."}]]))
+  (let [opened (:state (event-runs/handle-all ui-state/initial-state
+                                              [[:repl-new-tab :shell]
+                                               [:host {:type :host/shell-status :tab "tab-1" :status :ready :label "bash"
+                                                       :cwd "/work/orchard" :message "Opened a terminal running bash."}]]))
         {running :state run-effects :effects} (ui-state/handle opened [:repl-submit "ls -a"])]
     (testing "a command runs in the tab's terminal, shown after the folder it runs in"
       (is (= [{:type :view/shell-run :tab "tab-1" :id "eval-0" :command "ls -a"}] (sent-messages run-effects)))
       (is (= :running (get-in running [:repl :sessions "tab-1" :status])))
       (is (= [:input "orchard $ ls -a"] (last (log-of running "tab-1")))))
     (testing "output joins the log, and a failing exit and a new folder end the command"
-      (let [ended (:state (ui-state/handle-all running
-                                               [[:host {:type :host/shell-output :tab "tab-1" :id "eval-0" :text "src\n"}]
-                                                [:host {:type :host/shell-output :tab "tab-1" :id "eval-0" :text "test\n"}]
-                                                [:host {:type :host/shell-output :tab "tab-1" :id "eval-0" :done? true
-                                                        :exit-code 2 :cwd "/work"}]]))]
+      (let [ended (:state (event-runs/handle-all running
+                                                 [[:host {:type :host/shell-output :tab "tab-1" :id "eval-0" :text "src\n"}]
+                                                  [:host {:type :host/shell-output :tab "tab-1" :id "eval-0" :text "test\n"}]
+                                                  [:host {:type :host/shell-output :tab "tab-1" :id "eval-0" :done? true
+                                                          :exit-code 2 :cwd "/work"}]]))]
         (is (= [[:out "src\ntest\n"] [:info "Exited with code 2."]] (vec (take-last 2 (log-of ended "tab-1")))))
         (is (= [:ready "/work" {}] ((juxt :status :cwd :pending) (get-in ended [:repl :sessions "tab-1"]))))
         (is (= "work $ " (repl-state/shell-prompt (get-in ended [:repl :sessions "tab-1"]))))))
@@ -200,11 +201,11 @@
         (is (= :ready (get-in (:state (ui-state/handle state [:host {:type :host/shell-output :tab "tab-1" :id "panel-1"
                                                                      :done? true :exit-code 0}]))
                               [:repl :sessions "tab-1" :status])))
-        (is (= :running (get-in (:state (ui-state/handle-all running
-                                                             [[:host {:type :host/shell-output :tab "tab-1" :id "panel-2"
-                                                                      :command "make" :text ""}]
-                                                              [:host {:type :host/shell-output :tab "tab-1" :id "eval-0"
-                                                                      :done? true :exit-code 0}]]))
+        (is (= :running (get-in (:state (event-runs/handle-all running
+                                                               [[:host {:type :host/shell-output :tab "tab-1" :id "panel-2"
+                                                                        :command "make" :text ""}]
+                                                                [:host {:type :host/shell-output :tab "tab-1" :id "eval-0"
+                                                                        :done? true :exit-code 0}]]))
                                 [:repl :sessions "tab-1" :status]))
             "the tab runs while any of its commands does")))
     (testing "Ctrl+C goes to the terminal, and a closed terminal takes no more commands"
@@ -227,9 +228,9 @@
           "code typed into the pane runs there, read from that file so its ns form can load first"))
     (testing "a namespace the pane's code moves into brings the file holding it, or none outside the cloud"
       (let [moved (fn [namespace-name]
-                    (get-in (:state (ui-state/handle-all lifted [[:repl-submit "(in-ns 'elsewhere)"]
-                                                                 [:host {:type :host/repl-output :tab "tab-1" :id "eval-0"
-                                                                         :value "#namespace[elsewhere]" :ns namespace-name}]]))
+                    (get-in (:state (event-runs/handle-all lifted [[:repl-submit "(in-ns 'elsewhere)"]
+                                                                   [:host {:type :host/repl-output :tab "tab-1" :id "eval-0"
+                                                                           :value "#namespace[elsewhere]" :ns namespace-name}]]))
                             [:repl :sessions "tab-1"]))]
         (is (= ["app.core" "src/app/core.clj"] ((juxt :ns :ns-path) (moved "app.core"))))
         (is (= ["scratch" nil] ((juxt :ns :ns-path) (moved "scratch"))))))
@@ -247,7 +248,7 @@
         "a cycle loads in the order it was reached")
     (is (= [] (repl-state/load-order snapshot "web/page.js"))))
   (testing "the button loads the namespace the pane follows"
-    (let [following (:state (ui-state/handle-all (loaded) [[:toggle-repl] [:click-namespace "app.core"]]))
+    (let [following (:state (event-runs/handle-all (loaded) [[:toggle-repl] [:click-namespace "app.core"]]))
           {:keys [state effects]} (ui-state/handle following [:repl-load-following])]
       (is (= [{:type :view/repl-load-files :tab "tab-1" :id "eval-0"
                :paths ["src/app/util.cljc" "src/app/db.clj" "src/app/core.clj"]}]
@@ -256,14 +257,11 @@
       (is (seq (:notices (:state (ui-state/handle (loaded) [:repl-load-following]))))
           "without a page clicked, it says what to do"))))
 
-(defn- editing-file
-  "The state editing `text` as the file of `namespace-id` at `path`, the
-  caret at `position`."
-  [namespace-id path text position]
-  (let [with-sources (:state (ui-state/handle-all (loaded)
-                                                  [[:host {:type :host/sources :snapshot-id :working-tree
-                                                           :entries [{:namespace-id namespace-id :source-key [namespace-id [nil]]
-                                                                      :files [{:path path :text text}]}]}]]))]
+(defn- editing-file [namespace-id path text position]
+  (let [with-sources (:state (event-runs/handle-all (loaded)
+                                                    [[:host {:type :host/sources :snapshot-id :working-tree
+                                                             :entries [{:namespace-id namespace-id :source-key [namespace-id [nil]]
+                                                                        :files [{:path path :text text}]}]}]]))]
     (:state (ui-state/handle with-sources [:begin-editing {:namespace-id namespace-id :path path :position position
                                                            :columns 1 :rows 4}]))))
 
@@ -282,13 +280,13 @@
                (select-keys (get-in state [:inline-results [db-path 2]]) [:id :namespace-id :path :line :column :status])))
         (is (= [:input "app.db=> (+ a b)"] (last (log-of state "tab-1"))))
         (testing "its value shows at the end of its line, until the file is edited"
-          (let [answered (:state (ui-state/handle-all state [[:host {:type :host/repl-output :tab "tab-1" :id "eval-0" :value "3" :ns "app.db"}]
-                                                             [:host {:type :host/repl-output :tab "tab-1" :id "eval-0" :status ["done"]}]]))]
+          (let [answered (:state (event-runs/handle-all state [[:host {:type :host/repl-output :tab "tab-1" :id "eval-0" :value "3" :ns "app.db"}]
+                                                               [:host {:type :host/repl-output :tab "tab-1" :id "eval-0" :status ["done"]}]]))]
             (is (= {:status :value :text "3"} (result-of answered)))
             (is (empty? (:inline-results (:state (ui-state/handle answered [:edit :type " "])))))))
         (testing "an error shows its message, and a request that never reached a server says so"
           (is (= {:status :error :text "Divide by zero"}
-                 (result-of (:state (ui-state/handle-all
+                 (result-of (:state (event-runs/handle-all
                                      state
                                      [[:host {:type :host/repl-output :tab "tab-1" :id "eval-0"
                                               :err "Execution error (ArithmeticException) at app.db/add (db.clj:3).\nDivide by zero\n"}]
@@ -382,13 +380,25 @@
          (get-in (:state (ui-state/handle ui-state/initial-state
                                           [:host {:type :host/init :repl-geometry {:left 1 :top 2 :width 300 :height 200}}]))
                  [:repl :geometry]))
-      "the place comes back with the host's first message"))
+      "the place comes back with the host's first message")
+  (testing "the flipped UI has a place of its own"
+    (let [right {:left 40 :top 60 :width 520 :height 300}
+          left (assoc right :left 700)
+          flipped (reduce #(:state (ui-state/handle %1 %2)) ui-state/initial-state
+                          [[:save-repl-geometry right] [:toggle :ui-flipped?]])
+          {:keys [state effects]} (ui-state/handle flipped [:save-repl-geometry left])
+          message {:type :host/init :ui-flipped? true :repl-geometry right :left-repl-geometry left}]
+      (is (nil? (repl-state/shown-geometry flipped)))
+      (is (= left (repl-state/shown-geometry state)))
+      (is (= [{:type :view/save-preference :key :left-repl-geometry :value left}] (sent-messages effects)))
+      (is (= right (repl-state/shown-geometry (:state (ui-state/handle state [:toggle :ui-flipped?])))))
+      (is (= left (repl-state/shown-geometry (:state (ui-state/handle ui-state/initial-state [:host message]))))))))
 
 (deftest sessions-stand-in-the-grid
-  (let [opened (:state (ui-state/handle-all ui-state/initial-state
-                                            [[:repl-new-tab :shell]
-                                             [:host {:type :host/shell-status :tab "tab-1" :status :ready :terminal? true :label "bash"}]
-                                             [:repl-new-tab :repl]]))]
+  (let [opened (:state (event-runs/handle-all ui-state/initial-state
+                                              [[:repl-new-tab :shell]
+                                               [:host {:type :host/shell-status :tab "tab-1" :status :ready :terminal? true :label "bash"}]
+                                               [:repl-new-tab :repl]]))]
     (is (true? (get-in opened [:repl :sessions "tab-1" :terminal?])) "a shell in a pseudoterminal shows as a terminal")
     (testing "pinning the session the pane shows turns the pane to another the grid does not show"
       (let [{pinned :state effects :effects} (ui-state/handle opened [:pin-session "tab-2"])]
@@ -439,10 +449,10 @@
         (is (empty? (filter #(contains? #{:view/shell-open :view/repl-connect} (:type %)) (sent-messages kept-effects))))))))
 
 (deftest a-reloaded-view-gets-its-tabs-back
-  (let [state (:state (ui-state/handle-all ui-state/initial-state
-                                           [[:host {:type :host/repl-status :tab "tab-4" :status :connected :port 7888
-                                                    :message "Clojure 1.12.0 on port 7888"}]
-                                            [:host {:type :host/shell-status :tab "tab-6" :status :ready :label "zsh"}]]))]
+  (let [state (:state (event-runs/handle-all ui-state/initial-state
+                                             [[:host {:type :host/repl-status :tab "tab-4" :status :connected :port 7888
+                                                      :message "Clojure 1.12.0 on port 7888"}]
+                                              [:host {:type :host/shell-status :tab "tab-6" :status :ready :label "zsh"}]]))]
     (is (= ["tab-4" "tab-6"] (get-in state [:repl :tabs])))
     (is (= [:repl :shell] (mapv #(get-in state [:repl :sessions % :kind]) ["tab-4" "tab-6"])))
     (is (= "tab-4" (get-in state [:repl :active])) "the first tab the host names shows")
@@ -474,7 +484,7 @@
                                                                      :namespace-name "app.core" :line 1 :column 1}]))))))))
 
 (deftest a-symbol-the-cloud-defines-gets-a-hint
-  (let [following (connected (:state (ui-state/handle-all (loaded) [[:toggle-repl] [:click-namespace "app.db"]])) "tab-1")
+  (let [following (connected (:state (event-runs/handle-all (loaded) [[:toggle-repl] [:click-namespace "app.db"]])) "tab-1")
         submitted (:state (ui-state/handle following [:repl-submit "(add 1 2)"]))
         replied (fn [state err]
                   (log-of (:state (ui-state/handle state [:host {:type :host/repl-output :tab "tab-1" :id "eval-0" :err err}]))
@@ -483,7 +493,65 @@
                        "Ctrl+Alt+C Enter on its page loads it, as does the load button above.")]
            (last (replied submitted "Syntax error compiling at (REPL:1:1).\nUnable to resolve symbol: add in this context\n"))))
     (testing "in another namespace, the namespaces defining it"
-      (let [elsewhere (:state (ui-state/handle-all (loaded) [[:toggle-repl] [:click-namespace "app.core"] [:repl-submit "(add 1 2)"]]))]
+      (let [elsewhere (:state (event-runs/handle-all (loaded) [[:toggle-repl] [:click-namespace "app.core"] [:repl-submit "(add 1 2)"]]))]
         (is (= [:info "add is defined in app.db."] (last (replied elsewhere "Could not resolve symbol: add\n"))))))
     (testing "a symbol the cloud does not define gets none"
       (is (= :err (first (last (replied submitted "Unable to resolve symbol: subtract in this context\n"))))))))
+
+(def ^:private claude-code-agent
+  {:id "session-7" :name "Claude Code" :initials "CC" :hue 235 :present? true :since 5000 :place nil
+   :doing nil :reads [] :changes []})
+
+(defn- presence-of [agents]
+  [:host {:type :host/presence :agents agents :pins []}])
+
+(defn- launched-in [tab]
+  [:host {:type :host/agent-launched :agent "Claude Code" :terminal "bash" :tab tab :at 4000}])
+
+(defn- shell-opens [effects]
+  (filter #(= :view/shell-open (:type %)) (sent-messages effects)))
+
+(deftest starting-claude-code-brings-up-the-one-at-work
+  (let [started (after-all (loaded) [[:start-agent] (launched-in "tab-1")])
+        beside-it (fn [state] (after-all state [[:repl-new-tab :shell]]))]
+    (testing "with none at work, a shell tab starts it"
+      (is (= [{:type :view/shell-open :tab "tab-1" :start-agent? true}] (shell-opens (:effects (ui-state/handle (loaded) [:start-agent]))))))
+    (testing "while one starts, the click shows its tab and opens no other"
+      (let [{shown :state :keys [effects]} (ui-state/handle (beside-it started) [:start-agent])]
+        (is (= "tab-2" (get-in (beside-it started) [:repl :active])))
+        (is (= ["tab-1" true] ((juxt (comp :active :repl) (comp :open? :repl)) shown)))
+        (is (= ["tab-1" "tab-2"] (get-in shown [:repl :tabs])))
+        (is (empty? (shell-opens effects)))))
+    (testing "once it connected, the click shows its tab and follows it"
+      (let [connected (after-all started [(presence-of [claude-code-agent])])
+            {shown :state :keys [effects]} (ui-state/handle (beside-it connected) [:start-agent])]
+        (is (= "session-7" (get-in connected [:presence :tab-agents "tab-1"])) "the tab is the agent's")
+        (is (= "tab-1" (get-in shown [:repl :active])))
+        (is (= "session-7" (get-in shown [:presence :following])))
+        (is (empty? (shell-opens effects)))))
+    (testing "once the agent left, the click starts another"
+      (let [departed (after-all started [(presence-of [claude-code-agent]) (presence-of [])])]
+        (is (= [{:type :view/shell-open :tab "tab-2" :start-agent? true}] (shell-opens (:effects (ui-state/handle departed [:start-agent])))))))
+    (testing "when none came in time, the click starts another"
+      (let [overdue (after-all started [[:awaiting-overdue 1]])]
+        (is (= [{:type :view/shell-open :tab "tab-2" :start-agent? true}] (shell-opens (:effects (ui-state/handle overdue [:start-agent])))))))
+    (testing "the palette's command does as the click does"
+      (let [connected (after-all started [(presence-of [claude-code-agent])])]
+        (is (empty? (shell-opens (:effects (ui-state/handle connected [:host {:type :host/start-agent}])))))
+        (is (= [{:type :view/shell-open :tab "tab-1" :start-agent? true}]
+               (shell-opens (:effects (ui-state/handle (loaded) [:host {:type :host/start-agent}])))))))
+    (testing "a tab pinned to the grid stays where the grid shows it"
+      (let [connected (after-all started [(presence-of [claude-code-agent]) [:pin-session "tab-1"] [:repl-menu]])
+            {shown :state :keys [effects]} (ui-state/handle connected [:start-agent])]
+        (is (empty? (shell-opens effects)))
+        (is (= (get-in connected [:repl :active]) (get-in shown [:repl :active])))
+        (is (false? (get-in shown [:repl :menu-open?])) "the + menu closes whichever way the click goes")))
+    (testing "an agent connected from outside the cloud is followed, with a word on why no shell opened"
+      (let [outside (after-all (loaded) [(presence-of [claude-code-agent]) [:repl-menu]])
+            {shown :state :keys [effects]} (ui-state/handle outside [:start-agent])]
+        (is (true? (get-in outside [:repl :menu-open?])))
+        (is (false? (get-in shown [:repl :menu-open?])) "the + menu closes")
+        (is (empty? (shell-opens effects)))
+        (is (empty? (get-in shown [:repl :tabs])))
+        (is (= "session-7" (get-in shown [:presence :following])))
+        (is (= 1 (count (:notices shown))))))))

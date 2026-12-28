@@ -1,13 +1,12 @@
 (ns codecloud.agents.tools
-  "The hub's own description and the tools it relays from wavescope-mcp,
-  worded for CodeCloud and taking workspace-relative paths. The cloud's own
-  tools live in codecloud.agents.cloud-tools."
+  "What the hub tells agents of itself, and wavescope-mcp's tools as it
+  passes them on. The cloud's own are in codecloud.agents.cloud-tools."
   (:require [clojure.string :as string]
+            [codecloud.agents.cloud-tools.common :as common]
             [codecloud.agents.presence :as presence]))
 
 (def reporting-levels
-  "How much agents report of their work to the person, loudest first.
-  Each report costs the agent tokens, so quieter levels cost less."
+  "Loudest first. Every report costs the agent tokens."
   [:full :agents :brief :off])
 
 (defn- reporting-guidance [reporting]
@@ -25,8 +24,7 @@
       nil)))
 
 (defn instructions
-  "What the hub tells every agent about itself when it connects, saying
-  as much about reporting as `reporting` asks."
+  "Sent when an agent connects."
   [reporting]
   (string/join
    " "
@@ -45,26 +43,19 @@
                  "The cloud's tools count lines from 1, as editors do, and wavescope's count from 0.")])))
 
 (def path-arguments
-  "Arguments that name files or folders, which the hub makes absolute and
-  keeps within the workspace before wavescope sees them."
+  "The hub makes these absolute and keeps them in the workspace."
   #{"file" "directory"})
 
 (def cursor-tools
-  "wavescope's tools that read around the person's caret. The hub tells
-  wavescope where the caret is before passing a call on."
+  "These read around the person's caret, which the hub tells wavescope first."
   #{"get_cursor_context" "get_cursor_important_positions"})
 
 (def ^:private file-property
   {"type" "string"
    "description" "Path to the file, absolute or relative to the workspace folder"})
 
-(def ^:private read-only
-  "Annotations telling clients a tool only reads, so they may run it
-  without asking first."
-  {"readOnlyHint" true "openWorldHint" false})
-
 (def wavescope-tools
-  "wavescope-mcp 1.0.14's tools that agents get."
+  "From wavescope-mcp 1.0.14."
   [{"name" "query_wavelet_context"
     "title" "Code around a line"
     "description" (str "A file around one line at three resolutions: the exact lines nearest the center, "
@@ -77,7 +68,7 @@
                                  "radius" {"type" "integer" "minimum" 10 "maximum" 2000 "default" 300
                                            "description" "Lines to consider before and after the center together"}}
                    "required" ["file" "center"]}
-    "annotations" read-only}
+    "annotations" common/read-only}
    {"name" "get_summary_at_scale"
     "title" "Summary of a range"
     "description" (str "A compressed view of a range of lines built from the structural peaks at one scale; "
@@ -91,7 +82,7 @@
                                  "scale" {"type" "integer" "minimum" 1 "maximum" 128
                                           "description" "Wavelet scale: 1 and 2 fine, 4 to 16 medium, 32 to 128 coarse"}}
                    "required" ["file" "start" "end"]}
-    "annotations" read-only}
+    "annotations" common/read-only}
    {"name" "get_important_positions"
     "title" "Landmarks"
     "description" (str "Structurally important lines, such as function and class boundaries and imports, "
@@ -106,7 +97,7 @@
                                                     "description" "Weakest landmark to include; lower finds more"}
                                  "limit" {"type" "integer" "minimum" 1 "maximum" 100 "default" 20
                                           "description" "Most landmarks to return"}}}
-    "annotations" read-only}
+    "annotations" common/read-only}
    {"name" "diff_wavelet_context"
     "title" "Structural changes"
     "description" (str "How a file's structure changed between two git revisions: boundaries added, removed, "
@@ -124,7 +115,7 @@
                                  "window" {"type" "integer" "minimum" 1 "maximum" 50 "default" 2
                                            "description" "Farthest a boundary may move, in lines, and still count as shifted"}}
                    "required" ["file" "baseRef"]}
-    "annotations" read-only}
+    "annotations" common/read-only}
    {"name" "get_complexity_heatmap"
     "title" "Dense code"
     "description" (str "Per-line irregularity scores for a file, higher where code is structurally dense, "
@@ -134,7 +125,7 @@
                                  "lossy_bits" {"type" "integer" "minimum" 0 "maximum" 8 "default" 0
                                                "description" "Low bits dropped before scoring; 0 keeps full precision"}}
                    "required" ["file"]}
-    "annotations" read-only}
+    "annotations" common/read-only}
    {"name" "get_cursor_context"
     "title" "Code around the person's caret"
     "description" (str "wavescope's three resolutions around the person's caret, in the file it is in, or in "
@@ -143,7 +134,7 @@
                    "properties" {"file" {"type" "string"
                                          "description" (str "A file the caret has been in, absolute or relative to the "
                                                             "workspace folder; leave it out for the caret's own file")}}}
-    "annotations" read-only}
+    "annotations" common/read-only}
    {"name" "get_cursor_important_positions"
     "title" "Landmarks near the person's caret"
     "description" "Structurally important lines near the person's caret, ranked by nearness and strength."
@@ -153,32 +144,25 @@
                                                             "workspace folder; leave it out for the caret's own file")}
                                  "limit" {"type" "integer" "minimum" 1 "maximum" 50 "default" 10
                                           "description" "Most landmarks to return"}}}
-    "annotations" read-only}])
+    "annotations" common/read-only}])
 
 (def wavescope-bands
-  "How much of wavescope's view around a line agents get: :fine, the nearest
-  lines in full, or :all, adding the outer signatures, sections, and nearby
-  peaks."
+  ":fine is the nearest lines in full. :all adds outer signatures,
+  sections, and nearby peaks."
   [:fine :all])
 
 (def band-tools
-  "wavescope's tools answering with bands at several resolutions around
-  a line."
+  "These answer with several bands around a line."
   #{"query_wavelet_context" "get_cursor_context"})
 
 (def ^:private fine-band-descriptions
-  "What the tools reading around a line say of themselves while they
-  return the fine band alone."
   {"query_wavelet_context" (str "The exact lines of a file nearest one line, a fifth of the radius on either side and "
                                 "at least ten. Reads part of a file without reading all of it; page_details "
                                 "outlines a whole one.")
    "get_cursor_context" (str "The exact lines nearest the person's caret, in the file it is in, or in another file it "
                              "was last in when that file is named.")})
 
-(defn listed-wavescope-tools
-  "wavescope's tools as agents see them, those reading around a line
-  described for `bands`, one of wavescope-bands."
-  [bands]
+(defn listed-wavescope-tools [bands]
   (if (= :all bands)
     wavescope-tools
     (mapv (fn [tool]
@@ -188,9 +172,8 @@
           wavescope-tools)))
 
 (defn fine-band-only
-  "wavescope's answer about the code around a line, parsed with string
-  keys, keeping of its bands the fine one alone and leaving out its
-  peaks, which mostly repeat the fine band's lines."
+  "Leaves out the peaks too, which mostly repeat the band's lines. `answer`
+  has string keys."
   [answer]
   (if (map? (get answer "bands"))
     (-> answer
@@ -199,8 +182,7 @@
     answer))
 
 (defn summary-by-line
-  "get_summary_at_scale's text with its lines in line order, the gaps
-  between peaks marked again. Text without peaks comes back as it is."
+  "Puts get_summary_at_scale's lines in line order, with the gaps marked again."
   [text]
   (let [read-entry (fn [line]
                      (if-let [[_ position content] (re-matches #"\[(\d+)\] (.*)" line)]
@@ -225,7 +207,7 @@
                              (< last-shown range-end) (conj (gap (inc last-shown) range-end))))))))
 
 (defn positions-under
-  "Takes get_important_positions' answer parsed with string keys. Give
+  "For get_important_positions' answer, parsed with string keys. Give
   `searched-folder` as the workspace names it, with forward slashes and no
   trailing one, or blank for the workspace itself."
   [search-answer searched-folder]
@@ -242,16 +224,14 @@
                                                                        (str "(" workspace-name ")")))))))))))
 
 (defn wavescope-read
-  "What a call of wavescope's `tool-name` read, as {:path :start :end
-  :line :doing} with one-based lines; `shown-range` holds the zero-based
-  lines shown in full."
+  "What a call read, {:path :start :end :line :doing}, one-based.
+  `shown-range` is zero-based."
   [tool-name arguments shown-range]
   (let [file (get arguments "file")
         file-name (presence/file-name file)
         center (let [given (get arguments "center")] (when (number? given) (max 0 (int given))))
-        ;; wavescope shows the lines within a fifth of its radius of the
-        ;; center in full, and at least ten either side; its radius is 300
-        ;; unless a call gives another.
+        ;; wavescope shows a fifth of its radius around the center in full,
+        ;; and at least ten lines. The radius is 300 unless given.
         default-radius 300
         least-reach 10
         shown (cond

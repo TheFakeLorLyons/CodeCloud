@@ -1,6 +1,7 @@
 (ns codecloud.presentation.windows-state-test
   (:require [clojure.test :refer [deftest is testing]]
             [clojure.walk :as walk]
+            [codecloud.presentation.event-runs :as event-runs]
             [codecloud.presentation.page :as page]
             [codecloud.presentation.scene :as scene]
             [codecloud.presentation.ui-state :as ui-state]
@@ -10,11 +11,10 @@
   (filter #(= message-type (get-in % [1 :type])) effects))
 
 (defn- after [state & events]
-  (:state (ui-state/handle-all state events)))
+  (:state (event-runs/handle-all state events)))
 
 (defn- in-doubles
-  "`places` with every number a double, so a computed 120.0 equals 120 on
-  the JVM as it does in JavaScript."
+  "So 120 equals 120.0 on the JVM too."
   [places]
   (walk/postwalk #(if (number? %) (double %) %) places))
 
@@ -322,12 +322,6 @@
         (is (= ["window-3"] (map #(get-in % [1 :id]) (sent again-effects :view/window-open))))))
     (testing "content for a window that is gone is let go"
       (is (= {} (:window-contents (after ui-state/initial-state [:host {:type :host/window :id "window-7" :version 1 :url "x"}])))))))
-
-(deftest the-title-can-keep-quiet
-  (let [{quiet :state effects :effects} (ui-state/handle ui-state/initial-state [:toggle-title-summary])]
-    (is (true? (:title-summary-hidden? quiet)))
-    (is (= [{:type :view/save-preference :key :title-summary-hidden? :value true}] (map second effects)))
-    (is (true? (:title-summary-hidden? (after ui-state/initial-state [:host {:type :host/init :title-summary-hidden? true}]))))))
 
 (deftest pinned-pages-read-as-one-column
   (let [files [{:path "src/app/long.clj" :line-count 300 :longest-line 60}]

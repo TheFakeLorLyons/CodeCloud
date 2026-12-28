@@ -1,12 +1,12 @@
 (ns codecloud.presentation.palette
-  "Every color of the day and night skies, in Oklch. Bright red marks parse
-  errors, deeper red cycles, amber import loops, and black pages in
-  languages CodeCloud reads only as text."
-  (:require [codecloud.presentation.color :as color]))
+  "Every color of the day and night skies, in Oklch. Bright red is for
+  parse errors, deeper red for cycles, amber for import loops, and black
+  for languages read only as text."
+  (:require [codecloud.languages.catalog :as catalog]
+            [codecloud.presentation.color :as color]))
 
-(def themes
-  "Oklch color of each role on each sky. Dusk holds only the sky and
-  cloud colors that day and night pass through."
+(def ^:private themes
+  "Dusk holds only what day and night pass through."
   {:day {:importance-low [0.80 0.03 150]
          :importance-high [0.60 0.165 148]
          :page-cycle [0.97 0.02 28]
@@ -31,6 +31,8 @@
          :line-added [0.70 0.19 146]
          :line-changed [0.80 0.17 86]
          :line-removed [0.62 0.22 25]
+         :line-missing [0.56 0.012 260]
+         :line-committed [0.74 0.012 260]
          :accent [0.50 0.15 268]
          :selection [0.84 0.08 250]
          :bracket-match [0.80 0.09 195]
@@ -68,6 +70,8 @@
            :line-added [0.72 0.18 148]
            :line-changed [0.85 0.16 92]
            :line-removed [0.66 0.21 24]
+           :line-missing [0.60 0.015 265]
+           :line-committed [0.13 0.01 265]
            :accent [0.80 0.12 268]
            :selection [0.48 0.1 265]
            :bracket-match [0.47 0.08 195]
@@ -87,24 +91,12 @@
           :cloud [0.88 0.06 45]
           :cloud-shade [0.6 0.07 335]}})
 
-(def language-accents
-  "Each analyzed language family's Language layer color per sky, every
-  pair at least 16 apart in Oklab, Delta E times 100, and 6 under color
-  blindness. Reds stay free for cycles and errors."
-  {:day {:clojure [0.50 0.15 145] :python [0.50 0.16 258] :javascript [0.80 0.15 98] :css [0.65 0.15 305]
-         :html [0.68 0.16 55] :shell [0.72 0.12 190] :c [0.42 0.20 330]}
-   :night {:clojure [0.60 0.15 150] :python [0.66 0.15 258] :javascript [0.92 0.14 100] :css [0.82 0.13 305]
-           :html [0.80 0.14 52] :shell [0.84 0.12 190] :c [0.58 0.20 330]}})
-
 (def unclassified
-  "{:day :night} of pages in a language CodeCloud reads only as text,
-  black by day and a dark gray by night, where black would vanish."
+  "Dark gray by night, where black would vanish."
   {:day [0.25 0.01 260] :night [0.40 0.01 260]})
 
 (def chooser-colors
-  "Colors the color chooser offers, a deep and a light tone of twelve hues
-  at the lightness folder colors take on each sky, all clear of the reds
-  that mark cycles and parse errors."
+  "A deep and a light tone of twelve hues, clear of the reds."
   (let [hues [55 80 105 130 155 180 205 230 255 280 305 330]
         tones [{:day [0.54 0.15] :night [0.72 0.14]}
                {:day [0.70 0.13] :night [0.86 0.105]}]]
@@ -113,20 +105,15 @@
            {:day [day-lightness day-chroma hue] :night [night-lightness night-chroma hue]}))))
 
 (def ^:private other-language-accent
-  "The warm gray of an analyzed language without a hue of its own."
+  "For an analyzed language without a color of its own."
   {:day [0.55 0.02 80] :night [0.72 0.02 80]})
 
-(defn language-accent
-  "Oklch color on one theme of a Language layer entry, a language family
-  or :unclassified."
-  [theme-name family]
+(defn language-accent [theme-name family]
   (if (= :unclassified family)
     (get unclassified theme-name)
-    (get-in language-accents [theme-name family] (get other-language-accent theme-name))))
+    (get (:accent (catalog/language family) other-language-accent) theme-name)))
 
 (def syntax-colors
-  "CodeCloud's own token colors for code, chosen to read on each theme's
-  pages."
   {:day {:text [0.30 0.03 255]
          :comment [0.58 0.02 255]
          :string [0.50 0.12 150]
@@ -153,8 +140,7 @@
            :gutter [0.52 0.02 255]}})
 
 (defn theme-key
-  "The theme drawn for a night amount between 0 (day) and 1 (night).
-  Text is redrawn when the sky passes halfway."
+  "Turns over halfway through the dusk."
   [night-amount]
   (if (< night-amount 0.5) :day :night))
 
@@ -162,7 +148,7 @@
   (get-in themes [theme-name color-key]))
 
 (defn- hex-table [colors-by-theme]
-  (into {} (map (fn [[theme-name colors]] [theme-name (update-vals colors color/oklch->hex)])) colors-by-theme))
+  (update-vals colors-by-theme #(update-vals % color/oklch->hex)))
 
 (def ^:private theme-hexes (hex-table themes))
 
@@ -170,9 +156,7 @@
   (get-in theme-hexes [theme-name color-key]))
 
 (def ^:private blend-tones
-  "How a blend becomes edge and glass per sky, the edge keeping its hue
-  and chroma at a readable lightness and the glass taking the hue at low
-  chroma. Gray is the unblended look."
+  "How a blend becomes a page's edge and glass."
   {:day {:edge-lightness [0.42 0.80]
          :glass-lightness 0.955
          :glass-lightness-swing 0.08
@@ -188,10 +172,7 @@
            :gray-edge [0.70 0.012 260]
            :gray-glass [0.245 0.008 262]}})
 
-(defn- blended-oklch
-  "{:panel :accent} on one theme for a page whose layers blend to
-  `blended`, an Oklch color, or nil for a page none of them colors."
-  [theme-name blended]
+(defn- blended-oklch [theme-name blended]
   (let [{[least-edge most-edge] :edge-lightness
          :keys [glass-lightness glass-lightness-swing glass-chroma-share most-glass-chroma gray-edge gray-glass]}
         (get blend-tones theme-name)
@@ -205,9 +186,7 @@
       {:accent gray-edge :panel gray-glass})))
 
 (defn page-oklch
-  "{:panel :accent} of a page on one theme from its spec's :blend, {:day
-  :night} or nil, overridden by :parse-error?, :cyclic?, or
-  :cycle-warning?."
+  "{:panel :accent}. An error or a cycle overrides the blend."
   [theme-name {:keys [blend cyclic? cycle-warning? parse-error?]}]
   (cond
     parse-error? {:panel (color-of theme-name :page-parse-error) :accent (color-of theme-name :parse-error)}
@@ -215,10 +194,7 @@
     :else (cond-> (blended-oklch theme-name (get blend theme-name))
             cycle-warning? (assoc :accent (color-of theme-name :cycle-warning)))))
 
-(defn page-rgb
-  "Page colors as gamma-encoded RGB for both themes, {:day {:panel
-  :accent} :night {:panel :accent}}, blended while the sky turns."
-  [color-spec]
+(defn page-rgb [color-spec]
   (into {}
         (map (fn [theme-name]
                [theme-name (update-vals (page-oklch theme-name color-spec) color/oklch->rgb)]))
@@ -230,18 +206,14 @@
     (nth (color/oklab->oklch [0 (+ green-red pull-green-red) (+ blue-yellow pull-blue-yellow)]) 2)))
 
 (def ^:private cloud-tints
-  "Lightness and chroma of a tinted cloud's tones per sky and tint. By
-  night a cloud keeps its moonlit blue, leaning toward the folder's hue
-  only by :lean, since turning further passes through pink."
+  "By night a cloud only leans toward its folder's hue, since turning
+  further passes through pink."
   {:day {:slight {:light [0.978 0.014] :shade [0.86 0.03]}
          :strong {:light [0.968 0.03] :shade [0.835 0.06]}}
    :night {:slight {:light [0.536 0.03] :shade [0.316 0.038] :lean 0.3}
            :strong {:light [0.54 0.036] :shade [0.32 0.046] :lean 0.5}}})
 
-(defn folder-cloud-oklch
-  "{:light :shade} of a folder cloud on one theme, tinted toward `hue` by
-  `tint`, :slight or :strong, or plain without a hue or a tint."
-  [theme-name hue tint]
+(defn folder-cloud-oklch [theme-name hue tint]
   (let [plain {:light (color-of theme-name :cloud)
                :shade (color-of theme-name :cloud-shade)}]
     (if-let [{:keys [lean] :as tones} (when hue (get-in cloud-tints [theme-name tint]))]
@@ -255,10 +227,7 @@
             [:light :shade])
       plain)))
 
-(defn folder-cloud-rgb
-  "Folder cloud colors for `hue` and `tint` as gamma-encoded RGB for both
-  themes: {:day {:light :shade} :night {:light :shade}}."
-  [hue tint]
+(defn folder-cloud-rgb [hue tint]
   (into {}
         (map (fn [theme-name]
                [theme-name (update-vals (folder-cloud-oklch theme-name hue tint) color/oklch->rgb)]))
@@ -267,9 +236,7 @@
 (defn blended-rgb [color-key night-amount]
   (color/oklch->rgb (color/mix-oklch (color-of :day color-key) (color-of :night color-key) night-amount)))
 
-(defn mix-rgb
-  "Linear blend of two RGB colors."
-  [[from-red from-green from-blue] [to-red to-green to-blue] share]
+(defn mix-rgb [[from-red from-green from-blue] [to-red to-green to-blue] share]
   [(+ from-red (* share (- to-red from-red)))
    (+ from-green (* share (- to-green from-green)))
    (+ from-blue (* share (- to-blue from-blue)))])

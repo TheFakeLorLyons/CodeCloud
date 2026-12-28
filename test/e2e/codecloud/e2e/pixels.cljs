@@ -1,13 +1,11 @@
 (ns codecloud.e2e.pixels
-  "Measures what a region of the screen shows, for checks no hook answers,
-  such as whether text stands out from what lies behind it."
+  "What part of the screen looks like, where no hook can tell."
   (:require [codecloud.e2e.dom :as dom]
             [promesa.core :as p]))
 
 (defn stats
-  "{:luminance :spread :mean} of `clip`, {:x :y :width :height} in CSS
-  pixels. The page decodes its own screenshot, which VS Code's workbench
-  allows where it refuses a fetch."
+  "{:luminance :spread :mean}. The page decodes its own screenshot, since
+  VS Code's workbench refuses a fetch."
   [page clip]
   (p/let [image (.screenshot page (clj->js {:clip clip}))
           measured (dom/evaluate page "async (base64) => {
@@ -33,7 +31,7 @@
     (js->clj measured :keywordize-keys true)))
 
 (defn contrast
-  "The WCAG contrast ratio of two relative luminances."
+  "WCAG's ratio."
   [first-luminance second-luminance]
   (let [lighter (max first-luminance second-luminance)
         darker (min first-luminance second-luminance)

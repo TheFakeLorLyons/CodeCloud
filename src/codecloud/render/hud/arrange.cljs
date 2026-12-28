@@ -1,6 +1,5 @@
 (ns codecloud.render.hud.arrange
-  "The arrange panel, setting placement, headers, color layers, code
-  colors, and spacing, and putting moved pages back."
+  "The Arrange pane."
   (:require [codecloud.presentation.arrangement :as arrangement]
             [codecloud.presentation.arranging :as arranging]
             [codecloud.presentation.layer-coloring :as layer-coloring]
@@ -8,11 +7,11 @@
             [codecloud.render.dom :as dom]
             [codecloud.render.hud.dock :as dock]
             [codecloud.render.hud.swatches :as swatches]
-            [codecloud.render.icons :as icons]))
+            [codecloud.render.icons :as icons]
+            [codecloud.render.typing :as typing]))
 
 (defn- spread->slider
-  "Slider position for a spacing, logarithmic so halving and doubling
-  take equal travel."
+  "Logarithmic, so halving and doubling move it equally."
   [cloud-spread]
   (js/Math.log cloud-spread))
 
@@ -29,19 +28,16 @@
       label])])
 
 (defn- offers-headers?
-  "True when the cloud holds pages the header modes place, worked out
-  once a snapshot and kept in `cache`."
-  [cache snapshot]
-  (let [[cached-snapshot cached-answer] @cache]
-    (if (identical? cached-snapshot snapshot)
-      cached-answer
+  "Asked once for each snapshot."
+  [shown snapshot]
+  (let [[asked-snapshot asked-answer] (:headers @shown)]
+    (if (identical? asked-snapshot snapshot)
+      asked-answer
       (let [answer (pairing/offers-header-modes? snapshot)]
-        (reset! cache [snapshot answer])
+        (swap! shown assoc :headers [snapshot answer])
         answer))))
 
-(defn- layer-row
-  "A color layer's checkbox and preview."
-  [dispatch contexts {layer-key :key :keys [label alone?] :as layer}]
+(defn- layer-row [dispatch contexts {layer-key :key :keys [label alone?] :as layer}]
   [:li
    [:label.layer-row {:title (when alone? "While on, it colors the pages by itself")}
     [:input.layer-toggle {:type "checkbox"
@@ -50,11 +46,7 @@
     [:span.layer-name label]
     (swatches/preview layer (get contexts layer-key))]])
 
-(defn- color-section
-  "Color layer checkboxes, built-in first, then the cloud file's, whether
-  Ctrl+Shift hides new code while Changes is on, and with folder clouds in
-  view, whether they take their folders' colors."
-  [dispatch {:keys [layer-registry layer-contexts arrangement]}]
+(defn- color-section [dispatch {:keys [layer-registry layer-contexts arrangement]}]
   (let [cloud-file-layer? #(= "cloud" (namespace (:key %)))
         [built-in declared] ((juxt remove filter) cloud-file-layer? layer-registry)]
     [:section.arrange-section
@@ -71,13 +63,11 @@
              [:ul.layer-list (map #(layer-row dispatch layer-contexts %) declared)]))
      (when (arrangement/shows-folder-clouds? arrangement)
        [:label.layer-row.tint-row
-        [:input.cloud-tint-toggle {:type "checkbox" :on-change #(dispatch [:toggle-cloud-tint])}]
+        [:input.cloud-tint-toggle {:type "checkbox" :on-change #(dispatch [:toggle :tint-clouds?])}]
         [:span.layer-name "Tinted clouds"]])]))
 
 (defn- show-layers!
-  "Checks the boxes in place, so a toggled box keeps focus, shows whether
-  Ctrl+Shift hides new code only while Changes is on, and offers Defaults
-  while the layers differ from them."
+  "In place, so a toggled box keeps the focus."
   [^js root state]
   (let [enabled (into #{} (map str) (:active-layers state))]
     (doseq [^js toggle (array-seq (.querySelectorAll root ".layer-toggle"))]
@@ -90,9 +80,7 @@
     (when-let [defaults-button (dom/find-in root ".default-layers")]
       (dom/toggle-class! defaults-button "is-hidden" (layer-coloring/colored-by-default? state)))))
 
-(defn- code-section
-  "The switch giving code the editor theme's colors."
-  [dispatch]
+(defn- code-section [dispatch]
   [:section.arrange-section
    [:h3 "Code"]
    [:label.layer-row.switch-row
@@ -100,10 +88,7 @@
     [:span.layer-name "Editor theme colors"]]
    [:p.arrange-note.editor-colors-missing "The editor theme's files could not be read."]])
 
-(defn- show-code-colors!
-  "Checks the editor colors switch in place, and notes when the theme
-  could not be read while the switch is on."
-  [^js root {:keys [settings editor-colors editor-colors-read?]}]
+(defn- show-code-colors! [^js root {:keys [settings editor-colors editor-colors-read?]}]
   (when-let [^js toggle (dom/find-in root ".editor-colors-toggle")]
     (set! (.-checked toggle) (true? (:editor-colors? settings))))
   (when-let [note (dom/find-in root ".editor-colors-missing")]
@@ -145,7 +130,7 @@
      icons/put-back [:span "Reset to default"]]]))
 
 (defn- attach-slider!
-  "Previews spacing while the slider moves and keeps it on release."
+  "Remembered on release."
   [^js root dispatch]
   (let [^js slider (dom/find-in root ".spacing-slider")
         chosen-spread #(slider->spread (js/parseFloat (.-value slider)))]
@@ -153,10 +138,7 @@
     (.addEventListener slider "change" #(dispatch [:set-spread (chosen-spread)]))
     slider))
 
-(defn- show-spread!
-  "Moves the slider to `spread` unless already there, and offers the
-  usual spacing when it differs."
-  [^js root ^js slider cloud-spread]
+(defn- show-spread! [^js root ^js slider cloud-spread]
   (let [position (spread->slider cloud-spread)
         tolerance 0.001]
     (when (> (js/Math.abs (- (js/parseFloat (.-value slider)) position)) tolerance)
@@ -166,25 +148,21 @@
 
 (def panel
   {:id :arrange
-   :mount (fn [dispatch]
+   :mount (fn [_dispatch]
             (let [root (dom/element [:aside.hud-arrange {:aria-label "Arrange"}])]
-              ;; The panel's own keys stay out of the cloud, except Escape, which closes it.
-              (.addEventListener root "keydown" (fn [^js event]
-                                                  (when-not (= "Escape" (.-key event))
-                                                    (.stopPropagation event))))
-              {:root root :dispatch dispatch :shown (atom nil) :slider (atom nil) :headers (atom nil)}))
-   :update (fn [{:keys [root dispatch shown slider headers]} {:keys [arrange-open? arrangement header-mode
-                                                                     layer-registry layer-contexts snapshot] cloud-spread :spread
-                                                              :as state}]
+              (typing/keep-used-keys! root)
+              {:root root}))
+   :update (fn [{:keys [root dispatch shown]} {:keys [arrange-open? arrangement header-mode layer-registry layer-contexts snapshot]
+                                                 cloud-spread :spread
+                                                 :as state}]
              (dom/toggle-class! root "is-open" arrange-open?)
              (when arrange-open?
-               (let [headers? (offers-headers? headers snapshot)
-                     shown-key [arrangement header-mode headers? layer-registry layer-contexts]]
-                 (when (not= shown-key @shown)
-                   (reset! shown shown-key)
-                   (dom/replace-children! root (arrange-content dispatch state headers?))
-                   (reset! slider (attach-slider! root dispatch))))
+               (let [headers? (offers-headers? shown snapshot)]
+                 (dom/on-change! shown :content [arrangement header-mode headers? layer-registry layer-contexts]
+                                 (fn []
+                                   (dom/replace-children! root (arrange-content dispatch state headers?))
+                                   (swap! shown assoc :slider (attach-slider! root dispatch)))))
                (show-layers! root state)
                (show-code-colors! root state)
                (set! (.-disabled (dom/find-in root ".reset-arrangement-button")) (arranging/arranged-by-default? state))
-               (show-spread! root @slider cloud-spread)))})
+               (show-spread! root (:slider @shown) cloud-spread)))})

@@ -1,34 +1,22 @@
 (ns codecloud.presentation.terminal
-  "Terminal output as plain lines for a log, without escape sequences,
-  carriage returns redrawing a line and backspaces taking back a character.
-  `feed` returns the lines a chunk completes, and `flush-line` the rest."
+  "Terminal output as plain lines for a log."
   (:require [clojure.string :as string]))
 
-(def empty-state
-  "What `feed` keeps between chunks before any output, with no partial
-  escape sequence and no partial line."
-  {:escape "" :line ""})
+(def empty-state {:escape "" :line ""})
 
 (def ^:private escape-sequence
-  "Escape sequences a terminal reads, among them control sequences such as
-  colors, strings such as titles and shell integration marks, character
-  set choices, and two-character escapes such as saving the cursor."
   #"\u001b(?:\[[0-?]*[ -/]*[@-~]|[\]PX^_][^\u0007\u001b]*(?:\u0007|\u001b\\)|[()*+][0-9A-Za-z]|[0-OQ-WYZ\\`a-~])")
 
 (def ^:private redraw-sequence
-  "Control sequences that move the cursor up or switch to the alternate
-  screen, which programs drawing over the terminal in place send."
+  "Sent by programs that draw over the terminal in place."
   #"\u001b\[(?:\?1049h|\?47h|\d*[AF])")
 
 (def ^:private column-mark
-  "Marks the column a cursor move goes to, which the line reads once it
-  knows how long it is."
+  "Stands for a cursor move until the line's length is known."
   \uE000)
 
 (defn- spacing
-  "What an escape sequence leaves in the text. Moving the cursor forward
-  leaves spaces and moving it to a column leaves a mark, as programs that
-  place words by column write no spaces between them."
+  "Programs that place words by column write no spaces between them."
   [escape-text]
   (if-let [[_ amount final] (re-matches #"\u001b\[(\d*)([CG])" escape-text)]
     (let [amount (max 1 (or (parse-long amount) 1))]
@@ -38,19 +26,14 @@
     ""))
 
 (def ^:private unfinished-escape
-  "The start of an escape sequence that the text ends inside."
+  "At the end of a chunk."
   #"\u001b(?:\[[0-?]*[ -/]*|[\]PX^_][^\u0007\u001b]*\u001b?|[()*+])?")
 
-(defn- split-escape
-  "`text` without its escape sequences, and an escape sequence at its end
-  still missing its last characters. An escape of no known kind goes,
-  leaving what follows it."
-  [text]
+(defn- split-escape [text]
   (let [longest-pending 4096
         cleaned (string/replace text escape-sequence spacing)
         last-escape (string/last-index-of cleaned "\u001b")
-        ;; A string still waiting for its terminator may end in that
-        ;; terminator's first half, so the escape before the last counts.
+        ;; The terminator of an unfinished string may itself be cut in half.
         start (some (fn [index] (when (and index (re-matches unfinished-escape (subs cleaned index))) index))
                     [(when (pos? (or last-escape 0)) (string/last-index-of cleaned "\u001b" (dec last-escape)))
                      last-escape])
@@ -58,20 +41,16 @@
         kept (if start (subs cleaned 0 start) cleaned)]
     (if (and pending (<= (count pending) longest-pending))
       [kept pending]
-      ;; A sequence this long never ends; dropping it keeps memory bounded.
+      ;; A sequence this long never ends. Dropping it bounds the memory.
       [kept ""])))
 
-(defn- printable-character?
-  "True for the characters a log shows, which are all but control
-  characters, tabs excepted."
-  [character]
+(defn- printable-character? [character]
   (let [code #?(:clj (int character) :cljs (.charCodeAt character 0))]
     (or (= 9 code) (and (>= code 32) (not= 127 code)))))
 
 (defn feed
-  "Reads `chunk` after what `state` kept, as {:state :lines :redraws?},
-  :lines every line it completed and :redraws? true when it drew over
-  lines above, which plain lines cannot show."
+  "{:state :lines :redraws?}. :redraws? when it drew over earlier lines,
+  which a log can't show."
   [{:keys [escape line]} output]
   (let [input (str escape output)
         redraws? (boolean (re-find redraw-sequence input))
@@ -102,7 +81,6 @@
             :else (recur (inc index) current completed)))))))
 
 (defn flush-line
-  "Returns {:state :lines} handing back the line `state` holds, without a
-  newline, such as a prompt that waits for input."
+  "The line without a newline, such as a prompt."
   [{:keys [line]}]
   {:state empty-state :lines line})

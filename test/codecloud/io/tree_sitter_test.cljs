@@ -1,39 +1,36 @@
 (ns codecloud.io.tree-sitter-test
-  "Checks that the recorded tree-sitter matches the JVM tests read are the
-  grammars' own. With CODECLOUD_RECORD set, records them again."
+  "The recorded tree-sitter matches are the grammars' own. CODECLOUD_RECORD
+  records them again."
   (:require ["fs" :as fs]
             ["path" :as path]
             [cljs.test :refer [async deftest is]]
             [clojure.string :as string]
             [codecloud.fixtures :as fixtures]
             [codecloud.io.tree-sitter :as tree-sitter]
-            [codecloud.languages.c-family :as c-family]
-            [codecloud.languages.catalog :as catalog]
-            [codecloud.model.source :as source]))
+            [codecloud.languages :as languages]
+            [codecloud.languages.catalog :as catalog]))
 
-(defn- recorded-paths
-  "The C and C++ files whose matches are recorded, relative to the
-  project's root."
-  []
+(defn- recorded-paths []
   (conj (vec (for [[path text] (fixtures/file-texts fixtures/polyglot-root)
-                   :when (:syntax-tree? (catalog/language-for path (first (string/split-lines text))))]
+                   :when (:grammar (catalog/language-for path (first (string/split-lines text))))]
                (str fixtures/polyglot-root "/" path)))
         "test-resources/c-family/sample.cpp"))
 
 (defn- live-matches
-  "{path {grammar matches}} for each recorded file, parsed now with the
-  grammar the C family adapter would choose, as the adapter gives it the
-  text."
+  "{path {grammar matches}}."
   [parse]
   (into (sorted-map)
         (for [file-path (recorded-paths)
-              :let [text (source/normalize-text (fixtures/read-text file-path))
-                    language (c-family/file-language (:id (catalog/language-by-name file-path)) file-path
-                                                     (source/split-lines text))]]
-          [file-path {language (parse language (c-family/grammar-text language text) (get c-family/queries language))}])))
+              :let [matches-by-grammar (atom {})
+                    parse-and-keep (fn [language parsed-text query]
+                                     (let [matches (parse language parsed-text query)]
+                                       (swap! matches-by-grammar assoc language matches)
+                                       matches))]]
+          (do (languages/analyze-file file-path (fixtures/read-text file-path) {:parse-tree parse-and-keep})
+              [file-path @matches-by-grammar]))))
 
 (defn- recording-text
-  "The recording as EDN, one match to a line, so changes read as diffs."
+  "One match to a line, so changes read as diffs."
   [recorded]
   (str ";; What tree-sitter's grammars answer to the C family adapter's queries"
        " for the C and C++ test files.\n"

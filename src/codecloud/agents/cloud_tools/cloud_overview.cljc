@@ -1,15 +1,14 @@
 (ns codecloud.agents.cloud-tools.cloud-overview
-  "The cloud_overview tool, the codebase at a glance."
+  "The cloud_overview tool: the codebase at a glance."
   (:require [clojure.string :as string]
             [codecloud.agents.cloud-tools.common :as common]
             [codecloud.counting :refer [counted]]
+            [codecloud.model.source :as source]
             [codecloud.presentation.page :as page]))
 
 ;; cloud_overview
 
-(defn- languages-line
-  "The languages of `nodes` with their page counts, most pages first."
-  [nodes]
+(defn- languages-line [nodes]
   (let [most-listed 8
         by-count (sort-by (fn [[language-id page-count]] [(- page-count) (name language-id)])
                           (frequencies (map page/language-of nodes)))]
@@ -22,10 +21,7 @@
   (let [directory (page/directory node)]
     (or (= "" folder) (= folder directory) (string/starts-with? directory (str folder "/")))))
 
-(defn- page-row
-  "One line about a page for a list of pages, giving its size, functions,
-  dependents, importance, and troubles."
-  [node]
+(defn- page-row [node]
   (let [{:keys [functions dependents complection]} (:metrics node)]
     (str "  " (common/page-label node) ": "
          (string/join ", " (remove nil? [(counted (common/page-lines node) "line")
@@ -44,7 +40,7 @@
          (when (:line parse-error) (str ", at line " (:line parse-error))))))
 
 (defn- folder-argument [context arguments]
-  (let [given (common/forward-slashes (common/text-argument arguments "folder"))]
+  (let [given (source/forward-slashes (common/text-argument arguments "folder"))]
     (-> (if (re-find common/absolute-start given) (or (first (common/cloud-paths context given)) given) given)
         (string/replace #"^\./?|/+$" ""))))
 

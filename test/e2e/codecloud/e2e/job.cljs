@@ -1,5 +1,5 @@
 (ns codecloud.e2e.job
-  "The environment the runner gives each job."
+  "What the runner tells each job, through the environment."
   (:require ["fs" :as fs]
             ["path" :as path]
             [clojure.string :as string]))
@@ -11,7 +11,7 @@
   (or (setting "CODECLOUD_E2E_ROOT") (js/process.cwd)))
 
 (defn work-directory
-  "The job's own folder, which the runner deletes afterwards unless --keep."
+  "Deleted afterwards unless --keep."
   []
   (let [directory (or (setting "CODECLOUD_E2E_WORK") (path/join (js/process.cwd) "out" "e2e" "scratch"))]
     (fs/mkdirSync directory #js {:recursive true})
@@ -21,8 +21,7 @@
   (or (setting "CODECLOUD_E2E_SHOTS") (work-directory)))
 
 (defn gpu-switches
-  "Chromium's switches for the GPU the runner found, none when the run
-  draws in software."
+  "Empty when the run draws in software."
   []
   (remove string/blank? (string/split (or (setting "CODECLOUD_E2E_GPU") "") #" ")))
 
@@ -33,6 +32,6 @@
   (= "1" (setting "CODECLOUD_E2E_HEADED")))
 
 (defn scale
-  "Pixels per CSS pixel; 1 keeps software drawing cheap."
+  "1 keeps software drawing cheap."
   []
   (js/Number (or (setting "CODECLOUD_E2E_SCALE") 1)))

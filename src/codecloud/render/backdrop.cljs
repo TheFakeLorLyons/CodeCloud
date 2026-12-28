@@ -1,14 +1,13 @@
 (ns codecloud.render.backdrop
-  "What the cloud floats in, drawn first as one full-screen pass looked up
-  along each pixel's view direction. Each kind of backdrop is a module
-  making its material the first time an environment shows it."
+  "What the cloud floats in: one full-screen pass drawn first. A kind makes
+  its material when first shown."
   (:require ["three" :as three]
             [codecloud.render.plain-view :as plain-view]
             [codecloud.render.room-view :as room-view]
             [codecloud.render.sky-view :as sky-view]))
 
 (def ^:private kinds
-  "Each backdrop's module, by the name environments give it."
+  "By the name environments give them."
   {:sky {:create sky-view/create-sky :update! sky-view/update-sky!}
    :plain {:create plain-view/create-plain :update! plain-view/update-plain!}
    :room {:create room-view/create-room :update! room-view/update-room!}})
@@ -29,10 +28,7 @@
         (swap! made assoc kind part)
         part)))
 
-(defn update-backdrop!
-  "Shows the backdrop `environment` asks for, looking along `camera`, with
-  this frame's time, light, and viewport in `frame-info`."
-  [{:keys [^js mesh] :as backdrop} ^js camera environment frame-info]
+(defn update-backdrop! [{:keys [^js mesh] :as backdrop} ^js camera environment frame-info]
   (let [kind (if (contains? kinds (:backdrop environment)) (:backdrop environment) :plain)
         part (made! backdrop kind)]
     (set! (.-material mesh) (:material part))
@@ -41,6 +37,6 @@
                                                      :gradient (:gradient environment)))))
 
 (defn send-for!
-  "Sends a visitor of `kind`, :flock or :plane, across the sky backdrop."
+  "Sends a :flock or :plane across the sky."
   [backdrop kind]
   (sky-view/send-for! (made! backdrop :sky) kind))

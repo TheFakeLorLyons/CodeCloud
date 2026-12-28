@@ -1,5 +1,4 @@
 (ns goldens
-  "The analyzer's summaries of the fixture projects against test/e2e/goldens."
   (:require ["child_process" :as child-process]
             ["path" :as path]
             [clojure.string :as string]
@@ -14,8 +13,7 @@
    "demo" "test/e2e/fixtures/demo"})
 
 (defn- summary
-  "What the analyzer prints for `project`, without its timing line or the
-  line counts, which any edit to a fixture moves."
+  "Without the time and line counts, which any edit to a fixture moves."
   [root project]
   (let [outcome (child-process/spawnSync js/process.execPath
                                          #js [(path/join root "dist" "cli.js") "summary" (path/join root project)]

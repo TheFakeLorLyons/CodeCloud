@@ -1,5 +1,5 @@
 (ns harness-colors
-  "Text contrast of the HUD in a light theme by day and a dark one by night."
+  "Contrast of the overlay's text, in a light theme by day and a dark one by night."
   (:require [codecloud.e2e.browser :as browser]
             [codecloud.e2e.check :as check :refer [check!]]
             [codecloud.e2e.dom :as dom]
@@ -9,7 +9,7 @@
             [promesa.core :as p]))
 
 (def ^:private least-contrast
-  "WCAG's minimum for large text, which the HUD's labels are."
+  "WCAG's for large text."
   3)
 
 (defn- text-luminance [page selector]
@@ -29,10 +29,7 @@
     (check! (str label " stands out in the " theme " theme") (and ratio (>= ratio least-contrast))
             {:shown (boolean shown) :contrast ratio :text text :region (:luminance region)})))
 
-(defn- with-pane!
-  "Opens a pane through its event, the surest way, measures it, and
-  closes it."
-  [page event state-path measure!]
+(defn- with-pane! [page event state-path measure!]
   (let [patience 20000]
     (p/let [_ (harness/dispatch! page [event])
             _ (harness/state-becomes! page state-path true? patience)

@@ -2,21 +2,21 @@
   (:require [clojure.string :as string]
             [clojure.test :refer [deftest is testing]]
             [codecloud.languages.lexer :as lexer]
-            [codecloud.languages.lexicons :as lexicons]
+            [codecloud.languages.catalog :as catalog]
             [codecloud.presentation.clojure-format :as clojure-format]
             [codecloud.presentation.editing-state :as editing-state]))
 
 (def ^:private options {:language :clojure :tab-size 4 :page-lines 3})
 
 (defn- typed
-  "The buffer after typing `text` one character at a time."
+  "One character at a time."
   [buffer text]
   (reduce (fn [current character] (editing-state/insert current (str character) :typing)) buffer text))
 
 (defn- text-of [buffer] (string/join "\n" (:lines buffer)))
 
 (defn- applied
-  "`lines` with a change from `change-between` made, as the host would."
+  "As the host would."
   [lines {[line column end-line end-column] :range :keys [text]}]
   (let [joined (string/join "\n" lines)
         offset (fn [target-line target-column]
@@ -102,7 +102,8 @@
     (is (= "  x" (text-of (editing-state/indent (editing-state/buffer "x") "  " 4)))))
   (is (= "  " (editing-state/indent-unit ["(ns a)" "  (:require)" "    [b]"] :clojure)))
   (is (= "\t" (editing-state/indent-unit ["a" "\tb" "\t\tc"] :javascript)))
-  (is (= "    " (editing-state/indent-unit ["x = 1"] :python))))
+  (is (= "    " (editing-state/indent-unit ["x = 1"] :python)))
+  (is (= "    " (editing-state/indent-unit ["mod a;"] :rust))))
 
 (deftest changes-are-the-least-replacement
   (is (nil? (editing-state/change-between ["a" "b"] ["a" "b"])))
@@ -129,7 +130,7 @@
   (is (= 1 (editing-state/column-at-visual "\tx" 4 4))))
 
 (deftest lexing-again-reads-only-what-changed
-  (let [lexicon (lexicons/lexicon-for :clojure)
+  (let [lexicon (catalog/lexicon-for :clojure)
         lines ["(ns demo)" "(def text \"one" "two\")" "(defn f [x]" "  ; note" "  x)"]
         before (lexer/tokenized lexicon lines)]
     (is (= (lexer/tokenize-lines lexicon lines) (:tokens before)))
@@ -161,6 +162,8 @@
     (is (= "\"ab( \"" (text-of (editing-state/type-text (caret-at "\"ab \"" [0 3]) "(" :clojure))))
     (is (= "; ab (" (text-of (editing-state/type-text (caret-at "; ab " [0 5]) "(" :clojure))))
     (is (= "\\(" (text-of (editing-state/type-text (caret-at "\\" [0 1]) "(" :clojure))))
+    (is (= "`(" (text-of (editing-state/type-text (caret-at "`" [0 1]) "(" :javascript))) "a template string too, as soon as it opens")
+    (is (= "`${()" (text-of (editing-state/type-text (caret-at "`${" [0 3]) "(" :javascript))) "but not the code within one")
     (is (= "(def s \"a\nb(\")" (text-of (editing-state/type-text (caret-at "(def s \"a\nb\")" [1 1]) "(" :clojure)))))
   (testing "a closer typed where the same one stands steps over it"
     (let [stepped (editing-state/type-text (caret-at "(foo)" [0 4]) ")" :clojure)]
@@ -192,8 +195,7 @@
   (is (= "(foo (" (text-of (editing-state/delete (caret-at "(foo ()" [0 7]) :left {})))))
 
 (defn- formatted
-  "The buffer after its top-level forms at the caret are formatted, as the
-  host's formatter without Calva formats them."
+  "As the host does without Calva."
   [{:keys [lines] :as buffer}]
   (let [[start end] (editing-state/format-range buffer)]
     (editing-state/reformatted buffer (clojure-format/reindent lines start start end) :clojure)))
@@ -213,7 +215,7 @@
       (is (= [1 2] (:caret after))))))
 
 (defn- token-lines-of [text]
-  (lexer/tokenize-lines (lexicons/lexicon-for :clojure) (string/split text #"\n" -1)))
+  (lexer/tokenize-lines (catalog/lexicon-for :clojure) (string/split text #"\n" -1)))
 
 (deftest brackets-find-their-partners
   (is (= {:open [0 0] :open-width 1 :close [0 8] :matched? true}

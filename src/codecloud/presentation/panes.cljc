@@ -1,37 +1,36 @@
 (ns codecloud.presentation.panes
-  "The dock on the right side of the view, its layout, which the host
-  remembers, and which of its panes show."
+  "The dock of panes, on the right unless the UI is flipped."
   (:require [codecloud.presentation.handling :refer [changed quietly remember]]))
 
 (def dock-defaults
-  "The dock's layout before the viewer changes it, its width in pixels,
-  each pane's share of its height, and the panes minimized to their
-  headers."
+  ":weights are each pane's share of the height."
   {:width 360 :weights {} :minimized #{}})
 
+(defn- dock-key
+  "Each side has a dock of its own."
+  [{:keys [ui-flipped?]}]
+  (if ui-flipped? :left-dock :dock))
+
+(defn shown-dock [state]
+  (get state (dock-key state)))
+
 (def ^:private side-pane-paths
-  "Where the state says whether each pane of the dock on the right side
-  of the view shows."
   {:views [:views-open?]
    :arrange [:arrange-open?]
    :coworkers [:presence :pane-open?]
    :assistant [:assistant :open?]})
 
-(defn- with-side-pane
-  "The state showing side pane `pane` when `open?`, beside any other pane
-  open in the dock, and expanded, with any menu closed."
-  [state pane open?]
+(defn- with-side-pane [state pane open?]
   (cond-> (-> state (assoc :menu nil) (assoc-in (side-pane-paths pane) open?))
-    open? (update-in [:dock :minimized] disj pane)))
+    open? (update-in [(dock-key state) :minimized] disj pane)))
 
 (defn- side-pane-toggle [pane]
   (fn [state]
     (let [shown (with-side-pane state pane (not (get-in state (side-pane-paths pane))))]
-      (changed shown (remember :dock (:dock shown))))))
+      (changed shown (remember (dock-key shown) (shown-dock shown))))))
 
 (defn dock-layout
-  "`layout` read back as the dock's {:width :weights :minimized}, a part
-  that does not read as such taking its default."
+  "Parts that aren't valid take their default."
   [layout]
   (let [{:keys [width weights minimized]} (when (map? layout) layout)
         narrowest 260
@@ -40,13 +39,10 @@
      :weights (into {} (filter (fn [[pane weight]] (and (keyword? pane) (number? weight) (pos? weight)))) (when (map? weights) weights))
      :minimized (into #{} (filter keyword?) (when (coll? minimized) minimized))}))
 
-(defn- with-dock
-  "A handler changing the dock's layout with `change`, of the layout and
-  the event's arguments, and remembering it."
-  [change]
+(defn- with-dock [change]
   (fn [state & arguments]
-    (let [layout (dock-layout (apply change (:dock state) arguments))]
-      (changed (assoc state :dock layout) (remember :dock layout)))))
+    (let [layout (dock-layout (apply change (shown-dock state) arguments))]
+      (changed (assoc state (dock-key state) layout) (remember (dock-key state) layout)))))
 
 (def handlers
   {:toggle-pane-minimized (with-dock (fn [layout pane]

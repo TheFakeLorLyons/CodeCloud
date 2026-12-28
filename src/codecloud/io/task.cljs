@@ -1,15 +1,10 @@
 (ns codecloud.io.task
-  "Promise helpers that let asynchronous IO read as a pipeline of plain
-  functions.")
+  "Promise helpers.")
 
-(defn error-text
-  "What went wrong, as an Error's message or else the value as text."
-  [error]
+(defn error-text [error]
   (or (some-> ^js error .-message) (str error)))
 
-(defn coded-error
-  "An Error with `message` carrying `code`, as Node's own errors do."
-  [message code]
+(defn coded-error [message code]
   (js/Object.assign (js/Error. message) #js {:code code}))
 
 (defn resolved [value]
@@ -19,24 +14,19 @@
   (js/Promise.reject error))
 
 (defn then
-  "Runs `step` on the promise's value; `step` may return a value or a
-  promise."
+  "`step` can be a keyword too, which a promise given it bare ignores."
   [pending step]
-  (.then pending step))
+  (.then pending #(step %)))
 
-(defn recover
-  "Runs `handler` on the promise's error and continues with its result."
-  [pending handler]
-  (.catch pending handler))
+(defn recover [pending handler]
+  (.catch pending #(handler %)))
 
-(defn all
-  "Promise of a vector holding the results of every promise, in order."
-  [promises]
+(defn all [promises]
   (.then (js/Promise.all (into-array promises)) vec))
 
 (defn map-limited
-  "Applies `start-task` to every item with at most `limit` in flight,
-  resolving to the results in item order."
+  "Runs `start-task` on every item, at most `limit` at once. Results keep
+  the items' order."
   [limit start-task items]
   (let [pending-items (vec items)
         item-count (count pending-items)
@@ -54,13 +44,19 @@
       (then (all (doall (repeatedly (min limit item-count) work-through-queue)))
             (fn [_] @results)))))
 
-(defn pause
-  "Promise that resolves after `milliseconds`, letting other work run."
-  [milliseconds]
+(defn pause [milliseconds]
   (js/Promise. (fn [fulfill _reject] (js/setTimeout fulfill milliseconds))))
 
+(defn within
+  "Resolves to nil after `milliseconds`."
+  [milliseconds pending]
+  (js/Promise. (fn [fulfill reject]
+                 (let [timer (js/setTimeout #(fulfill nil) milliseconds)]
+                   (-> pending
+                       (.finally #(js/clearTimeout timer))
+                       (.then fulfill reject))))))
+
 (defn next-turn
-  "Promise that resolves once the event loop has handled what waits, so a
-  long run of work lets other work in between its steps."
+  "Lets the event loop handle what waits, between steps of long work."
   []
   (js/Promise. (fn [fulfill _reject] (js/setImmediate fulfill))))

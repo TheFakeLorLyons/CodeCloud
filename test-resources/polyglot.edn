@@ -3,6 +3,10 @@
              "bin/deploy" :shell
              "bin/env.sh" :shell
              "bin/run.sh" :shell
+             "codec/src/lib.rs" :rust
+             "codec/src/main.rs" :rust
+             "codec/src/packet/checksum.rs" :rust
+             "codec/src/packet/mod.rs" :rust
              "deps.edn" :edn
              "native/cpp/Board.cpp" :cpp
              "native/cpp/Board.hpp" :cpp
@@ -18,6 +22,9 @@
              "native/modules/measure.cpp" :cpp
              "native/modules/vectors.cppm" :cpp
              "native/src/filter.c" :c
+             "recorder/src/eeg/montage/Channel.java" :java
+             "recorder/src/eeg/recorder/Recorder.java" :java
+             "recorder/src/eeg/recorder/Sink.java" :java
              "scripts/train.py" :python
              "src/app/core.cljs" :clojure
              "src/app/state.cljs" :clojure
@@ -25,6 +32,8 @@
              "src/eeg/board.py" :python
              "src/eeg/filters.py" :python
              "src/eeg/stream.py" :python
+             "stats/R/bands.R" :r
+             "stats/R/report.R" :r
              "tasks/report.clj" :clojure
              "web/about.html" :html
              "web/css/base.css" :css
@@ -40,10 +49,11 @@
  ;; Files whose names CodeCloud reads, left out once read.
  :skipped #{"bin/blob" "web/js/vendor.min.js"}
  ;; Files whose names CodeCloud never reads as pages. The pyproject.toml
- ;; is read as a manifest, which marks a Python project's folder, and the
- ;; CMakeLists.txt names the folder C's headers are included from.
+ ;; is read as a manifest, which marks a Python project's folder, the
+ ;; CMakeLists.txt names the folder C's headers are included from, the
+ ;; DESCRIPTION marks an R package, and the Cargo.toml names a crate.
  :unread #{}
- :manifests #{"pyproject.toml" "native/CMakeLists.txt"}
+ :manifests #{"pyproject.toml" "native/CMakeLists.txt" "stats/DESCRIPTION" "codec/Cargo.toml"}
  ;; Headers and the source files they sit beside: in the same folder, or
  ;; across folders as the only header and source sharing a stem. A
  ;; module's interface sits beside its only implementation.
@@ -70,7 +80,18 @@
           ["bin/run.sh" "bin/env.sh" :source]
           ["bin/run.sh" "report" :invoke]
           ["bin/run.sh" "scripts/train.py" :invoke]
+          ;; A Rust path leads to the file that defines what it names, through
+          ;; the modules that pass it on, and to the library it starts at.
+          ["codec/src/lib.rs" "codec/src/packet/checksum.rs" :import]
+          ["codec/src/lib.rs" "codec/src/packet/mod.rs" :import]
+          ["codec/src/main.rs" "codec/src/lib.rs" :import]
+          ["codec/src/main.rs" "codec/src/packet/checksum.rs" :import]
+          ["codec/src/main.rs" "codec/src/packet/mod.rs" :import]
+          ["codec/src/packet/mod.rs" "codec/src/packet/checksum.rs" :import]
           ["report" "bin/env.sh" :invoke]
+          ;; Java files of one package need no import.
+          ["recorder/src/eeg/recorder/Recorder.java" "recorder/src/eeg/montage/Channel.java" :import]
+          ["recorder/src/eeg/recorder/Recorder.java" "recorder/src/eeg/recorder/Sink.java" :import]
           ["scripts/train.py" "src/eeg/__init__.py" :import]
           ["scripts/train.py" "src/eeg/filters.py" :import]
           ["src/eeg/__init__.py" "src/eeg/filters.py" :import]
@@ -78,6 +99,8 @@
           ["src/eeg/board.py" "src/eeg/stream.py" :import]
           ["src/eeg/stream.py" "src/eeg/board.py" :import]
           ["src/eeg/stream.py" "src/eeg/filters.py" :import]
+          ;; The files of an R package share their names without an import.
+          ["stats/R/report.R" "stats/R/bands.R" :shared]
           ["web/about.html" "web/css/main.css" :style]
           ["web/about.html" "web/index.html" :link]
           ["web/css/main.css" "web/css/base.css" :import]
@@ -105,7 +128,12 @@
  :loops #{#{"src/eeg/board.py" "src/eeg/stream.py"}
           #{"web/js/colors.js" "web/js/plot.js"}}
  ;; Definitions of the files the scanner reads, as [name kind].
- :definitions {"bin/run.sh" [["record" :function]]
+ :definitions {"bin/run.sh" [["record" :function] ["DIR" :value]]
+               "codec/src/lib.rs" []
+               "codec/src/main.rs" [["channel!" :macro] ["main" :function]]
+               "codec/src/packet/checksum.rs" [["checksum" :function]]
+               "codec/src/packet/mod.rs" [["CHANNELS" :value] ["Packet" :type] ["Packet::parse" :function]
+                                          ["Packet::widen" :function] ["tests::refuses_a_wrong_checksum" :test]]
                "native/cpp/Board.cpp" [["Board::Board" :function] ["Board::read" :function] ["Board::stream" :function]]
                "native/cpp/Board.hpp" [["Board" :type] ["Board::open" :function]]
                "native/cpp/Board_test.cpp" [["TEST(BoardTest, ReadsAsManySamplesAsAsked)" :test]]
@@ -117,12 +145,19 @@
                "native/modules/vectors.cppm" [["Vector" :type] ["scaled" :function]]
                "native/modules/geometry.cpp" [["distance" :function]]
                "native/modules/measure.cpp" [["main" :function]]
+               "recorder/src/eeg/montage/Channel.java" [["Channel" :type] ["Channel.label" :value] ["Channel.gain" :value]
+                                                        ["Channel.COUNT" :value] ["Channel.at" :function] ["Channel.scaled" :function]]
+               "recorder/src/eeg/recorder/Recorder.java" [["Recorder" :type] ["Recorder.channel" :value] ["Recorder.new" :function]
+                                                          ["Recorder.sample" :function] ["Recorder.main" :function]]
+               "recorder/src/eeg/recorder/Sink.java" [["Sink" :type] ["Sink.out" :value] ["Sink.new" :function] ["Sink.line" :function]]
                "scripts/train.py" [["main" :function]]
                "src/eeg/board.py" [["connect" :function] ["read_samples" :function] ["RATE" :value]
                                    ["_connection" :value]]
                "src/eeg/filters.py" [["bandpass" :function] ["notch" :function] ["adaptive" :function]]
                "src/eeg/stream.py" [["Stream" :type] ["Stream.__init__" :function] ["Stream.read" :function]
                                     ["open_stream" :function] ["BUFFER_SIZE" :value] ["_streams" :value]]
+               "stats/R/bands.R" [["bands" :value] ["%||%" :function] ["band_of" :function]]
+               "stats/R/report.R" [["share" :function] ["shown" :function]]
                "web/js/app.js" [["canvas" :value] ["pattern" :value] ["start" :function]]
                "web/js/plot.js" [["WIDTH" :value] ["plot" :function]]
                "web/js/util.ts" [["Window" :type] ["smooth" :function]]
@@ -139,8 +174,14 @@
  ;; Uses of each definition from other pages. A C or C++ page counts the
  ;; names its includers write, Board three times, and a source file counts
  ;; the names written by the includers of the header beside it, read
- ;; twice.
- :inbound {"src/eeg/filters.py" {"bandpass" 1 "notch" 1}
+ ;; twice. A use statement is no use of what it names, so main.rs uses
+ ;; Packet once, by Packet::parse. Recorder names Channel as its field's
+ ;; type, for at, and for COUNT, and inherits line.
+ :inbound {"codec/src/packet/checksum.rs" {"checksum" 2}
+           "codec/src/packet/mod.rs" {"CHANNELS" 1 "Packet" 1 "Packet::parse" 1}
+           "recorder/src/eeg/montage/Channel.java" {"Channel" 3 "Channel.at" 1 "Channel.COUNT" 1 "Channel.label" 1 "Channel.scaled" 1}
+           "recorder/src/eeg/recorder/Sink.java" {"Sink" 1 "Sink.line" 1}
+           "src/eeg/filters.py" {"bandpass" 1 "notch" 1}
            "native/cpp/Board.hpp" {"Board" 3 "Board::open" 1}
            "native/cpp/Board.cpp" {"Board::read" 2}
            "native/cpp/ring.h" {"Ring" 1}
@@ -149,11 +190,14 @@
            "native/modules/vectors.cppm" {"Vector" 2}
            "src/eeg/board.py" {"read_samples" 1 "RATE" 1}
            "src/eeg/stream.py" {"BUFFER_SIZE" 1}
+           "stats/R/bands.R" {"%||%" 1 "band_of" 1}
            "web/js/plot.js" {"plot" 1 "WIDTH" 2}
            "web/js/colors.js" {"scaleFor" 1}
            "web/js/util.ts" {"smooth" 1}}
  ;; Top-level forms, as [line end-line].
- :forms {"src/eeg/board.py" [[1 1] [2 2] [4 4] [6 6] [7 7] [10 14] [17 20]]
+ :forms {"codec/src/packet/mod.rs" [[1 1] [3 3] [5 5] [8 11] [13 29] [33 33] [35 38]]
+         "recorder/src/eeg/recorder/Sink.java" [[1 1] [3 3] [6 16]]
+         "src/eeg/board.py" [[1 1] [2 2] [4 4] [6 6] [7 7] [10 14] [17 20]]
          "native/src/filter.c" [[1 1] [2 2] [4 6] [8 13]]
          "native/cpp/Board.cpp" [[1 1] [5 5] [7 13] [15 18]]
          "web/js/app.js" [[1 1] [2 2] [3 3] [5 5] [6 6] [8 14] [16 16]]
@@ -168,9 +212,11 @@
             "native/src/filter.c" ["math.h"]
             "native/modules/geometry.cppm" ["cmath" "vector"]
             "native/modules/measure.cpp" ["std"]
+            "recorder/src/eeg/recorder/Sink.java" ["java.io"]
             "scripts/train.py" ["sys"]
             "src/eeg/filters.py" ["math" "numpy"]
             "src/eeg/board.py" ["time"]
+            "stats/R/report.R" ["ggplot2"]
             "web/scss/app.scss" ["sass:math"]
             "report" ["babashka.process" "clojure.string"]
             "web/js/app.js" ["three"]}}

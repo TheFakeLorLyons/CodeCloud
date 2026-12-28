@@ -1,11 +1,9 @@
 (ns codecloud.render.hud.search
-  "Finding a page by name. Matches come forward in the cloud, and the
-  most important are listed for the arrow keys."
+  "The search field and its results."
   (:require [clojure.string :as string]
             [codecloud.counting :as counting]
             [codecloud.presentation.scene :as scene]
             [codecloud.presentation.search :as search]
-            [codecloud.presentation.shown :as shown]
             [codecloud.presentation.wording :as wording]
             [codecloud.render.dom :as dom]
             [codecloud.render.hud.words :as words]))
@@ -16,7 +14,8 @@
     [:li {:role "option" :aria-selected (str selected?)}
      [:button.search-option {:class (when selected? "is-selected")
                              :tabindex "-1"
-                             ;; Keeps the field focused, so the arrow keys still choose.
+                             ;; Keeps the focus in the field, for the arrow
+                             ;; keys.
                              :on-mousedown (fn [^js event] (.preventDefault event))
                              :on-click #(dispatch [:search-pick namespace-id])}
       [:span.search-option-name (words/name-heading (scene/label-parts node))]
@@ -30,8 +29,7 @@
                (when (> match-count listed-count) (str ", top " listed-count " shown")))))
 
 (defn- on-key-down
-  "Answers the keys that move through the results, keeping them from the
-  cloud and VS Code, whose keybindings get the rest."
+  "Keeps the keys it answers from the cloud and VS Code."
   [dispatch ^js event]
   (when-let [event-to-send (case (.-key event)
                              "Enter" [:search-submit]
@@ -42,6 +40,22 @@
     (.preventDefault event)
     (.stopPropagation event)
     (dispatch event-to-send)))
+
+(defn- show-results! [root ^js input dispatch {:keys [search] snapshot :visible-snapshot :as state}]
+  (let [{:keys [query selected]} search
+        matches (scene/search-results snapshot query (:visible-ids state))
+        listed (take search/search-result-limit matches)
+        [singular plural] (wording/unit-words snapshot)
+        results (dom/find-in root ".search-results")]
+    (.setAttribute input "placeholder" (str "Find a " singular))
+    (.setAttribute input "aria-label" (str "Find a " singular))
+    (.setAttribute input "aria-expanded" (str (boolean (seq listed))))
+    (.setAttribute results "aria-label" (str "Matching " plural))
+    (dom/replace-children! results
+                           (map-indexed (fn [index namespace-id]
+                                          (result-option dispatch snapshot selected index namespace-id))
+                                        listed))
+    (dom/set-text! (dom/find-in root ".search-summary") (result-summary query (count matches) (count listed)))))
 
 (def panel
   {:id :search
@@ -56,29 +70,16 @@
                   ^js input (dom/find-in root ".search-input")]
               (.addEventListener input "input" #(dispatch [:search-query (.-value input)]))
               (.addEventListener input "keydown" #(on-key-down dispatch %))
-              {:root root :input input :dispatch dispatch :was-open? (atom false) :shown (atom nil)}))
-   :update (fn [{:keys [root ^js input dispatch was-open? shown]} {:keys [search] snapshot :visible-snapshot :as state}]
+              {:root root :input input}))
+   :update (fn [{:keys [root ^js input dispatch shown]} {:keys [search] snapshot :visible-snapshot :as state}]
              (let [{:keys [open? query selected]} search]
                (dom/toggle-class! root "is-open" open?)
-               (when (and open? (not @was-open?))
-                 (.focus input))
-               (when (and (not open?) @was-open?)
-                 (set! (.-value input) "")
-                 (.blur input))
-               (reset! was-open? open?)
-               (let [shown-key [query selected snapshot]]
-                 (when (and open? (not= shown-key @shown))
-                   (reset! shown shown-key)
-                   (let [matches (scene/search-results snapshot query (shown/visible-ids state))
-                         listed (take search/search-result-limit matches)
-                         [singular plural] (wording/unit-words snapshot)]
-                     (.setAttribute input "placeholder" (str "Find a " singular))
-                     (.setAttribute input "aria-label" (str "Find a " singular))
-                     (.setAttribute (dom/find-in root ".search-results") "aria-label" (str "Matching " plural))
-                     (dom/replace-children! (dom/find-in root ".search-results")
-                                            (map-indexed (fn [index namespace-id]
-                                                           (result-option dispatch snapshot selected index namespace-id))
-                                                         listed))
-                     (.setAttribute input "aria-expanded" (str (boolean (seq listed))))
-                     (dom/set-text! (dom/find-in root ".search-summary")
-                                    (result-summary query (count matches) (count listed))))))))})
+               (dom/on-change! shown :open? open?
+                               (fn []
+                                 (if open?
+                                   (.focus input)
+                                   (do (set! (.-value input) "")
+                                       (.blur input)))))
+               (when open?
+                 (dom/on-change! shown :results [query selected snapshot]
+                                 #(show-results! root input dispatch state)))))})

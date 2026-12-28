@@ -1,9 +1,8 @@
 (ns codecloud.render.editing-view
-  "Editing on a page in the cloud: relexing only what an edit changed,
-  drawing the caret, selection, and matching brackets, and finding the text
-  position under the pointer."
+  "The caret, selection, and brackets of the page being edited, its colors,
+  and the text position under the pointer."
   (:require [codecloud.languages.lexer :as lexer]
-            [codecloud.languages.lexicons :as lexicons]
+            [codecloud.languages.catalog :as catalog]
             [codecloud.presentation.code-colors :as code-colors]
             [codecloud.presentation.color :as color]
             [codecloud.presentation.editing-state :as editing-state]
@@ -18,22 +17,19 @@
 ;; The text of edited pages
 
 (defn- buffer-tokens
-  "Token lines of a buffer's lines, lexed again from the last lexing only
-  where the lines changed. `cache` maps paths to lexing results."
+  "Lexes only what changed since last time. `cache` maps paths to lexing results."
   [cache path language-id lines]
   (let [previous (get @cache path)
         lexed (cond
                 (and previous (identical? lines (:lines previous))) previous
                 (and previous (= language-id (:language-id previous))) (lexer/retokenized previous lines)
-                :else (assoc (lexer/tokenized (lexicons/lexicon-for language-id) lines) :language-id language-id))]
+                :else (assoc (lexer/tokenized (catalog/lexicon-for language-id) lines) :language-id language-id))]
     (when-not (identical? lexed previous)
       (swap! cache assoc path (assoc lexed :language-id language-id)))
     (:tokens lexed)))
 
 (defn edited-source
-  "The source of page `node` with the text of files that have buffers in
-  place of `files`, as {:source-key :lines}, or nil when none of its files
-  has a buffer. Built once for each change of its inputs."
+  "{:source-key :lines}, or nil when the page has no buffer."
   [{:keys [frame]} namespace-id node files buffers]
   (let [node-files (:files node)
         page-buffers (map #(get buffers (:path %)) node-files)]
@@ -57,8 +53,7 @@
             source))))))
 
 (defn buffer-token-lines
-  "The token lines of `buffer` as last lexed for drawing its page, or nil
-  when they were lexed from other lines."
+  "nil when the page was drawn from other lines."
   [{:keys [frame]} {:keys [path lines]}]
   (when-let [cache (:edit-lexing @frame)]
     (let [entry (get @cache path)]
@@ -66,8 +61,7 @@
         (:tokens entry)))))
 
 (defn forget-settled!
-  "Drops what the frame keeps for pages and files that no longer have
-  buffers."
+  "Drops what is kept for files without a buffer."
   [{:keys [frame]} buffers]
   (when-let [cache (:edit-lexing @frame)]
     (swap! cache #(select-keys % (keys buffers))))
@@ -80,10 +74,7 @@
   (get lines line ""))
 
 (defn- pointed-place
-  "[line visual] under the page-local point `local` in file `path`: the
-  zero-based line and the fractional screen column along it, whichever of
-  the line's rows the point is on. Nil off the file's code, unless
-  `nearest?` takes the nearest row."
+  "[line visual], the column fractional. nil off the code unless `nearest?`."
   [page-object local path nearest?]
   (let [{:keys [geometry files]} (:visual page-object)
         {:keys [panel-line column]} (page/place-at geometry local nearest?)
@@ -92,9 +83,8 @@
       [(dec (:line origin)) column])))
 
 (defn text-position
-  "Zero-based [line column] in the buffer at the page-local point `local`,
-  the gap between characters nearest it, or nil off its file; with
-  `nearest?`, a point beside it lands on the file's nearest end."
+  "The gap between characters, zero-based [line column]. nil off the file
+  unless `nearest?`."
   [page-object local buffer nearest?]
   (let [{:keys [geometry files]} (:visual page-object)
         path (:path buffer)]
@@ -109,32 +99,26 @@
               [last-line (count (line-text buffer last-line))])))))))
 
 (defn character-position
-  "Zero-based [line column] of the character drawn under the page-local
-  point `local` in file `path`, whose lines are `token-lines`, or nil off
-  its code."
+  "The character, zero-based [line column], or nil."
   [page-object local path token-lines]
   (when-let [[line visual] (pointed-place page-object local path false)]
     (when (>= visual 0)
       [line (inspection/character-at-visual (inspection/line-text token-lines line) (js/Math.floor visual) page/tab-size)])))
 
 (defn local-line-point
-  "Page-local [x y] of the start of zero-based screen column `visual` on
-  line `line` of `path`, halfway up the row of the line that holds it."
+  "Page-local [x y] of screen column `visual`, halfway up its row."
   [{:keys [geometry files]} path line visual]
   (page/column-point geometry (page/origin-panel-line files path (inc line)) visual))
 
 (defn local-line-spans
-  "Where screen columns `from` to `to` of line `line` of `path` draw, one
-  piece for each row of the line they reach: [[left y] width], width in
-  columns."
+  "[[[left y] width]] for each row the columns reach."
   [{:keys [geometry files]} path line from to]
   (page/column-spans geometry (page/origin-panel-line files path (inc line)) from to))
 
 ;; Drawing the caret and the selection
 
 (defn create-layer
-  "Meshes for the caret, the selection, and the two brackets matching at
-  the caret, kept while editing goes on."
+  "Meshes for the caret, the selection, and two brackets."
   []
   {:caret (planes/overlay-mesh)
    :selection (atom [])
@@ -145,8 +129,7 @@
   (doseq [^js mesh (concat @selection brackets)] (set! (.-visible mesh) false)))
 
 (defn- selection-spans
-  "[line from-visual to-visual] for each line the selection covers, the
-  newline at a line's end shown as half a column."
+  "[[line from-visual to-visual]]. A selected newline is half a column wide."
   [{:keys [lines] :as buffer}]
   (let [[[start-line start-column] [end-line end-column]] (editing-state/ordered buffer)]
     (for [line (range start-line (inc end-line))
@@ -156,9 +139,7 @@
       [line from (if (< line end-line) (+ to 0.5) to)])))
 
 (defn- draw-brackets!
-  "Marks the bracket beside the caret and its partner, tinted when they
-  match and in the error color when they do not. Nothing is marked while
-  text is selected."
+  "None while text is selected."
   [{:keys [brackets]} {:keys [^js group visual opacity]} buffer token-lines theme-name]
   (let [bracket-reach 400
         {:keys [character-width]} (:geometry visual)
@@ -180,9 +161,7 @@
         (set! (.-visible mesh) false)))))
 
 (defn update-caret!
-  "Draws the caret, selection, and matching brackets on the page being
-  edited. The caret blinks while the keyboard is in the page and rests
-  faint where typing resumes while it is elsewhere."
+  "Blinks while the page has the keyboard, and rests faint otherwise."
   [layer {:keys [page-object buffer token-lines theme-name code-colors focused? since-change viewport]}]
   (if-not (and page-object buffer (> (:text-share page-object) 0.4))
     (hide-all! layer)
@@ -192,10 +171,10 @@
           blink-period 1060
           steady-after-change 500
           most-spans 400
-          ;; The caret is at least a pixel and a half wide.
+          ;; At least a pixel and a half wide.
           caret-width (max 0.09 (/ 1.5 (max 1 pixels-per-unit)))
-          ;; The share of its full strength a caret rests at while the
-          ;; keyboard is elsewhere.
+          ;; A caret at rest, while the keyboard is elsewhere, has this share
+          ;; of its strength.
           resting-share 0.45
           caret-opacity (cond
                           (not focused?) (* resting-share opacity)
@@ -232,18 +211,13 @@
       (draw-brackets! layer page-object buffer token-lines theme-name))))
 
 (defn line-screen-point
-  "CSS pixel position on screen of zero-based screen column `visual` on
-  line `line` of `path`, halfway up the line, or nil when the page does
-  not show that line, as one showing its committed text does not."
+  "nil when the page doesn't show the line, as one showing its committed text."
   [{:keys [visual screen-x screen-y pixels-per-unit]} path line visual-column]
   (when (and visual (not (:committed? visual)) (page/origin-panel-line (:files visual) path (inc line)))
     (let [[x y] (local-line-point visual path line visual-column)]
       [(+ screen-x (* pixels-per-unit x)) (- screen-y (* pixels-per-unit y))])))
 
-(defn caret-screen-point
-  "CSS pixel position of the caret on screen, for placing the keyboard's
-  input beside it, or nil."
-  [page-object buffer]
+(defn caret-screen-point [page-object buffer]
   (when buffer
     (let [[line column] (:caret buffer)]
       (line-screen-point page-object (:path buffer) line

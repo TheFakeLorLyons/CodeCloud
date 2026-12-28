@@ -1,5 +1,4 @@
 (ns harness-menus
-  "Right-click menus and the Ignored list."
   (:require [clojure.string :as string]
             [codecloud.e2e.browser :as browser]
             [codecloud.e2e.check :as check :refer [check!]]
@@ -59,10 +58,7 @@
             commands)
     (check! "a command featured for the sky runs without a file" (true? ran))))
 
-(defn- previews
-  "A page that a window can show offers its preview, which opens that
-  window."
-  [chromium]
+(defn- previews [chromium]
   (p/let [page (harness/open! chromium {:data "polyglot" :sky "night"})
           _ (harness/still! page)
           _ (harness/dispatch! page [:open-menu {:kind :page :id "web/index.html" :x 500 :y 300}])
@@ -143,7 +139,7 @@
 (defn- ignored [page]
   (p/let [_ (dom/click! page ".views-button")
           _ (harness/state-becomes! page [:views-open?] true?)
-          _ (dom/click! page ".hud-views .ignored-heading")
+          _ (dom/click! page ".hud-views .ignored-section .section-toggle")
           opened (harness/state-becomes! page [:ignored-open?] true?)
           entries (wait/until #(p/let [found (dom/texts page ".hud-views .ignored-list .visibility-name")] (when (seq found) found)) 5000)
           reasons (dom/evaluate page "() => [...document.querySelectorAll('.hud-views .ignored-list [title]')].map(e => e.title)")

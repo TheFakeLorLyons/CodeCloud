@@ -15,7 +15,7 @@
 (def ^:private window-files ["page.html" "page.css" "page.js" "harvest.pdf" "long.html"])
 
 (defn- copy-window-files!
-  "Copies the window fixtures into `directory`, the page also as index.html."
+  "The page also as index.html."
   [directory]
   (let [source (path/join (job/root) "test-resources" "windows")]
     (fs/mkdirSync directory #js {:recursive true})
@@ -78,9 +78,7 @@
     (check! "the window shows the page once the server answers" (some? ran) ran)))
 
 (defn- still-box
-  "The box of `selector` in `frame` once it holds still for a second, so a
-  flight of the cloud's camera has ended, even on a machine slow enough to
-  stall one for a moment."
+  "Once it has held still for a second, so a flight has ended."
   [frame selector]
   (let [sample-milliseconds 500]
     (wait/until #(p/let [first-box (dom/box frame selector)
@@ -92,9 +90,7 @@
                 20000)))
 
 (defn- held-page
-  "Shows a long page from the site in a window of a second VS Code drawn at
-  150%, where Chromium once lost every drag into a shrunk window, clicks
-  the window, and checks that the wheel and a drag reach the page."
+  "Drawn at 150%, where Chromium once lost every drag into a shrunk window."
   [folder site]
   (p/let [editor (vscode/launch! folder {} {:scale 1.5})
           page (:page editor)

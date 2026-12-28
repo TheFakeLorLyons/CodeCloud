@@ -1,8 +1,8 @@
 (ns codecloud.model.ignore
-  "Gitignore-style patterns for cloud file ignore lists and .gitignore
-  files outside git. A rule set {:base :rules} applies under its base,
-  \"\" being the root. Paths are relative, with forward slashes."
-  (:require [clojure.string :as string]))
+  "Gitignore patterns, for cloud files and for folders outside git. A rule
+  set is {:base :rules}, \"\" being the root."
+  (:require [clojure.string :as string]
+            [codecloud.model.source :as source]))
 
 (defn- one-character [text index]
   (subs text index (inc index)))
@@ -13,8 +13,7 @@
     character))
 
 (defn- bracket-expression
-  "[regex next-index] for the bracket expression at `open-index`, or nil
-  when it never closes."
+  "[regex next-index], or nil when it never closes."
   [segment open-index]
   (let [after-open (inc open-index)
         negated? (and (< after-open (count segment))
@@ -33,9 +32,7 @@
                                 (string/replace "^" "\\^"))]
         [(str "[" (when negated? "^") escaped-content "]") (inc close-index)]))))
 
-(defn- segment-regex
-  "Regex for one slash-free piece of a pattern."
-  [segment]
+(defn- segment-regex [segment]
   (loop [index 0
          fragments []]
     (if (>= index (count segment))
@@ -58,10 +55,7 @@
                  (recur (inc index) (conj fragments "\\\\")))
           (recur (inc index) (conj fragments (escape-regex-character character))))))))
 
-(defn- pattern-body-regex
-  "Regex for the slash-separated pattern body, giving `**` its gitignore
-  meaning of any number of directories."
-  [body]
+(defn- pattern-body-regex [body]
   (let [segments (string/split body #"/" -1)
         last-index (dec (count segments))]
     (apply str
@@ -80,9 +74,7 @@
       (recur (subs trimmed 0 (dec (count trimmed))))
       trimmed)))
 
-(defn compile-pattern
-  "Rule for one gitignore line, or nil for a blank line or comment."
-  [line]
+(defn compile-pattern [line]
   (let [trimmed (trim-unescaped-trailing-spaces line)]
     (when-not (or (string/blank? trimmed) (string/starts-with? trimmed "#"))
       (let [negated? (string/starts-with? trimmed "!")
@@ -112,20 +104,16 @@
   {:base base
    :rules (into [] (keep compile-pattern) pattern-lines)})
 
-(defn rule-set-from-text
-  "Rule set for the text of a .gitignore file found in directory `base`."
-  [base text]
+(defn rule-set-from-text [base text]
   (rule-set base (string/split-lines text)))
 
 (defn- path-relative-to [base path]
   (cond
     (= "" base) path
-    (string/starts-with? path (str base "/")) (subs path (inc (count base)))
-    :else nil))
+    (string/starts-with? path (str base "/")) (subs path (inc (count base)))))
 
 (defn- verdict
-  "Whether `path` is ignored after every applicable rule has had its say;
-  the last matching rule wins, as in git."
+  "The last matching rule wins, as in git."
   [rule-sets path directory?]
   (reduce (fn [ignored-so-far {:keys [base rules]}]
             (if-let [relative-path (path-relative-to base path)]
@@ -140,15 +128,10 @@
           false
           rule-sets))
 
-(defn- ancestor-directories [path]
-  (let [segments (string/split path #"/")]
-    (map #(string/join "/" (take % segments)) (range 1 (count segments)))))
-
 (defn- ignored-as?
-  "True when `path`, a folder when `directory?`, is ignored, which an
-  ignored ancestor folder settles, as in git."
+  "An ignored ancestor folder settles it, as in git."
   [rule-sets path directory?]
-  (boolean (or (some #(verdict rule-sets % true) (ancestor-directories path))
+  (boolean (or (some #(verdict rule-sets % true) (pop (source/ancestor-directories path)))
                (verdict rule-sets path directory?))))
 
 (defn ignored? [rule-sets path]

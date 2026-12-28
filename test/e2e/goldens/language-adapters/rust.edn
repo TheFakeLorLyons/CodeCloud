@@ -1,0 +1,233 @@
+{"README.md"
+ {:language :markdown,
+  :files ["README.md"],
+  :parse-error? false,
+  :doc nil,
+  :definitions [],
+  :requires [],
+  :external []},
+ "src/bin/escape.rs"
+ {:language :rust,
+  :files ["src/bin/escape.rs"],
+  :parse-error? false,
+  :doc "Walks a level of the Backrooms toward its exit.",
+  :definitions [["main" :function 0]],
+  :requires ["src/cli.rs" "src/lib.rs"],
+  :external ["std::process"]},
+ "src/bin/noclip.rs"
+ {:language :rust,
+  :files ["src/bin/noclip.rs"],
+  :parse-error? false,
+  :doc "Prints a level of the Backrooms.",
+  :definitions [["main" :function 0]],
+  :requires ["src/cli.rs" "src/lib.rs"],
+  :external ["std::process"]},
+ "src/cli.rs"
+ {:language :rust,
+  :files ["src/cli.rs"],
+  :parse-error? false,
+  :doc
+  "The two programs: noclip prints a level, and escape plays one.",
+  :definitions
+  [["Program" :type 0]
+   ["Program::usage" :function 0]
+   ["Program::run" :function 0]
+   ["noclip" :function 1]
+   ["escape" :function 1]],
+  :requires
+  ["src/game.rs" "src/maze.rs" "src/notes.rs" "src/options.rs"],
+  :external ["std::env" "std::io" "std::process"]},
+ "src/entities/smiler.rs"
+ {:language :rust,
+  :files ["src/entities/smiler.rs"],
+  :parse-error? false,
+  :doc
+  "The smiler, which closes in one cell at a time along the shortest way.",
+  :definitions [["stalk" :function 1]],
+  :requires ["src/maze.rs"],
+  :external []},
+ "src/game.rs"
+ {:language :rust,
+  :files ["src/game.rs"],
+  :parse-error? false,
+  :doc
+  "Escape: walking a level to its exit before the hum or the smiler",
+  :definitions
+  [["WATER_RESTORES" :value 0]
+   ["Move" :type 0]
+   ["Move::from_letter" :function 0]
+   ["Ending" :type 0]
+   ["Escape" :type 2]
+   ["Escape::from" :function 2]
+   ["Escape::map" :function 0]
+   ["Escape::play" :function 0]
+   ["Escape::take" :function 0]
+   ["Escape::ending" :function 0]
+   ["Escape::describe" :function 0]],
+  :requires
+  ["src/entities/smiler.rs" "src/level/mod.rs" "src/maze.rs"],
+  :external ["std::iter"]},
+ "src/level/mod.rs"
+ {:language :rust,
+  :files ["src/level/mod.rs"],
+  :parse-error? false,
+  :doc
+  "A level of the Backrooms: its theme, its exit, the almond water lying",
+  :definitions
+  [["Water" :type 1]
+   ["Level" :type 7]
+   ["Level::generate" :function 3]
+   ["Level::theme" :function 0]
+   ["Level::maze" :function 0]
+   ["Level::exit" :function 0]
+   ["Level::water" :function 0]
+   ["Level::smiler" :function 0]
+   ["Level::map" :function 0]
+   ["Level::summary" :function 0]
+   ["Level::fmt" :function 0]
+   ["Map" :type 1]
+   ["Map::glyph" :function 0]
+   ["Map::fmt" :function 0]],
+  :requires ["src/level/theme.rs" "src/maze.rs" "src/rng.rs"],
+  :external ["std::collections" "std::fmt"]},
+ "src/level/theme.rs"
+ {:language :rust,
+  :files ["src/level/theme.rs"],
+  :parse-error? false,
+  :doc "How each level looks, and how long a mind lasts there.",
+  :definitions
+  [["Theme" :type 8]
+   ["Look" :type 1]
+   ["LOOKS" :value 0]
+   ["Theme::number" :function 0]
+   ["Theme::sanity" :function 0]
+   ["Theme::look" :function 0]
+   ["Theme::try_from" :function 0]],
+  :requires [],
+  :external ["std::convert"]},
+ "src/lib.rs"
+ {:language :rust,
+  :files ["src/lib.rs"],
+  :parse-error? false,
+  :doc "The Backrooms",
+  :definitions [],
+  :requires
+  ["src/cli.rs"
+   "src/entities/smiler.rs"
+   "src/game.rs"
+   "src/level/mod.rs"
+   "src/level/theme.rs"
+   "src/macros.rs"
+   "src/maze.rs"
+   "src/notes.rs"
+   "src/options.rs"
+   "src/rng.rs"],
+  :external ["std::process"]},
+ "src/macros.rs"
+ {:language :rust,
+  :files ["src/macros.rs"],
+  :parse-error? false,
+  :doc nil,
+  :definitions [["notes!" :macro 1] ["refuse!" :macro 2]],
+  :requires ["src/notes.rs" "src/options.rs"],
+  :external []},
+ "src/maze.rs"
+ {:language :rust,
+  :files ["src/maze.rs"],
+  :parse-error? false,
+  :doc
+  "Level 0's corridors: a grid of cells carved into a maze by a walk that",
+  :definitions
+  [["Cell" :type 16]
+   ["START" :value 6]
+   ["Side" :type 7]
+   ["Side::ALL" :value 0]
+   ["Side::opposite" :function 0]
+   ["Side::step" :function 0]
+   ["Openings" :type 0]
+   ["Openings::has" :function 0]
+   ["Openings::bitor" :function 0]
+   ["Maze" :type 3]
+   ["Maze::solid" :function 0]
+   ["Maze::len" :function 0]
+   ["Maze::size" :function 0]
+   ["Maze::position" :function 0]
+   ["Maze::neighbor" :function 0]
+   ["Maze::open" :function 0]
+   ["Maze::through" :function 0]
+   ["Maze::exits" :function 0]
+   ["Maze::distances" :function 0]
+   ["carve" :function 1]],
+  :requires ["src/rng.rs"],
+  :external ["std::collections" "std::ops"]},
+ "src/notes.rs"
+ {:language :rust,
+  :files ["src/notes.rs"],
+  :parse-error? false,
+  :doc "Field notes left by earlier wanderers, shown under `--help`.",
+  :definitions
+  [["READ" :value 0]
+   ["signed" :function 1]
+   ["epilog" :function 1]
+   ["wrap" :function 0]
+   ["tests::notes_keep_to_their_width" :test 0]],
+  :requires ["src/macros.rs"],
+  :external ["std::sync"]},
+ "src/options.rs"
+ {:language :rust,
+  :files ["src/options.rs"],
+  :parse-error? false,
+  :doc "The options both programs share, read without help.",
+  :definitions
+  [["Refusal" :type 2]
+   ["Refusal::fmt" :function 0]
+   ["Options" :type 2]
+   ["Options::default" :function 0]
+   ["Options::read" :function 1]
+   ["Options::level" :function 0]
+   ["whole_number" :function 0]],
+  :requires ["src/level/mod.rs" "src/level/theme.rs" "src/macros.rs"],
+  :external ["std::error" "std::fmt" "std::ops" "std::str"]},
+ "src/rng.rs"
+ {:language :rust,
+  :files ["src/rng.rs"],
+  :parse-error? false,
+  :doc
+  "Xorshift32, which draws the same numbers in every language here.",
+  :definitions
+  [["Xorshift32" :type 2]
+   ["GOLDEN" :value 0]
+   ["Xorshift32::new" :function 1]
+   ["Xorshift32::below" :function 0]
+   ["Xorshift32::choice" :function 0]
+   ["Xorshift32::draw" :function 0]
+   ["Xorshift32::next" :function 0]
+   ["Xorshift32::from" :function 0]
+   ["tests::a_seed_that_cancels_out_still_draws" :test 0]],
+  :requires [],
+  :external []},
+ "tests/common/mod.rs"
+ {:language :rust,
+  :files ["tests/common/mod.rs"],
+  :parse-error? false,
+  :doc
+  "What the tests share, in a folder so that Cargo runs no tests of it.",
+  :definitions [["told" :function 2]],
+  :requires
+  ["src/game.rs" "src/level/mod.rs" "src/level/theme.rs" "src/lib.rs"],
+  :external []},
+ "tests/escapes.rs"
+ {:language :rust,
+  :files ["tests/escapes.rs"],
+  :parse-error? false,
+  :doc "Escapes played through the library, as another crate would.",
+  :definitions
+  [["an_escape_ends_at_the_exit" :test 0]
+   ["letters_that_are_no_moves_take_no_turn" :test 0]
+   ["levels_come_from_their_seeds" :test 0]],
+  :requires
+  ["src/level/mod.rs"
+   "src/level/theme.rs"
+   "src/lib.rs"
+   "tests/common/mod.rs"],
+  :external []}}

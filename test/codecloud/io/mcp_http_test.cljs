@@ -1,6 +1,5 @@
 (ns codecloud.io.mcp-http-test
-  "Checks the hub's HTTP transport with real requests, for whom it
-  refuses, how sessions open and end, event streams, and tool calls."
+  "The hub's HTTP transport, with real requests."
   (:require ["http" :as http]
             [cljs.test :refer [async deftest is]]
             [clojure.string :as string]
@@ -96,9 +95,9 @@
 
 (deftest only-loopback-addresses-count-as-this-computer
   (doseq [address ["localhost" "::1" "127.0.0.1" "127.1.2.3" "127.1"]]
-    (is (mcp-http/loopback-address? address) address))
+    (is (mcp-http/loopback-host? address) address))
   (doseq [address ["0.0.0.0" "192.168.1.4" "127.example.com" "127.0.0.1.example.com" "1127.0.0.1" nil]]
-    (is (not (mcp-http/loopback-address? address)) (str address))))
+    (is (not (mcp-http/loopback-host? address)) (str address))))
 
 (deftest a-session-from-initialize-to-delete
   (async done
@@ -162,8 +161,8 @@
                       (done)))))))
 
 (defn- open-stream
-  "Resolves to {:status :request :events} for a GET event stream, once its
-  first bytes arrive; :events collects what arrives later."
+  "Resolves to {:status :request :events} once the first bytes arrive.
+  :events collects the rest."
   [port headers]
   (js/Promise.
    (fn [fulfill reject]
@@ -179,9 +178,7 @@
        (.on request "error" (fn [error] (when-not (= "ECONNRESET" (.-code error)) (reject error))))
        (.end request)))))
 
-(defn- once
-  "Resolves once `ready?` returns true, checking every few milliseconds."
-  [ready?]
+(defn- once [ready?]
   (js/Promise.
    (fn [fulfill _reject]
      (letfn [(check [] (if (ready?) (fulfill true) (js/setTimeout check 5)))]

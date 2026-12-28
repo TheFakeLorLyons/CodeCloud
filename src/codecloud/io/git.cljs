@@ -1,14 +1,10 @@
 (ns codecloud.io.git
-  "The git command line, giving the working tree's files, the history, and
-  the contents at any commit, with paths relative to the cloud's root."
+  "The git command line. Paths are relative to the cloud's root."
   (:require [clojure.string :as string]
             [codecloud.io.process :as process]
             [codecloud.io.task :as task]))
 
-(defn- run-git
-  "Runs git and resolves to its standard output, rejecting with git's own
-  message when it exits with an error."
-  [git-executable directory arguments & {:as options}]
+(defn- run-git [git-executable directory arguments & {:as options}]
   (task/then (process/run git-executable arguments (assoc options :directory directory))
              (fn [{:keys [exit-code stdout stderr]}]
                (if (zero? exit-code)
@@ -17,8 +13,7 @@
                                                 (string/trim stderr))))))))
 
 (defn repository-root
-  "Resolves to the repository's top-level directory, or nil outside a
-  repository or without git."
+  "Promise of the top-level directory, nil outside a repository or without git."
   [git-executable directory]
   (-> (run-git git-executable directory ["rev-parse" "--show-toplevel"])
       (task/then string/trim)
@@ -27,18 +22,13 @@
 (defn- split-null-separated [output]
   (into [] (remove string/blank?) (string/split output #"\u0000")))
 
-(defn working-tree-files
-  "Tracked files plus untracked files that .gitignore, .git/info/exclude,
-  and the global excludes file do not ignore."
-  [git-executable directory]
+(defn working-tree-files [git-executable directory]
   (task/then (run-git git-executable directory
                       ["-c" "core.quotePath=false" "ls-files" "-z" "--cached" "--others" "--exclude-standard"])
              (fn [output] (vec (distinct (split-null-separated output))))))
 
 (defn ignored-files
-  "Untracked files that .gitignore, .git/info/exclude, and the global
-  excludes file ignore, a folder ignored whole given once, ending in a
-  slash."
+  "A folder ignored whole is one entry ending in a slash."
   [git-executable directory]
   (task/then (run-git git-executable directory
                       ["-c" "core.quotePath=false" "ls-files" "-z" "--others" "--ignored" "--exclude-standard"
@@ -46,9 +36,8 @@
              (fn [output] (vec (distinct (split-null-separated output))))))
 
 (defn- committed-blobs
-  "{path blob} of the last commit's version of each file in `git diff --raw -z`
-  output, nil for a file it lacks. A record there is a header and then one
-  path, or for a rename the old path and the new."
+  "{path blob} from `git diff --raw -z`. A record is a header, then one
+  path, or two for a rename."
   [output]
   (loop [remaining (seq (split-null-separated output))
          blobs {}]
@@ -63,9 +52,8 @@
       blobs)))
 
 (defn uncommitted-files
-  "What the Changes layer and line tints compare against, as {path blob} for
-  the files under `directory` that differ from the last commit, the blob nil
-  for a file that commit lacks. {} before the first commit."
+  "Promise of {path blob} for files that differ from the last commit, nil
+  for one it lacks. {} before the first commit."
   [git-executable directory]
   (let [;; Reading in the background must not take the index lock from the
         ;; viewer's own git commands.
@@ -92,8 +80,7 @@
        :subject subject})))
 
 (defn commits
-  "Up to `limit` commits touching files with `extensions`, newest first,
-  as {:sha :time :author :subject}."
+  "Newest first, as {:sha :time :author :subject}."
   [git-executable directory {:keys [limit extensions]}]
   (task/then (run-git git-executable directory
                       (into ["log" (str "--max-count=" limit)
@@ -113,17 +100,13 @@
           {:path (subs entry (inc tab-index))
            :blob object-id})))))
 
-(defn tree-files
-  "Every file in commit `sha` under the root, as {:path :blob}, or only those
-  among `paths` when given some."
-  ([git-executable directory sha] (tree-files git-executable directory sha []))
+(defn tree-files ([git-executable directory sha] (tree-files git-executable directory sha []))
   ([git-executable directory sha paths]
    (task/then (run-git git-executable directory (into ["-c" "core.quotePath=false" "ls-tree" "-r" "-z" sha "--"] paths))
               (fn [output] (into [] (keep parse-tree-entry) (split-null-separated output))))))
 
 (defn- parse-batch-output
-  "Splits `git cat-file --batch` output into {object-id text}. Sizes count
-  bytes, so it parses the raw buffer."
+  "Sizes in `git cat-file --batch` are in bytes, so this works on the raw buffer."
   [^js buffer]
   (let [newline-byte 10]
     (loop [position 0
@@ -140,8 +123,7 @@
                        (assoc! texts object-id (.toString buffer "utf8" content-start content-end)))))))))))
 
 (defn read-blobs
-  "Resolves to {blob-id text} for the requested blob ids, read in one git
-  process."
+  "Promise of {blob-id text}, from one git process."
   [git-executable directory blob-ids]
   (if (empty? blob-ids)
     (task/resolved {})

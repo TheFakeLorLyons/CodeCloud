@@ -1,9 +1,10 @@
 (ns codecloud.render.overlay
-  "Overlay facts worked out each frame, the labels, the folder clouds on
-  screen, and the hovered thing."
+  "What the overlay needs each frame: labels, folder clouds on screen, and
+  the hovered thing."
   (:require [codecloud.presentation.arrangement :as arrangement]
             [codecloud.presentation.committed-view :as committed-view]
             [codecloud.presentation.edit-session :as edit-session]
+            [codecloud.presentation.shown :as shown]
             [codecloud.presentation.wording :as wording]
             [codecloud.presentation.zoom :as zoom]
             [codecloud.render.camera :as camera]
@@ -15,8 +16,7 @@
             [codecloud.render.windows :as windows]))
 
 (defn folder-screens
-  "Where each folder's cloud falls on screen, from {path {:center
-  :radius}}."
+  "From {path {:center :radius}}."
   [app extents]
   (let [^js camera (:camera app)
         {:keys [forward]} (camera/basis app)
@@ -38,52 +38,75 @@
                                            (< (- screen-y radius-pixels) height) (> (+ screen-y radius-pixels) 0))}])))
           extents)))
 
-(defn- lifted-rectangle
-  "Screen rectangle of the lifted page, which labels keep clear of."
-  [app]
+(defn- lifted-rectangle [app]
   (when-let [page-object (some->> (get-in @(:frame app) [:lifts :page :id]) (pages/page-of (:page-layer app)))]
     (let [{:keys [screen-x screen-y half-width-pixels half-height-pixels]} page-object
           title-room 24]
       {:left (- screen-x half-width-pixels) :right (+ screen-x half-width-pixels)
        :top (- screen-y half-height-pixels title-room) :bottom (+ screen-y half-height-pixels)})))
 
-(defn- occluder-table
-  "Pages solid enough to hide a label, nearest first, as [depth left right
-  top bottom id] vectors for a fast scan."
-  [app]
-  (->> (pages/all-pages (:page-layer app))
-       (filter #(and (:on-screen? %) (> (:opacity % 0) 0.45)))
-       (map (fn [{:keys [id depth screen-x screen-y half-width-pixels half-height-pixels]}]
-              [depth
-               (- screen-x half-width-pixels) (+ screen-x half-width-pixels)
-               (- screen-y half-height-pixels) (+ screen-y half-height-pixels)
-               id]))
-       (sort-by first)
-       vec))
+(def ^:private numbers-per-occluder 5)
 
-(defn- clear-test
-  "Predicate that keeps a label off nearer pages and off a lifted page."
+(defn- occluder-table
+  "{:ids :extents} of pages solid enough to hide a label, nearest first.
+  Each has its depth, left, right, top, and bottom."
   [app]
+  (let [least-solid 0.45
+        solid #js []]
+    (doseq [{:keys [on-screen? opacity depth] :as page-object} (pages/all-pages (:page-layer app))]
+      (when (and on-screen? (> (or opacity 0) least-solid))
+        (.push solid #js {:page page-object :depth depth})))
+    (.sort solid (fn [^js first-page ^js second-page] (- (.-depth first-page) (.-depth second-page))))
+    (let [extents (js/Float64Array. (* numbers-per-occluder (.-length solid)))]
+      (dotimes [index (.-length solid)]
+        (let [{:keys [depth screen-x screen-y half-width-pixels half-height-pixels]} (.-page ^js (aget solid index))]
+          (.set extents
+                #js [depth
+                     (- screen-x half-width-pixels) (+ screen-x half-width-pixels)
+                     (- screen-y half-height-pixels) (+ screen-y half-height-pixels)]
+                (* numbers-per-occluder index))))
+      {:ids (.map solid (fn [^js occluder] (:id (.-page occluder))))
+       :extents extents})))
+
+(defn- covered? [{:keys [^js ids ^js/Float64Array extents]} own-id x y depth]
+  (let [nearer-depth (* 0.98 depth)
+        occluder-count (.-length ids)]
+    (loop [index 0]
+      (let [start (* numbers-per-occluder index)]
+        (cond
+          (or (>= index occluder-count) (>= (aget extents start) nearer-depth)) false
+          (and (< (aget extents (+ start 1)) x (aget extents (+ start 2)))
+               (< (aget extents (+ start 3)) y (aget extents (+ start 4)))
+               (not= own-id (aget ids index))) true
+          :else (recur (inc index)))))))
+
+(defn- clear-test [app]
   (let [occluders (occluder-table app)
-        clear-of (lifted-rectangle app)
-        covered? (fn [{label-key :key :keys [x y depth]}]
-                   (let [own-id (when (= :page (first label-key)) (second label-key))
-                         nearer-depth (* 0.98 depth)]
-                     (reduce (fn [_ [occluder-depth left right top bottom occluder-id]]
-                               (cond
-                                 (>= occluder-depth nearer-depth) (reduced false)
-                                 (and (not= occluder-id own-id) (< left x right) (< top y bottom)) (reduced true)
-                                 :else false))
-                             false
-                             occluders)))]
-    (fn [{:keys [x y] :as candidate}]
-      (and (not (covered? candidate))
-           (not (and clear-of
-                     (< (:left clear-of) x (:right clear-of))
-                     (< (:top clear-of) y (:bottom clear-of))))))))
+        clear-of (lifted-rectangle app)]
+    (fn [{{[kind id] :key} :label :keys [x y depth]}]
+      (not (or (covered? occluders (when (= :page kind) id) x y depth)
+               (and clear-of
+                    (< (:left clear-of) x (:right clear-of))
+                    (< (:top clear-of) y (:bottom clear-of))))))))
+
+(def ^:private page-label
+  (let [label-of-visual (js/WeakMap.)]
+    (fn [id {:keys [rank prefix leaf] :as visual}]
+      (or (.get label-of-visual visual)
+          (let [label {:key [:page id]
+                       :kind :page
+                       :badge (when rank (str "#" rank))
+                       :prefix prefix
+                       :leaf leaf
+                       :classes {"is-cyclic" (:cyclic? visual)
+                                 "is-looped" (:cycle-warning? visual)
+                                 "is-parse-error" (:parse-error? visual)
+                                 "is-dim" (< (:emphasis visual 1) 0.5)}}]
+            (.set label-of-visual visual label)
+            label)))))
 
 (defn- page-labels
-  "Label candidates for pages too far away to read their name band."
+  "For pages too far away to read their name band."
   [app state lifting?]
   (let [readable-pixels 9
         label-gap 3]
@@ -92,29 +115,19 @@
           :when (and on-screen? (< pixels-per-unit readable-pixels) (> (or opacity 0) 0.12)
                      (not (:leaving? page-object))
                      (not (and lifting? (< (:emphasis visual 1) 0.5))))]
-      {:key [:page id]
-       :kind :page
-       :badge (some->> (:rank visual) (str "#"))
-       :prefix (:prefix visual)
-       :leaf (:leaf visual)
+      {:label (page-label id visual)
        :x screen-x
        :y (- screen-y (max 0 half-height-pixels) label-gap)
        :depth (:depth page-object)
-       ;; Hovered and lifted pages win, then pages in a cycle, the first
-       ;; places of a ranked wall, and large, important pages.
+       ;; Hovered and lifted pages first, then pages in a cycle, the top of a
+       ;; ranked wall, and large, important pages.
        :priority (+ (:importance visual 0)
                     (* 0.004 half-height-pixels)
                     (if (or (= id (:hovered-id state)) (:lifted? visual)) 10 0)
                     (if (:cyclic? visual) 0.5 0)
-                    (if-let [rank (:rank visual)] (/ 4 rank) 0))
-       :classes {"is-cyclic" (:cyclic? visual)
-                 "is-looped" (:cycle-warning? visual)
-                 "is-parse-error" (:parse-error? visual)
-                 "is-dim" (< (:emphasis visual 1) 0.5)}})))
+                    (if-let [rank (:rank visual)] (/ 4 rank) 0))})))
 
-(defn- folder-labels
-  "Label candidates for folder clouds seen from afar."
-  [app lifting?]
+(defn- folder-labels [app lifting?]
   (let [{:keys [directory-visuals hover] screens :folder-screens} @(:frame app)
         smallest-pixels 26
         largest-share 0.9
@@ -123,20 +136,18 @@
           :let [{:keys [prefix leaf emphasis]} (get directory-visuals path)]
           :when (and on-screen? (< smallest-pixels radius-pixels (* largest-share (camera/viewport-height app)))
                      (not (and lifting? (< (or emphasis 1) 0.5))))]
-      {:key [:folder path]
-       :kind :folder
-       :prefix prefix
-       :leaf leaf
+      {:label {:key [:folder path]
+               :kind :folder
+               :prefix prefix
+               :leaf leaf
+               :classes {"is-dim" (< (or emphasis 1) 0.5)}}
        :x screen-x
        :y (- screen-y (* label-rise radius-pixels))
        :depth depth
-       :priority (+ 1.4 (* 0.002 radius-pixels) (if (= path (:path hover)) 10 0))
-       :classes {"is-dim" (< (or emphasis 1) 0.5)}})))
+       :priority (+ 1.4 (* 0.002 radius-pixels) (if (= path (:path hover)) 10 0))})))
 
 (defn label-candidates
-  "Labels for distant pages and folder clouds, leaving out those the grid
-  covers, with the test that keeps them off nearer pages and the lifted
-  page."
+  "With the test that keeps them clear of nearer pages."
   [app]
   (let [state @(:state app)
         lifting? (seq (:lifts @(:frame app)))]
@@ -149,8 +160,7 @@
      :clear? (clear-test app)}))
 
 (defn refresh-hover!
-  "Picks under the pointer when it moved, reports the hovered page, and
-  shows the page under it as committed while the keys for that are held."
+  "Picks again only when the pointer moved."
   [app]
   (let [{:keys [pointer drag carried]} @(:frame app)]
     (when (and (:moved? pointer) (nil? drag) (nil? carried))
@@ -159,7 +169,8 @@
             hover (when hit (select-keys hit [:kind :id :node :origin :path]))
             previous (:hover @(:frame app))]
         (inspect-view/refresh! app hit (gestures/readable-code? hit))
-        (swap! (:frame app) assoc :hover hover)
+        (swap! (:frame app) #(cond-> (assoc % :hover hover)
+                               (:origin hover) (assoc :last-pointed-line (assoc (:origin hover) :namespace-id (:id hover)))))
         (when (not= (select-keys previous [:kind :id :path]) (select-keys hover [:kind :id :path]))
           (swap! (:frame app) assoc :hover-since (js/performance.now)))
         (let [hovered-id (when (contains? #{:namespace :code} (:kind hit)) (:id hit))
@@ -183,9 +194,7 @@
              (filter #(<= (:line %) line (:end-line %)) (get-in state [:diagnostics (:path origin)])))))
 
 (defn shown-hover
-  "What the tooltip describes: the hovered page, line, or folder unless
-  lifted or carried. Code waits for the pointer to rest, and a line with
-  problems shows them sooner, even on the lifted page."
+  "Code waits for the pointer to rest, less long on a line with problems."
   [app now]
   (let [{:keys [hover hover-since pointer directory-visuals visuals carried]} @(:frame app)
         state @(:state app)
@@ -207,6 +216,7 @@
                                                                                    (:member-ids folder))})))
         :code (assoc hover
                      :editable? (edit-session/editable? state (:node hover) (get-in hover [:origin :path]))
+                     :history? (shown/history? state)
                      :problems problems)
         :namespace (assoc hover
                           :rank (get-in visuals [(:id hover) :rank])

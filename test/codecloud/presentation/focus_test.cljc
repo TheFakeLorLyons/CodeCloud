@@ -1,6 +1,4 @@
 (ns codecloud.presentation.focus-test
-  "Checks the report of what the person is looking at, which the view
-  sends the host for agents."
   (:require [clojure.test :refer [deftest is testing]]
             [codecloud.presentation.focus :as focus]
             [codecloud.presentation.ui-state :as ui-state]))

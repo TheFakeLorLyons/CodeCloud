@@ -1,7 +1,6 @@
 (ns codecloud.vscode.editor-evaluation
-  "Evaluation from VS Code's text editors through a cloud's REPL, with the
-  scopes pages have. The REPL tab echoes the code, and each result shows
-  after it in the editor until the file changes."
+  "Evaluation from VS Code's editors through a cloud's REPL. Results show
+  after their code until the file changes."
   (:require [clojure.string :as string]
             [codecloud.model.source :as source]
             [codecloud.presentation.editing-state :as editing-state]
@@ -10,13 +9,11 @@
             [codecloud.vscode.api.documents :as documents]
             [codecloud.vscode.api.editors :as editors]))
 
-(defn create
-  "The editor evaluations of a host, before any."
-  []
+(defn create []
   (atom {:requests-made 0 :pending {} :results {} :decorations nil}))
 
 (def ^:private result-colors
-  "The theme color each kind of result is written in."
+  "Theme colors."
   {:pending "editorCodeLens.foreground"
    :value "editorCodeLens.foreground"
    :error "editorError.foreground"})
@@ -28,8 +25,7 @@
         made)))
 
 (defn- shown-text
-  "A result as it reads after its code, a value after => or an error as it
-  is, each on one line and cut short when long."
+  "One line, cut short when long."
   [{:keys [status text]}]
   (let [longest-shown 120
         one-line (string/replace (str text) #"\s*\n\s*" " ")
@@ -40,8 +36,7 @@
       clipped)))
 
 (defn- tell-keybindings!
-  "Tells VS Code's keybindings whether the active editor shows a result,
-  so Escape takes results away there and nowhere else."
+  "Escape clears results only where one shows."
   [results]
   (let [active-path (:path (editors/active-editor-view))]
     (api/set-context! "codecloud.hasInlineResults"
@@ -57,8 +52,7 @@
     (tell-keybindings! results)))
 
 (defn clear!
-  "Takes away every result shown in the editors. Replies still coming
-  show nothing."
+  "Replies still to come show nothing."
   [results]
   (let [file-paths (keys (:results @results))]
     (swap! results assoc :results {})
@@ -66,9 +60,8 @@
       (show-file! results file-path))))
 
 (defn request
-  "What evaluating `scope` in the active editor sends, with the :scope,
-  the file's :path, and the zero-based :result-line where the result
-  shows, or {:notice} saying why nothing can."
+  "The evaluation with its :scope, :path, and zero-based :result-line, or
+  {:notice}."
   [scope]
   (if-let [{:keys [path text language-id line column anchor-line anchor-column]} (editors/active-editor-selection)]
     (if (not= "clojure" language-id)
@@ -89,8 +82,7 @@
     {:notice "Put the caret in a Clojure file in an editor to evaluate from it."}))
 
 (defn remember!
-  "Gives `request` an id and marks the line where its result will show.
-  Returns the request with its :id."
+  "Returns `evaluation` with an :id."
   [results {:keys [path result-line] :as evaluation}]
   (let [number (:requests-made (swap! results update :requests-made inc))
         id (str "editor-" number)]
@@ -101,8 +93,7 @@
     (assoc evaluation :id id)))
 
 (defn note-reply!
-  "Follows a reply the REPL sends the cloud's view: a reply to an
-  editor's request updates the result shown after its code."
+  "`reply` is a message on its way to the view."
   [results {message-type :type :keys [id status] :as reply}]
   (when (= :host/repl-output message-type)
     (when-let [{:keys [path line]} (get-in @results [:pending id])]
@@ -114,11 +105,7 @@
                            (contains? words "done") (update :pending dissoc id))))
         (show-file! results path)))))
 
-(defn activate!
-  "Keeps results in step with the editors, dropping a file's results when
-  its text changes, showing them as an editor comes into view, and
-  following the active editor for Escape."
-  [results]
+(defn activate! [results]
   [(documents/on-document-change! (fn [document text-changed?]
                                     (let [file-path (documents/document-path document)]
                                       (when (and text-changed? (seq (get-in @results [:results file-path])))

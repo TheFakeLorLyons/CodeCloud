@@ -1,7 +1,7 @@
 (ns codecloud.agents.hub
-  "CodeCloud's MCP hub, the HTTP endpoint agents connect to, serving the
-  cloud's tools and wavescope's views and keeping the presence. It knows
-  nothing of VS Code; codecloud.vscode.agents starts it."
+  "The MCP hub agents connect to, over HTTP. It serves the cloud's tools
+  and wavescope's, and keeps track of where agents work. It knows nothing
+  of VS Code."
   (:require ["fs" :as fs]
             ["path" :as path]
             [clojure.string :as string]
@@ -22,15 +22,10 @@
   (when-let [log-line! (:log! config)]
     (log-line! text)))
 
-(defn- reporting
-  "How much agents report, one of codecloud.agents.tools/reporting-levels."
-  [{:keys [config]}]
+(defn- reporting [{:keys [config]}]
   (if-let [level (:reporting config)] (level) :full))
 
-(defn- wavescope-bands
-  "How much of wavescope's view around a line agents get, one of
-  codecloud.agents.tools/wavescope-bands."
-  [{:keys [config]}]
+(defn- wavescope-bands [{:keys [config]}]
   (if-let [bands (:wavescope-bands config)] (bands) :fine))
 
 ;; Paths
@@ -41,9 +36,7 @@
       (task/recover (fn [_error] nil))))
 
 (defn- absolute-path
-  "Resolves to the absolute path `given` names, which is `given` itself
-  when absolute, else its place within the first of `roots` holding it,
-  or within the first root when none does."
+  "Within the first root that holds it, or else the first root."
   [roots given]
   (if (path/isAbsolute given)
     (task/resolved (path/normalize given))
@@ -51,8 +44,7 @@
                (fn [found] (or (some identity found) (path/resolve (first roots) given))))))
 
 (defn- real-path
-  "Resolves to `candidate` with symbolic links followed, or unchanged
-  when nothing exists there."
+  "Follows links. Unchanged when nothing is there."
   [candidate]
   (task/recover (.realpath (.-promises fs) candidate) (fn [_error] candidate)))
 
@@ -63,8 +55,7 @@
              (path/isAbsolute relative)))))
 
 (defn- inside-roots
-  "Resolves to `absolute` when it lies within one of `roots` once links
-  are followed, or rejects saying the hub reads nowhere else."
+  "Rejects paths outside the workspace, once links are followed."
   [roots absolute]
   (task/then (task/all (cons (real-path absolute) (map real-path roots)))
              (fn [[real-candidate & real-roots]]
@@ -73,10 +64,8 @@
                  (task/rejected (js/Error. (str absolute " lies outside the workspace folders, "
                                                 "which are the only places the hub reads")))))))
 
-(defn resolved-arguments
-  "Resolves to a tool call's arguments with every path made absolute and
-  checked to lie within `roots`, the workspace's folders. A landmark
-  search given neither a file nor a directory searches the first folder."
+(defn- resolved-arguments
+  "Makes every path absolute, and checks it is in the workspace."
   [roots tool-name arguments]
   (let [completed (if (and (= "get_important_positions" tool-name)
                            (not (contains? arguments "file"))
@@ -94,9 +83,7 @@
                  #(into completed %)))))
 
 (defn- described-target
-  "What a call is about, for the log, naming the file or folder it reads,
-  relative to the first root when it lies there, or the page, definition,
-  or folder a call to the cloud's tools names."
+  "For the log."
   [roots arguments]
   (let [target (some #(let [value (get arguments %)] (when (string? value) value))
                      ["file" "directory" "page" "name" "from" "folder"])]
@@ -108,10 +95,7 @@
 
 ;; Agents and presence
 
-(defn present-agents
-  "The agents present now, connected or reconnecting, as
-  codecloud.agents.roster/present-agents lists them."
-  [{:keys [state]}]
+(defn- present-agents [{:keys [state]}]
   (if-let [http-server (:http @state)]
     (roster/present-agents (mcp-http/roster-of http-server) (js/Date.now))
     []))
@@ -120,25 +104,18 @@
   (into #{} (map :session) (present-agents hub)))
 
 (defn- session-statuses
-  "How each present session stands and how many tools it called, by
-  session, as codecloud.agents.presence/summary takes them."
+  "As codecloud.agents.presence/summary takes them."
   [hub]
   (into {} (map (fn [{:keys [session status calls]}] [session {:status status :calls calls}])) (present-agents hub)))
 
-(defn- agent-of
-  "The agent behind session `session-id` as the presence records it, with
-  its id, its name told apart from a twin's by number, and its client."
-  [{:keys [state] :as hub} session-id]
+(defn- agent-of [{:keys [state] :as hub} session-id]
   (let [session (some-> (:http @state) mcp-http/roster-of (get session-id))
         listed (some #(when (= session-id (:session %)) %) (present-agents hub))]
     {:id session-id
      :name (or (:name listed) (:name session) "An agent")
      :client (:client session)}))
 
-(defn presence-summary
-  "Where agents work now, as codecloud.agents.presence/summary gives it,
-  with each agent's status, connection, and tool calls."
-  [{:keys [state] :as hub}]
+(defn presence-summary [{:keys [state] :as hub}]
   (presence/summary (:presence @state) (js/Date.now) (session-statuses hub)))
 
 (defn- revise-presence! [{:keys [state config] :as hub} revise]
@@ -147,9 +124,7 @@
     (on-presence (presence-summary hub))))
 
 (defn- record-reads!
-  "Records that session `session-id`'s agent read each of `readings`,
-  {:path :start :end :line :doing} with :path absolute, as
-  codecloud.agents.presence/read-by takes them."
+  "`readings` are {:path :start :end :line :doing}, :path absolute."
   [hub session-id readings]
   (when (seq readings)
     (let [reader (agent-of hub session-id)
@@ -161,14 +136,13 @@
                                       readings))))))
 
 (defn- show-effect!
-  "Shows the work or pin that session `session-id`'s agent, or a subagent
-  of it, reported, with :path absolute."
+  "For announce_work and point_out."
   [hub session-id {:keys [kind line intent note] effect-path :path named :name}]
   (let [caller (agent-of hub session-id)
         now (js/Date.now)
         place (some-> effect-path path/normalize)
-        ;; Below :full, subagents leave reporting to their agent, so a
-        ;; name one sends anyway joins its agent's badge.
+        ;; Below :full, subagents leave reporting to their agent, so a name
+        ;; one sends anyway joins that agent's badge.
         subagent-name (when (= :full (reporting hub)) named)]
     (revise-presence! hub (fn [current]
                             (case kind
@@ -185,9 +159,9 @@
                               current)))))
 
 (defn note-change!
-  "Records a change no person made to the file at `:path`, credited to the
-  agent that touched it last. Changes count only while an agent is
-  connected. True when it counted."
+  "For a change no person made, {:path :start :end :added :removed}. Goes
+  to the agent that touched the file last. True when it counted, which
+  needs an agent connected."
   [{:keys [state config] :as hub} {changed-path :path :keys [start end added removed] :as change}]
   (boolean
    (when (and changed-path (seq (present-agents hub)))
@@ -205,15 +179,11 @@
                       (when credited-name ", by CodeCloud's guess"))))
      true)))
 
-(defn dismiss-pin!
-  "Takes away pin `pin-id`, which the person dismissed."
-  [hub pin-id]
+(defn dismiss-pin! [hub pin-id]
   (revise-presence! hub #(presence/unpinned % pin-id)))
 
 (defn- expire-presence!
-  "Lets go of reads and changes past their lifetimes and of agents that
-  left with nothing more to show, handing the presence on when that
-  changed it, or always when `announce?`, as when an agent came or went."
+  "Hands the presence on when it changed, or with `announce?`."
   [{:keys [state] :as hub} announce?]
   (let [before (:presence @state)
         after (presence/expired before (present-sessions hub) (js/Date.now))]
@@ -223,9 +193,7 @@
 ;; wavescope
 
 (defn- wavescope!
-  "Resolves to the running wavescope client, starting wavescope first
-  when it is not running. Calls arriving while it starts share the one
-  start; a wavescope that exits starts again on the next call."
+  "Resolves to its client, starting it if needed. Calls share one start."
   [{:keys [state config] :as hub}]
   (or (:wavescope @state)
       (let [{:keys [command arguments environment]} (:wavescope config)
@@ -247,9 +215,8 @@
         starting)))
 
 (defn- read-texts
-  "Resolves to a map from each of `paths` to its text, read with
-  `read-text` a batch at a time, so a page used everywhere never opens
-  too many files at once. A file that cannot be read is left out."
+  "{path text}, a batch at a time to keep few files open. Leaves out what
+  can't be read."
   [read-text paths]
   (let [batch-size 64]
     (reduce (fn [so-far batch]
@@ -262,10 +229,7 @@
             (task/resolved {})
             (partition-all batch-size (distinct paths)))))
 
-(defn- run-cloud-tool!
-  "Resolves to a cloud tool's answer for session `session-id`, recording
-  in the presence what the call read and what it asks to show."
-  [{:keys [config] :as hub} session-id tool-name arguments]
+(defn- run-cloud-tool! [{:keys [config] :as hub} session-id tool-name arguments]
   (if-let [cloud (:cloud config)]
     (task/then (cloud)
                (fn [context]
@@ -289,8 +253,7 @@
     (task/resolved (mcp/failed-result "This hub serves no cloud."))))
 
 (defn- shown-range
-  "The zero-based first and last line a wavescope answer showed in full,
-  from the range of its fine band, or nil when it names none."
+  "Zero-based [first last] of the lines shown in full, or nil."
   [result]
   (let [text (get-in result ["content" 0 "text"])]
     (when (and (string? text) (string/starts-with? text "{"))
@@ -298,18 +261,13 @@
             fine-range (when (object? parsed) (gobj/getValueByKeys parsed "bands" "fine" "range"))]
         (when (array? fine-range) (vec fine-range))))))
 
-(defn- record-wavescope-read!
-  "Records what session `session-id`'s call of wavescope's tool read,
-  given the call's resolved arguments, unless the call failed."
-  [hub session-id tool-name resolved result]
+(defn- record-wavescope-read! [hub session-id tool-name resolved result]
   (when-not (get result "isError")
     (when-let [reading (tools/wavescope-read tool-name resolved (shown-range result))]
       (record-reads! hub session-id [reading]))))
 
 (defn- reshaped-answer
-  "wavescope's answer to a call of `tool-name` as agents get it: a
-  summary's lines in order, and the code around a line cut to its fine
-  band unless every band is wanted."
+  "A summary's lines in order, and only the fine band unless all are wanted."
   [hub tool-name result]
   (let [text (get-in result ["content" 0 "text"])
         with-text (fn [new-text] (assoc-in result ["content" 0 "text"] new-text))]
@@ -323,8 +281,8 @@
       :else result)))
 
 (defn- with-workspace-paths
-  "For wavescope's folder searches, which name files from the folder searched,
-  so the names fail when passed back to the hub. Safe for any tool's answer."
+  "wavescope names files from the folder searched, and those names would
+  fail when passed back to the hub. Safe for any tool's answer."
   [workspace-roots tool-name {:strs [directory file]} wavescope-result]
   (let [answer-text (get-in wavescope-result ["content" 0 "text"])
         positions-answer (when (and (= "get_important_positions" tool-name) directory (not file)
@@ -336,10 +294,7 @@
         (assoc-in wavescope-result ["content" 0 "text"]
                   (js/JSON.stringify (clj->js (tools/positions-under positions-answer searched-folder)) nil 2))))))
 
-(defn- run-wavescope-tool!
-  "Resolves to wavescope's answer to session `session-id`'s call, its
-  paths resolved first, recording what it read."
-  [hub session-id roots tool-name arguments]
+(defn- run-wavescope-tool! [hub session-id roots tool-name arguments]
   (task/then (resolved-arguments roots tool-name arguments)
              (fn [resolved]
                (-> (wavescope! hub)
@@ -349,9 +304,7 @@
                                 (reshaped-answer hub tool-name (with-workspace-paths roots tool-name resolved result))))))))
 
 (defn- run-cursor-tool!
-  "Resolves to wavescope's answer about the person's caret, telling
-  wavescope first where the caret was last in the file the call names, or
-  the caret's own file."
+  "Tells wavescope first where the caret is."
   [{:keys [config] :as hub} session-id roots tool-name arguments]
   (let [{:keys [latest by-file]} (when-let [carets (:carets config)] (carets))
         named (get arguments "file")]
@@ -375,10 +328,7 @@
                                                       (when latest (str "; it is in " (described-target roots {"file" (:file latest)})))
                                                       "."))))))))))
 
-(defn- run-tool!
-  "Resolves to the result of the tool call one agent made, logging the
-  call with the time it took."
-  [{:keys [state config] :as hub} session-id {tool-name :name :keys [arguments]}]
+(defn- run-tool! [{:keys [state config] :as hub} session-id {tool-name :name :keys [arguments]}]
   (let [started (js/Date.now)
         roots ((:roots config))
         agent-label (or (some-> (:http @state) mcp-http/roster-of (get session-id) :name) "An agent")
@@ -399,16 +349,14 @@
                         (mcp/failed-result (task/error-text error)))))))
 
 (defn- note-arrivals!
-  "Logs arrivals and departures, lists arrivals in the presence at once,
-  moves a reconnecting agent to its new session, briefly shows departures as
-  disconnected, and hands on the presence."
+  "Agents that leave show as disconnected for a moment."
   [{:keys [state] :as hub} sessions]
   (let [now (js/Date.now)
         present (into {}
                       (keep (fn [[session-id session]]
                               (when (roster/present? session now) [session-id session])))
                       sessions)
-        statuses (into {} (map (fn [[session-id session]] [session-id (roster/status session now)])) present)
+        statuses (update-vals present #(roster/status % now))
         before (:present @state {})
         arrived (remove #(contains? before (key %)) present)
         carried-over (into {} (for [[session-id {:keys [supersedes]}] arrived
@@ -438,8 +386,7 @@
 ;; Running
 
 (defn url
-  "The address local agents reach the hub at. A hub listening on every
-  interface is still reached at 127.0.0.1 from this computer."
+  "127.0.0.1 even when the hub listens on every interface."
   [{:keys [address port]}]
   (let [url-host (cond
                    (contains? #{"0.0.0.0" "::" ""} address) "127.0.0.1"
@@ -448,13 +395,12 @@
     (str "http://" url-host ":" port endpoint)))
 
 (defn start!
-  "Starts the hub, resolving to it or rejecting with the listening error,
-  EADDRINUSE when the port is taken. `:port` 0 takes any free port."
+  "Resolves to the hub, or rejects with the error, EADDRINUSE when the port
+  is taken. :port 0 takes any."
   [{:keys [address port token version on-agents] :as config}]
   (let [state (atom {:presence presence/empty-presence})
         hub {:state state :config config}
-        ;; Reads fade within minutes, so a look every half minute lets go
-        ;; of what no longer shows soon after it fades.
+        ;; Reads fade within minutes, so half a minute is often enough.
         expiry-interval-milliseconds 30000]
     (-> (mcp-http/start! {:address address
                           :port port
@@ -478,21 +424,19 @@
                      (assoc hub :address address :port (:port http-server)))))))
 
 (defn tools-changed!
-  "Tells connected agents to list the tools again after the reporting
-  level or wavescope's bands changed. New instructions reach agents that
+  "Agents list the tools again. New instructions only reach those that
   connect later."
   [{:keys [state]}]
   (when-let [http-server (:http @state)]
     (mcp-http/notify-all! http-server "notifications/tools/list_changed" nil)))
 
 (defn set-token!
-  "Accepts only `token` from now on; agents holding the old one are
-  refused until connected again."
+  "Agents holding the old one are refused."
   [{:keys [state]} token]
   (mcp-http/set-token! (:http @state) token))
 
 (defn stop!
-  "Stops serving and ends wavescope, resolving once the server closed."
+  "Resolves once the server closed."
   [{:keys [state]}]
   (swap! state assoc :stopping? true)
   (some-> (:expiry-timer @state) js/clearInterval)

@@ -1,0 +1,378 @@
+{"README.md"
+ {:language :markdown,
+  :files ["README.md"],
+  :parse-error? false,
+  :doc nil,
+  :definitions [],
+  :requires [],
+  :external []},
+ "src/backrooms/Rng.java"
+ {:language :java,
+  :files ["src/backrooms/Rng.java"],
+  :parse-error? false,
+  :doc
+  "Xorshift32, the generator every noclip shares, so one seed draws the same",
+  :definitions
+  [["Rng" :type 5]
+   ["Rng.GOLDEN" :value 0]
+   ["Rng.state" :value 0]
+   ["Rng.new" :function 3]
+   ["Rng.getAsInt" :function 0]
+   ["Rng.below" :function 3]
+   ["Rng.choice" :function 2]],
+  :requires [],
+  :external ["java.util" "java.util.function"]},
+ "src/backrooms/cli/Escape.java"
+ {:language :java,
+  :files ["src/backrooms/cli/Escape.java"],
+  :parse-error? false,
+  :doc
+  "Plays a level: java -cp build backrooms.cli.Escape --seed 7 --moves ddssa",
+  :definitions
+  [["Escape" :type 0]
+   ["Escape.main" :function 0]
+   ["Escape.play" :function 0]],
+  :requires
+  ["src/backrooms/cli/Options.java"
+   "src/backrooms/game/Escape.java"
+   "src/backrooms/level/Drawing.java"
+   "src/backrooms/level/Level.java"],
+  :external ["java.io"]},
+ "src/backrooms/cli/Noclip.java"
+ {:language :java,
+  :files ["src/backrooms/cli/Noclip.java"],
+  :parse-error? false,
+  :doc "Prints a level: java -cp build backrooms.cli.Noclip --seed 7",
+  :definitions
+  [["Noclip" :type 0]
+   ["Noclip.main" :function 0]
+   ["Noclip.print" :function 0]],
+  :requires
+  ["src/backrooms/cli/Options.java" "src/backrooms/level/Level.java"],
+  :external ["java.io"]},
+ "src/backrooms/cli/Options.java"
+ {:language :java,
+  :files ["src/backrooms/cli/Options.java"],
+  :parse-error? false,
+  :doc "What both commands take on the command line.",
+  :definitions
+  [["Options" :type 4]
+   ["Options.help" :value 0]
+   ["Options.numbers" :value 0]
+   ["Options.moves" :value 2]
+   ["Options.Bounds" :type 0]
+   ["Options.Bounds.low" :value 0]
+   ["Options.Bounds.high" :value 0]
+   ["Options.Bounds.preset" :value 0]
+   ["Options.Bounds.hold" :function 0]
+   ["Options.BOUNDS" :value 0]
+   ["Options.Command" :type 0]
+   ["Options.Command.run" :function 0]
+   ["Options.statusOf" :function 2]
+   ["Options.parsed" :function 0]
+   ["Options.valueAfter" :function 0]
+   ["Options.whole" :function 0]
+   ["Options.usage" :function 0]
+   ["Options.level" :function 2]],
+  :requires
+  ["src/backrooms/cli/UsageException.java"
+   "src/backrooms/level/Level.java"
+   "src/backrooms/level/Theme.java"
+   "src/backrooms/notes/FieldNotes.java"],
+  :external ["java.io" "java.util"]},
+ "src/backrooms/cli/UsageException.java"
+ {:language :java,
+  :files ["src/backrooms/cli/UsageException.java"],
+  :parse-error? false,
+  :doc "The command line asks for something the command can't do.",
+  :definitions
+  [["UsageException" :type 5]
+   ["UsageException.serialVersionUID" :value 0]
+   ["UsageException.new" :function 4]],
+  :requires [],
+  :external []},
+ "src/backrooms/entities/Smiler.java"
+ {:language :java,
+  :files ["src/backrooms/entities/Smiler.java"],
+  :parse-error? false,
+  :doc "Closes in one cell at a time along the shortest way.",
+  :definitions
+  [["Smiler" :type 1]
+   ["Smiler.new" :function 0]
+   ["Smiler.stalk" :function 1]],
+  :requires ["src/backrooms/maze/Maze.java"],
+  :external []},
+ "src/backrooms/game/Ending.java"
+ {:language :java,
+  :files ["src/backrooms/game/Ending.java"],
+  :parse-error? false,
+  :doc "How an escape can end.",
+  :definitions
+  [["Ending" :type 5]
+   ["Ending.turn" :function 0]
+   ["Ending.Out" :type 1]
+   ["Ending.Out.turn" :value 0]
+   ["Ending.Out.nextLevel" :value 0]
+   ["Ending.Caught" :type 1]
+   ["Ending.Caught.turn" :value 0]
+   ["Ending.Lost" :type 1]
+   ["Ending.Lost.turn" :value 0]
+   ["Ending.Wandering" :type 1]
+   ["Ending.Wandering.turn" :value 0]
+   ["Ending.told" :function 2]],
+  :requires [],
+  :external []},
+ "src/backrooms/game/Escape.java"
+ {:language :java,
+  :files ["src/backrooms/game/Escape.java"],
+  :parse-error? false,
+  :doc
+  "Walking a level to its exit before the hum or the smiler catches up.",
+  :definitions
+  [["Escape" :type 2]
+   ["Escape.WATER_RESTORES" :value 0]
+   ["Escape.level" :value 0]
+   ["Escape.water" :value 0]
+   ["Escape.smiler" :value 0]
+   ["Escape.player" :value 0]
+   ["Escape.turn" :value 0]
+   ["Escape.sanity" :value 0]
+   ["Escape.new" :function 1]
+   ["Escape.Turn" :type 0]
+   ["Escape.Turn.move" :value 0]
+   ["Escape.Turn.notes" :value 0]
+   ["Escape.Turn.new" :function 0]
+   ["Escape.Turn.taken" :function 0]
+   ["Escape.Turn.walked" :function 0]
+   ["Escape.Turn.stalked" :function 0]
+   ["Escape.play" :function 1]
+   ["Escape.ending" :function 0]
+   ["Escape.rows" :function 0]],
+  :requires
+  ["src/backrooms/entities/Smiler.java"
+   "src/backrooms/game/Ending.java"
+   "src/backrooms/game/Move.java"
+   "src/backrooms/level/Drawing.java"
+   "src/backrooms/level/Level.java"
+   "src/backrooms/level/Theme.java"
+   "src/backrooms/maze/Grid.java"
+   "src/backrooms/maze/Maze.java"
+   "src/backrooms/maze/Side.java"],
+  :external ["java.util" "java.util.function"]},
+ "src/backrooms/game/Move.java"
+ {:language :java,
+  :files ["src/backrooms/game/Move.java"],
+  :parse-error? false,
+  :doc "A letter typed: w a s d to walk, and x to wait.",
+  :definitions
+  [["Move" :type 4]
+   ["Move.W" :value 0]
+   ["Move.A" :value 0]
+   ["Move.S" :value 0]
+   ["Move.D" :value 0]
+   ["Move.X" :value 0]
+   ["Move.new" :function 0]
+   ["Move.side" :function 1]
+   ["Move.letter" :function 1]
+   ["Move.typed" :function 1]],
+  :requires ["src/backrooms/maze/Side.java"],
+  :external ["java.util"]},
+ "src/backrooms/level/Drawing.java"
+ {:language :java,
+  :files ["src/backrooms/level/Drawing.java"],
+  :parse-error? false,
+  :doc "Anything drawn as rows of characters.",
+  :definitions
+  [["Drawing" :type 2]
+   ["Drawing.WANDERER" :value 1]
+   ["Drawing.SMILER" :value 1]
+   ["Drawing.EXIT" :value 1]
+   ["Drawing.WATER" :value 1]
+   ["Drawing.rows" :function 0]
+   ["Drawing.drawn" :function 3]],
+  :requires [],
+  :external ["java.util"]},
+ "src/backrooms/level/Level.java"
+ {:language :java,
+  :files ["src/backrooms/level/Level.java"],
+  :parse-error? false,
+  :doc
+  "A level of the Backrooms: its theme, its exit, the almond water lying",
+  :definitions
+  [["Level" :type 5]
+   ["Level.theme" :value 3]
+   ["Level.maze" :value 4]
+   ["Level.exit" :value 1]
+   ["Level.water" :value 1]
+   ["Level.smiler" :value 1]
+   ["Level.seed" :value 0]
+   ["Level.new" :function 0]
+   ["Level.seeded" :function 1]
+   ["Level.Builder" :type 0]
+   ["Level.Builder.seed" :value 0]
+   ["Level.Builder.width" :value 0]
+   ["Level.Builder.height" :value 0]
+   ["Level.Builder.theme" :value 0]
+   ["Level.Builder.maze" :value 0]
+   ["Level.Builder.exit" :value 0]
+   ["Level.Builder.water" :value 0]
+   ["Level.Builder.smiler" :value 0]
+   ["Level.Builder.new" :function 0]
+   ["Level.Builder.sized" :function 1]
+   ["Level.Builder.on" :function 1]
+   ["Level.Builder.build" :function 1]
+   ["Level.banner" :function 2]
+   ["Level.summary" :function 1]
+   ["Level.rows" :function 1]
+   ["Level.toString" :function 0]],
+  :requires
+  ["src/backrooms/Rng.java"
+   "src/backrooms/level/Drawing.java"
+   "src/backrooms/level/Theme.java"
+   "src/backrooms/maze/Grid.java"
+   "src/backrooms/maze/Maze.java"
+   "src/backrooms/maze/Side.java"],
+  :external ["java.util" "java.util.stream"]},
+ "src/backrooms/level/Theme.java"
+ {:language :java,
+  :files ["src/backrooms/level/Theme.java"],
+  :parse-error? false,
+  :doc "What sets one level apart from the next.",
+  :definitions
+  [["Theme" :type 5]
+   ["Theme.number" :value 2]
+   ["Theme.title" :value 1]
+   ["Theme.wall" :value 1]
+   ["Theme.floor" :value 3]
+   ["Theme.sanity" :value 2]
+   ["Theme.ALL" :value 0]
+   ["Theme.DEEPEST" :value 1]
+   ["Theme.new" :function 0]
+   ["Theme.numbered" :function 2]],
+  :requires [],
+  :external ["java.util"]},
+ "src/backrooms/maze/Grid.java"
+ {:language :java,
+  :files ["src/backrooms/maze/Grid.java"],
+  :parse-error? false,
+  :doc "Cells numbered row by row from 0 at the top left.",
+  :definitions
+  [["Grid" :type 1]
+   ["Grid.Step" :type 3]
+   ["Grid.Step.side" :value 1]
+   ["Grid.Step.cell" :value 3]
+   ["Grid.new" :function 0]
+   ["Grid.width" :function 2]
+   ["Grid.height" :function 2]
+   ["Grid.size" :function 11]
+   ["Grid.x" :function 2]
+   ["Grid.y" :function 2]
+   ["Grid.neighbor" :function 3]
+   ["Grid.steps" :function 2]],
+  :requires
+  ["src/backrooms/maze/Maze.java" "src/backrooms/maze/Side.java"],
+  :external ["java.util" "java.util.stream"]},
+ "src/backrooms/maze/Maze.java"
+ {:language :java,
+  :files ["src/backrooms/maze/Maze.java"],
+  :parse-error? false,
+  :doc
+  "Corridors carved by a walk that backs up at dead ends, then opened into",
+  :definitions
+  [["Maze" :type 11]
+   ["Maze.START" :value 7]
+   ["Maze.new" :function 0]
+   ["Maze.carve" :function 3]
+   ["Maze.open" :function 0]
+   ["Maze.isOpen" :function 2]
+   ["Maze.through" :function 3]
+   ["Maze.exits" :function 1]
+   ["Maze.distances" :function 5]],
+  :requires
+  ["src/backrooms/Rng.java"
+   "src/backrooms/maze/Grid.java"
+   "src/backrooms/maze/Side.java"],
+  :external ["java.util" "java.util.stream"]},
+ "src/backrooms/maze/Side.java"
+ {:language :java,
+  :files ["src/backrooms/maze/Side.java"],
+  :parse-error? false,
+  :doc
+  "The sides of a cell, in the order every walk, draw, and search takes them.",
+  :definitions
+  [["Side" :type 18]
+   ["Side.NORTH" :value 1]
+   ["Side.EAST" :value 2]
+   ["Side.SOUTH" :value 2]
+   ["Side.WEST" :value 1]
+   ["Side.dx" :value 1]
+   ["Side.dy" :value 1]
+   ["Side.new" :function 0]
+   ["Side.opposite" :function 2]
+   ["Side.bit" :function 3]],
+  :requires [],
+  :external []},
+ "src/backrooms/notes/FieldNotes.java"
+ {:language :java,
+  :files ["src/backrooms/notes/FieldNotes.java"],
+  :parse-error? false,
+  :doc "Notes left by earlier wanderers, shown under --help.",
+  :definitions
+  [["FieldNotes" :type 1]
+   ["FieldNotes.WIDTH" :value 0]
+   ["FieldNotes.ALMOND_WATER" :value 0]
+   ["FieldNotes.EXITS" :value 0]
+   ["FieldNotes.SMILERS" :value 0]
+   ["FieldNotes.new" :function 0]
+   ["FieldNotes.all" :function 1]
+   ["FieldNotes.Note" :type 0]
+   ["FieldNotes.Note.level" :value 0]
+   ["FieldNotes.Note.title" :value 0]
+   ["FieldNotes.Note.text" :value 0]
+   ["FieldNotes.Note.told" :function 0]
+   ["FieldNotes.titleOf" :function 0]
+   ["FieldNotes.textOf" :function 0]
+   ["FieldNotes.wrapped" :function 0]],
+  :requires ["src/backrooms/notes/Found.java"],
+  :external ["java.lang.reflect" "java.util" "java.util.stream"]},
+ "src/backrooms/notes/Found.java"
+ {:language :java,
+  :files ["src/backrooms/notes/Found.java"],
+  :parse-error? false,
+  :doc "Which level a note was found on, and by whom.",
+  :definitions
+  [["Found" :type 5]
+   ["Found.level" :function 3]
+   ["Found.by" :function 1]],
+  :requires [],
+  :external ["java.lang.annotation"]},
+ "src/backrooms/package-info.java"
+ {:language :java,
+  :files ["src/backrooms/package-info.java"],
+  :parse-error? false,
+  :doc
+  "The Backrooms, drawn from a seed. The commands are in backrooms.cli.",
+  :definitions [],
+  :requires [],
+  :external []},
+ "test/backrooms/maze/MazeTest.java"
+ {:language :java,
+  :files ["test/backrooms/maze/MazeTest.java"],
+  :parse-error? false,
+  :doc nil,
+  :definitions
+  [["MazeTest" :type 0]
+   ["MazeTest.maze" :value 0]
+   ["MazeTest.everyCellIsReached" :test 0]
+   ["MazeTest.Passages" :type 0]
+   ["MazeTest.Passages.openBothWays" :test 0]],
+  :requires
+  ["src/backrooms/Rng.java"
+   "src/backrooms/maze/Grid.java"
+   "src/backrooms/maze/Maze.java"
+   "src/backrooms/maze/Side.java"],
+  :external
+  ["java.util"
+   "org.junit.jupiter.api"
+   "org.junit.jupiter.params"
+   "org.junit.jupiter.params.provider"]}}

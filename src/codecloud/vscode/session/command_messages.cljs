@@ -1,7 +1,7 @@
 (ns codecloud.vscode.session.command-messages
-  "The host's side of page commands: a VS Code command runs with the file in
-  the cloud's editor group at the cloud's caret, then the cloud returns to
-  the front; a command line runs in a terminal in the cloud's folder."
+  "Page commands. A VS Code command runs with the file open beside the
+  cloud, which then returns to the front. A command line runs in a
+  terminal."
   (:require [clojure.string :as string]
             [codecloud.io.files :as files]
             [codecloud.io.task :as task]
@@ -15,10 +15,7 @@
             [codecloud.vscode.session.common :as common]
             ["path" :as path]))
 
-(defn- run-in-editor!
-  "Runs VS Code's `command` with `args`, if any, as from the editor of the
-  file at `path`, then shows the cloud again."
-  [{:keys [panel root-directory] :as session} {:keys [title command args path line column]}]
+(defn- run-in-editor! [{:keys [panel root-directory] :as session} {:keys [title command args path line column]}]
   (-> (editors/show-text-document! (path/join root-directory path) line column (panels/panel-view-column panel))
       (task/then (fn [_]
                    (if (some? args)
@@ -29,10 +26,7 @@
                       (panels/reveal-panel! panel)
                       (common/post-notice! session (str (or title command) " did not run: " (task/error-text error)))))))
 
-(defn- run-in-terminal!
-  "Runs command line `shell` in a new terminal named `title`, showing it
-  without taking the keys from the cloud."
-  [{:keys [root-directory]} {:keys [title shell path line]}]
+(defn- run-in-terminal! [{:keys [root-directory]} {:keys [title shell path line]}]
   (let [terminal (terminals/create-terminal title root-directory)]
     (terminals/send-to-terminal! terminal
                                  (page-commands/command-line shell {:file (path/join root-directory path)
@@ -47,17 +41,14 @@
     (run-in-editor! session page-command)))
 
 (defn- palette-label
-  "A command's label as VS Code's command palette shows it."
+  "As VS Code's command palette writes it."
   [{:keys [command title category]}]
   (cond
     (and category title) (str category ": " title)
     title title
     :else command))
 
-(defn- command-items
-  "Every command extensions contribute, once each, labeled as VS Code's
-  command palette labels them and in order of those labels."
-  []
+(defn- command-items []
   (->> (vscode-extensions/contributed-commands)
        (reduce (fn [items {:keys [command] :as contributed}]
                  (if (contains? items command)
@@ -70,16 +61,13 @@
        (sort-by (comp string/lower-case :label))))
 
 (def ^:private calva-project-args
-  "Calva's options for jacking in or connecting at one folder's project,
-  which spare its menus of project roots and types."
+  "Spare Calva's menus of project roots and types."
   {:connectSequence {:name "${projectType}" :projectType "${projectType}" :projectRootPath ["${folder}"]}})
 
 (def ^:private featured
-  "The commands the cloud's menus offer ahead of the whole palette, when
-  an installed extension contributes them: each matched by its id, or by
-  a title naming Clay among the extension's commands, with the places it
-  shows, a language's pages, :sky, or :folder. Args name the variables a
-  folder fills in, as folder-variables gives them."
+  "Commands offered ahead of the palette, by id, or for Clay by title.
+  :places are languages, :sky, and :folder. :args may use
+  `folder-variables`."
   [{:id "codecloud.loadFileWithRequires" :places #{:clojure}}
    {:id "calva.loadFile" :places #{:clojure}}
    {:id "calva.runCustomREPLCommand" :places #{:clojure}}
@@ -89,14 +77,11 @@
    {:id "calva.connect" :places #{:sky :folder} :args calva-project-args}])
 
 (def ^:private project-types
-  "The file that marks each kind of Clojure project, as Calva names the
-  kind, in the order a folder holding several takes them."
+  "The file that marks each of Calva's project types, in order of preference."
   [["deps.edn" "deps.edn"] ["project.clj" "Leiningen"] ["shadow-cljs.edn" "shadow-cljs"] ["bb.edn" "babashka"]])
 
 (defn- folder-variables
-  "The variables a command's args may name for `folder`, a path within the
-  cloud: ${folder}, its full path, ${relativeFolder}, and ${projectType},
-  Calva's kind for the project there, absent without one."
+  "${folder}, ${relativeFolder}, and ${projectType}, the last only when known."
   [{:keys [root-directory]} folder]
   (let [full-path (path/join root-directory folder)]
     {"folder" full-path
@@ -104,8 +89,7 @@
      "projectType" (some (fn [[marker kind]] (when (files/path-exists? (path/join full-path marker)) kind)) project-types)}))
 
 (defn featured-commands
-  "The featured commands installed extensions contribute, in the order
-  `featured` names them, as {:title :command :places}."
+  "[{:title :command :places}], those installed extensions have."
   []
   (let [contributed (vals (into {} (map (juxt :command identity)) (vscode-extensions/contributed-commands)))
         matches? (fn [{:keys [id extension titled]} {:keys [command] :as candidate}]
@@ -119,9 +103,7 @@
              args (assoc :args args))))))
 
 (defn pick-for-editor!
-  "Offers every command extensions contribute and runs the one picked as
-  it would run from the command palette, for the file in the editor when
-  there is one."
+  "For when no cloud is in front."
   []
   (let [file-path (:path (editors/active-editor-view))]
     (task/then (prompts/quick-pick (command-items) (if file-path
@@ -132,7 +114,8 @@
                    (api/execute-command command))))))
 
 (defmethod common/handle-message :view/run-command [session {:keys [title command args folder]}]
-  ;; Args the folder cannot fill leave the command to ask, as from the palette.
+  ;; When the folder can't fill the args, the command asks, as from the
+  ;; palette.
   (-> (if-let [filled (when (and args folder) (page-commands/with-variables args (folder-variables session folder)))]
         (api/execute-command command (clj->js filled))
         (api/execute-command command))

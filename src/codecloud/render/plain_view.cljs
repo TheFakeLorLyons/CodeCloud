@@ -1,7 +1,6 @@
 (ns codecloud.render.plain-view
-  "The plain backdrop, the sky's colors from horizon to zenith with none of
-  its clouds, lights, or visitors, so it costs almost nothing to draw, or
-  the colors of a gradient a person chose."
+  "The plain backdrop: the sky's colors, or a gradient a person chose, at
+  almost no cost."
   (:require ["three" :as three]
             [codecloud.render.shaders :as shaders]
             [codecloud.render.uniforms :as uniforms]))
@@ -24,8 +23,7 @@
                                    :chosenHorizon (uniforms/vector-uniform [0 0 0])})})})
 
 (defn update-plain!
-  "Looks along `camera` with this frame's night, in the colors of
-  `gradient`, {:zenith :horizon}, when a person chose them."
+  "`gradient` is {:zenith :horizon} or nil."
   [{:keys [^js material]} ^js camera {:keys [night gradient]}]
   (let [^js shader-uniforms (.-uniforms material)]
     (uniforms/look-along! shader-uniforms camera)

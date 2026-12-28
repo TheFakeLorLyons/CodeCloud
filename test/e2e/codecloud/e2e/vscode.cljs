@@ -1,6 +1,6 @@
 (ns codecloud.e2e.vscode
-  "A real VS Code driven over the DevTools protocol, each launch with its
-  own user folder, extensions folder, port, and on Linux display."
+  "A real VS Code, driven over the DevTools protocol. Each launch has its
+  own folders, port, and on Linux display."
   (:require ["fs" :as fs]
             ["os" :as os]
             ["path" :as path]
@@ -33,8 +33,7 @@
 ;; Launching
 
 (defn- own-display?
-  "On Linux, each VS Code draws on an Xvfb display of its own, so windows
-  never trade the keyboard's focus, unless a headed run has a desktop."
+  "An Xvfb display for each, so windows never take each other's focus."
   []
   (and linux? (not (and (job/headed?) (not (string/blank? (job/setting "DISPLAY")))))))
 
@@ -50,7 +49,7 @@
          (reject (js/Error. "Xvfb gave no output")))))))
 
 (defn- front!
-  "On a shared desktop, the window in front holds the keyboard's focus."
+  "On a shared desktop, only the window in front has the keyboard."
   [page]
   (when-not (own-display?)
     (let [settle-milliseconds 300]
@@ -58,8 +57,8 @@
             (wait/pause settle-milliseconds)))))
 
 (defn- launch-arguments
-  "VS Code's parser takes the word after a switch it does not know as that
-  switch's value, so Chromium's switches come first and the folder last."
+  "VS Code takes the word after an unknown switch as its value, so
+  Chromium's switches come first and the folder last."
   [{:keys [port user-directory extensions-directory logs-directory extension-paths folder scale]}]
   (concat [(str "--remote-debugging-port=" port)]
           ;; Without a keyring, secret storage needs Chromium's basic store.
@@ -84,10 +83,7 @@
               500))
 
 (defn launch!
-  "Opens `folder` with `settings` over the defaults, `env` added, the
-  extensions in the folders `extension-paths` loaded beside CodeCloud, and
-  the screen drawn at `scale` when given, resolving to {:page :directory
-  :logs :settings-file}."
+  "Resolves to {:page :directory :logs :settings-file}."
   ([folder] (launch! folder {}))
   ([folder settings] (launch! folder settings {}))
   ([folder settings {:keys [env extension-paths scale]}]
@@ -125,8 +121,7 @@
      {:page page :directory directory :logs logs-directory :settings-file settings-file})))
 
 (defn write-settings!
-  "Replaces the user settings with `settings` over the defaults; VS Code
-  takes them up while it runs."
+  "Over the defaults. VS Code takes them up while it runs."
   [{:keys [settings-file]} settings]
   (fs/writeFileSync settings-file (js/JSON.stringify (clj->js (merge base-settings settings)) nil 2)))
 
@@ -139,12 +134,9 @@
   (.locator page ".quick-input-widget .quick-input-box input"))
 
 (defn- open-quick-input!
-  "Presses `key-name` until the quick input shows, a click on the status
-  bar taking the keys back from the cloud's webview between tries, then
-  puts `text` at the field's caret, after a prefix such as the palette's
-  `>`, resolving to whether the field took it. The text goes into the
-  field directly, since keys typed at the window work the cloud's
-  shortcuts whenever its webview takes the focus back."
+  "Resolves to whether the field took `text`, which goes in directly, since
+  typed keys would reach the cloud's webview whenever it has the focus. A
+  click on the status bar takes the focus back between tries."
   [page key-name text]
   (p/loop [attempts 3]
     (p/let [_ (front! page)
@@ -164,9 +156,8 @@
         :else (throw (js/Error. (str "VS Code's quick input never opened for " key-name)))))))
 
 (defn- pick-row!
-  "Clicks the quick input's row at `index` wherever focus went, resolving to
-  whether the row was there, then rests the pointer on the status bar so no
-  hover covers the toolbar."
+  "Resolves to whether the row was there. Rests the pointer on the status
+  bar, so no hover covers the toolbar."
   [page index]
   (let [patience-milliseconds 5000]
     (p/catch (p/let [_ (.click (.nth (.locator page ".quick-input-widget .monaco-list-row") index)
@@ -177,8 +168,7 @@
              (constantly false))))
 
 (defn quick-input-asking!
-  "Waits for the box whose title, message, or button holds `wanted`, so
-  keys typed next miss the palette that is still closing."
+  "So keys typed next miss a palette that is still closing."
   [page wanted]
   (wait/until #(p/let [shown (dom/visible? page ".quick-input-widget input")
                        found (dom/texts page (str ".quick-input-widget .quick-input-titlebar, "
@@ -188,9 +178,7 @@
               15000))
 
 (defn answer-input!
-  "Answers the box asking `wanted` with `text` in place of any value it
-  offers, resolving to whether the box showed. The field takes the text
-  directly, since the cloud's webview may hold the keys."
+  "Resolves to whether the box showed. Replaces the value it offers."
   [page wanted text]
   (p/let [asking (quick-input-asking! page wanted)]
     (when asking
@@ -200,18 +188,15 @@
               true)))))
 
 (defn pick-choice!
-  "Picks the row holding `choice` in the quick pick showing, resolving to
-  whether one showed within ten seconds. A choice's words may sit in its
-  description, which the filter ignores, so the whole row's text is
-  searched."
+  "Resolves to whether one showed. Searches the whole row, since the filter
+  ignores descriptions."
   [page choice]
   (p/let [rows (wait/until #(p/let [rows (quick-pick-rows page)] (when (some (fn [row] (string/includes? row choice)) rows) rows)) 10000)
           index (first (keep-indexed (fn [index row] (when (string/includes? row choice) index)) rows))]
     (when index (pick-row! page index))))
 
 (defn- run-palette-entry!
-  "Runs the palette entry titled exactly `title`; a longer title may be
-  listed first."
+  "The exact title, since a longer one may come first."
   [page title]
   (p/loop [attempts 3]
     (p/let [_ (open-quick-input! page "F1" title)
@@ -227,9 +212,7 @@
         :else (throw (js/Error. (str "the command palette never listed " title)))))))
 
 (defn run-command!
-  "Runs a palette entry, then picks the row holding `choice` when the
-  command asks, running the command again while its choices are not
-  ready, as Connect an Agent's are not while the hub starts."
+  "Runs it again while `choice` isn't there yet, as while the hub starts."
   ([page title] (run-command! page title nil))
   ([page title choice]
    (if-not choice
@@ -247,8 +230,7 @@
 ;; Editors
 
 (defn- file-row
-  "The quick open row of the file at `relative-path`, or nil while the
-  search has yet to list it, since a file opened earlier can lead the list."
+  "nil until the search lists it. A file opened earlier can lead the list."
   [page relative-path]
   (p/let [file-name (path/basename relative-path)
           folder (path/dirname relative-path)
@@ -261,8 +243,7 @@
                          rows))))
 
 (defn open-file!
-  "Opens a workspace file through quick open, resolving to whether its tab
-  came to the front."
+  "Resolves to whether its tab came to the front."
   [page relative-path]
   (let [file-name (path/basename relative-path)]
     (p/loop [attempts 3]
@@ -281,7 +262,7 @@
         (.press (quick-input-field page) "Enter")))
 
 (defn line-end-texts
-  "What the editors write after line ends, where evaluation results show."
+  "Where evaluation results show."
   [page]
   (dom/evaluate page "() => [...document.querySelectorAll('.monaco-editor .view-lines span')]
       .map(span => getComputedStyle(span, '::after').content)
@@ -294,12 +275,12 @@
 ;; The cloud
 
 (defn frame-at
-  "The first frame whose address holds `url-part`, waited for."
+  "Waits for it."
   [page url-part]
   (wait/until #(some (fn [frame] (when (string/includes? (.url frame) url-part) frame)) (.frames page)) 30000))
 
 (defn cloud-frame
-  "The cloud webview's frame once it shows its toolbar, or nil."
+  "Waits for its toolbar, or nil."
   ([page] (cloud-frame page 60000))
   ([page patience]
    (wait/until (fn []
@@ -321,15 +302,13 @@
         :else (throw (js/Error. "the cloud never opened"))))))
 
 (defn focus-cloud!
-  "Puts the keys in the webview with a click on bare sky."
+  "Clicks bare sky."
   [frame]
   (p/let [box (dom/box frame "canvas")]
     (.click (.first (.locator frame "canvas")) #js {:position #js {:x 40 :y (- (:height box) 160)}})))
 
 (defn edit-in-cloud!
-  "Opens a file in VS Code's editor, zooms out to its page, and clicks into
-  its code until the keys go there, resolving to the cloud's frame or nil.
-  Needs codecloud.zoomOutThreshold at 100."
+  "Resolves to the cloud's frame or nil. Needs codecloud.zoomOutThreshold at 100."
   [page relative-path]
   (p/let [_ (open-file! page relative-path)
           _ (run-command! page "CodeCloud: Zoom Out Toward the Cloud")
@@ -346,9 +325,7 @@
                                 12000 0))]
     (when editing frame)))
 
-(defn extension-log
-  "What CodeCloud's output channel logged so far."
-  [{:keys [logs]}]
+(defn extension-log [{:keys [logs]}]
   (let [found (atom nil)]
     (letfn [(walk [directory]
               (doseq [entry (when (fs/existsSync directory) (fs/readdirSync directory #js {:withFileTypes true}))]
@@ -367,16 +344,15 @@
   (wait/until #(second (re-find #"The agent hub serves MCP at (\S+?)\.?\s*$" (extension-log editor))) 30000 500))
 
 (defn stand-in-options
-  "Settings and environment that point Connect an Agent at the stand-in
-  for Claude Code, which keeps its registration in `config-file`."
+  "Settings and environment that point Connect an Agent at the stand-in for
+  Claude Code."
   [config-file]
   [{"codecloud.agents.claudeCommand" (path/join (job/root) "test" "e2e" "fixtures" "agent"
                                                  (if process/windows? "claude.cmd" "claude"))}
    {:env {"CODECLOUD_STANDIN_CONFIG" config-file}}])
 
 (defn register-stand-in!
-  "Registers the hub with the stand-in through Connect an Agent, resolving
-  to the registration."
+  "Resolves to the registration."
   [editor config-file]
   (p/let [_ (hub-url editor)
           ;; Registering runs claude three times, to find, remove, and add.
@@ -391,8 +367,7 @@
     registered))
 
 (defn connect-stand-in!
-  "Registers the hub and connects an agent as Claude Code, resolving to its
-  session."
+  "Resolves to an agent's session."
   [editor config-file]
   (p/let [registered (register-stand-in! editor config-file)]
     (agent/connect! registered)))

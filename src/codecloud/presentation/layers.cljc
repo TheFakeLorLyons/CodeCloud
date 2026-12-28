@@ -1,8 +1,7 @@
 (ns codecloud.presentation.layers
-  "Color layers. A page blends the colors of every layer on, mixed in Oklab,
-  and stays gray otherwise. A layer has :key, :label, :prepare, :color,
-  :describe, and :legend, and may add :weight, :recolor, :entry, and :alone?,
-  which mutes the other layers while it is on."
+  "Color layers. A page blends the colors of every layer that is on. A
+  layer has :key, :label, :prepare, :color, :describe, and :legend, and may
+  have :weight, :recolor, :entry, and :alone?, which mutes the others."
   (:require [clojure.string :as string]
             [codecloud.collections :as collections]
             [codecloud.languages.catalog :as catalog]
@@ -14,75 +13,77 @@
 ;; Blending
 
 (def ^:private reserved-reds
-  "The stretch of hues around the reds of cycles and parse errors, which
-  no mix of other colors lands in."
+  "Hues kept for cycles and parse errors."
   [15 45])
 
 (defn- reserved-red? [hue]
   (let [[least most] reserved-reds]
     (< least hue most)))
 
-(defn- clear-of-reserved-reds
-  "`hue`, or the nearer edge of the reserved reds when a mix of `parts`,
-  none red, lands among them."
-  [hue parts]
+(defn- clear-of-reserved-reds [hue parts]
   (let [[least most] reserved-reds]
     (if (and (reserved-red? hue) (not-any? (fn [[_ [_ _ part-hue]]] (reserved-red? part-hue)) parts))
       (if (< hue (/ (+ least most) 2)) least most)
       hue)))
 
 (defn blend
-  "[weight oklch] pairs mixed in Oklab, or nil without weight. Half the
-  chroma opposing hues cancel is kept, and mixes of other colors stay out
-  of the reserved reds."
+  "Mixes [weight oklch] pairs in Oklab. Keeps half the chroma that opposing
+  hues cancel."
   [weighted-colors]
-  (let [present (filter (fn [[weight oklch]] (and oklch (pos? weight))) weighted-colors)
-        total (reduce + 0 (map first present))]
-    (when (pos? total)
-      (let [labs (map (fn [[weight oklch]] [weight (color/oklch->oklab oklch)]) present)
-            average (fn [index] (/ (reduce + 0 (map (fn [[weight lab]] (* weight (nth lab index))) labs)) total))
-            [lightness green-red blue-yellow] (mapv average [0 1 2])
-            mixed-chroma (Math/sqrt (+ (* green-red green-red) (* blue-yellow blue-yellow)))
-            mean-chroma (/ (reduce + 0 (map (fn [[weight [_ chroma]]] (* weight chroma)) present)) total)
-            kept-share 0.5
-            canceled-below 0.0001]
-        [lightness
-         (+ mixed-chroma (* kept-share (- mean-chroma mixed-chroma)))
-         (if (> mixed-chroma canceled-below)
-           (clear-of-reserved-reds (nth (color/oklab->oklch [lightness green-red blue-yellow]) 2) present)
-           (nth (second (apply max-key first present)) 2))]))))
+  (let [present (filterv (fn [[weight oklch]] (and oklch (pos? weight))) weighted-colors)]
+    ;; One pass, as every page is blended again for each commit.
+    (loop [remaining (seq present)
+           total 0.0
+           lightness-sum 0.0
+           green-red-sum 0.0
+           blue-yellow-sum 0.0
+           chroma-sum 0.0]
+      (if remaining
+        (let [[weight oklch] (first remaining)
+              [lightness green-red blue-yellow] (color/oklch->oklab oklch)]
+          (recur (next remaining)
+                 (+ total weight)
+                 (+ lightness-sum (* weight lightness))
+                 (+ green-red-sum (* weight green-red))
+                 (+ blue-yellow-sum (* weight blue-yellow))
+                 (+ chroma-sum (* weight (nth oklch 1)))))
+        (when (pos? total)
+          (let [lightness (/ lightness-sum total)
+                green-red (/ green-red-sum total)
+                blue-yellow (/ blue-yellow-sum total)
+                mixed-chroma (Math/sqrt (+ (* green-red green-red) (* blue-yellow blue-yellow)))
+                mean-chroma (/ chroma-sum total)
+                kept-share 0.5
+                canceled-below 0.0001]
+            [lightness
+             (+ mixed-chroma (* kept-share (- mean-chroma mixed-chroma)))
+             (if (> mixed-chroma canceled-below)
+               (clear-of-reserved-reds (nth (color/oklab->oklch [lightness green-red blue-yellow]) 2) present)
+               (nth (second (apply max-key first present)) 2))]))))))
 
-(defn- blend-themes
-  "{:day :night} blending [weight {:day :night}] pairs theme by theme."
-  [weighted]
+(defn- blend-themes [weighted]
   (when (seq weighted)
     {:day (blend (map (fn [[weight colors]] [weight (:day colors)]) weighted))
      :night (blend (map (fn [[weight colors]] [weight (:night colors)]) weighted))}))
 
 ;; Folders
 
-(defn folder-key [path]
+(defn- folder-key [path]
   (vec (remove string/blank? (string/split path #"/"))))
 
-(defn folder-path
-  "The folders holding a page's first file, outermost first."
-  [node]
+(defn folder-path [node]
   (folder-key (page/directory node)))
 
-(defn folder-name
-  "A folder path written with slashes, or top level for the root."
-  [folders]
+(defn folder-name [folders]
   (if (empty? folders) "top level" (string/join "/" folders)))
 
 (defn- tree-order
-  "A key that sorts folder paths the way a file tree lists them, each
-  folder just before the folders inside it."
+  "Sorts each folder just before those inside it."
   [folders]
   (string/join "\u0000" folders))
 
 (defn- tone
-  "{:day :night} for `hue` at the lightness step `step`, which alternates
-  light and dark so neighbors differ in more than hue."
+  "Steps alternate light and dark, so neighbors differ in more than hue."
   [hue step]
   (let [day-lightness [0.54 0.68 0.46 0.61 0.74]
         night-lightness [0.72 0.86 0.64 0.79 0.92]
@@ -92,12 +93,10 @@
     {:day [(nth day-lightness index) day-chroma hue]
      :night [(nth night-lightness index) night-chroma hue]}))
 
-(defn folder-colors
-  "Folder path to {:day :night}. Hues spread evenly in file-tree order,
-  subfolders following their parent, with alternating lightness. Reds
-  stay free for cycles and parse errors."
-  [snapshot]
-  (let [ordered (sort-by tree-order (distinct (map folder-path (vals (:namespaces snapshot)))))
+(defn- folder-colors
+  "{path {:day :night}}. Hues spread evenly in file-tree order."
+  [paths]
+  (let [ordered (sort-by tree-order paths)
         folder-count (count ordered)
         first-hue 65
         hue-range 270]
@@ -106,8 +105,8 @@
                          [folders (tone (+ first-hue (* hue-range (/ (+ index 0.5) folder-count))) index)]))
           ordered)))
 
-(defn- largest-folders [snapshot most]
-  (->> (frequencies (map folder-path (vals (:namespaces snapshot))))
+(defn- largest-folders [page-counts most]
+  (->> page-counts
        (sort-by (fn [[folders page-count]] [(- page-count) (tree-order folders)]))
        (take most)))
 
@@ -115,15 +114,14 @@
   (update context :colors merge
           (into {} (map (fn [[path colors]] [(folder-key path) colors])) (get overrides :folder))))
 
-(defn- folder-context
-  "What the folder and dependents layers work out, which is every folder's
-  color, each page's folders, and the largest folders, which their
-  legends list."
-  [snapshot]
-  (let [listed 8]
-    {:colors (folder-colors snapshot)
-     :folders (into {} (map (fn [[id node]] [id (folder-path node)])) (:namespaces snapshot))
-     :largest (largest-folders snapshot listed)}))
+(defn- folder-context [snapshot]
+  (let [listed 8
+        path-of-directory (memoize folder-key)
+        folders (update-vals (:namespaces snapshot) (comp path-of-directory page/directory))
+        page-counts (frequencies (vals folders))]
+    {:colors (folder-colors (keys page-counts))
+     :folders folders
+     :largest (largest-folders page-counts listed)}))
 
 ;; Languages
 
@@ -131,9 +129,7 @@
   (if (catalog/analyzed? language-id) (catalog/language-family language-id) :unclassified))
 
 (defn- language-families
-  "The snapshot's Language layer entries, most pages first and
-  unclassified languages last, as {:family :label}, :label naming each
-  language present."
+  "[{:family :label}], most pages first."
   [snapshot]
   (->> (frequencies (map page/language-of (vals (:namespaces snapshot))))
        (group-by (comp color-family key))
@@ -185,8 +181,7 @@
                       (get colors folders))))})
 
 (defn- linked-pages
-  "The pages that use `node`, or when none does, the pages it uses, with
-  the word that says which, as [word ids]."
+  "[word ids]: who uses it, or when nobody does, what it uses."
   [{:keys [id required-by requires]}]
   (let [users (remove #(= id %) required-by)]
     (if (seq users)
@@ -201,7 +196,8 @@
    :recolor with-chosen-folders
    :color (fn [{:keys [colors folders]} node]
             (let [[_ linked] (linked-pages node)]
-              (blend-themes (keep #(some->> (get folders %) (get colors) (vector 1)) linked))))
+              (blend-themes (keep (fn [[folder page-count]] (some->> (get colors folder) (vector page-count)))
+                                  (frequencies (keep folders linked))))))
    :describe (fn [{:keys [folders]} node]
                (let [[word linked] (linked-pages node)
                      listed 3
@@ -216,8 +212,7 @@
                       (get colors folders))))})
 
 (defn- measurement
-  "A page's importance, one of its measurements, or for [:flag name] how
-  often that flag matched in it."
+  "`metric` is :importance, a measurement, or [:flag name]."
   [metric node]
   (cond
     (= :importance metric) (:importance node 0)
@@ -225,27 +220,19 @@
     :else (get-in node [:metrics metric] 0)))
 
 (def ^:private text-metrics
-  "Measurements every page has, whatever its language. The rest need an
-  adapter to read the page."
+  "What any page has. The rest need an adapter."
   #{:lines :flags :changed-lines})
 
-(defn- measured?
-  "True when `metric` means something for `node`, as a measurement of text
-  does for any page, and every measurement does for a page in an analyzed
-  language."
-  [metric node]
+(defn- measured? [metric node]
   (or (contains? text-metrics metric) (vector? metric) (catalog/analyzed? (page/language-of node))))
 
 (defn- rounded [value]
   (let [hundredths 100.0]
     (/ (Math/round (* hundredths value)) hundredths)))
 
-(defn heat-layer
-  "A layer shading pages from `low` to `high` by where their `metric`
-  falls in the snapshot's range, along the logarithm with :log-scale?.
-  Pages the metric cannot measure take the unclassified color. :from-zero?
-  starts the range at zero instead of the smallest page, and :least-share
-  sets any page above zero at least that far toward `high`."
+(defn- heat-layer
+  "Shades from `low` to `high`. :from-zero? starts at zero instead of the
+  smallest page, and :least-share is the least any page above zero gets."
   [{layer-key :key :keys [label metric low high log-scale? from-zero? least-share unit low-label high-label]}]
   (let [scaled (fn [node]
                  (let [value (max 0 (measurement metric node))]
@@ -287,7 +274,7 @@
   [{:day (palette/color-of :day low-key) :night (palette/color-of :night low-key)}
    {:day (palette/color-of :day high-key) :night (palette/color-of :night high-key)}])
 
-(def importance-layer
+(def ^:private importance-layer
   (let [[low high] (theme-pair :importance-low :importance-high)]
     (heat-layer {:key :importance :label "Importance" :metric :importance :low low :high high
                  :low-label "minor" :high-label "central"})))
@@ -303,10 +290,9 @@
                  :unit "lines" :low-label "short" :high-label "long"})))
 
 (def changes-layer
-  "What the working tree has changed since the last commit. It mutes the other
-  layers, as their colors blended in would hide which pages changed."
+  "Mutes the others, which would hide what changed."
   (let [[low high] (theme-pair :changes-low :changes-high)
-        ;; Keeps a one-line change clearly apart from an unchanged page.
+        ;; Sets a one-line change clearly apart from an unchanged page.
         smallest-change-share 0.35]
     (assoc (heat-layer {:key :changes :label "Changes" :metric :changed-lines :low low :high high
                         :log-scale? true :from-zero? true :least-share smallest-change-share
@@ -320,13 +306,12 @@
                            (str changed-lines " lines changed")))))))
 
 (def built-in
-  "The layers every cloud offers, in the order the panel lists them."
   [language-layer folder-layer dependents-layer importance-layer complection-layer length-layer changes-layer])
 
 ;; Layers from the cloud file
 
 (def named-colors
-  "Colors a cloud file may name, each {:day :night}."
+  "What a cloud file may name."
   {"red" {:day [0.58 0.19 28] :night [0.70 0.17 28]}
    "orange" {:day [0.66 0.17 52] :night [0.78 0.15 55]}
    "yellow" {:day [0.80 0.15 98] :night [0.90 0.14 100]}
@@ -339,8 +324,7 @@
    "gray" {:day [0.60 0.01 250] :night [0.72 0.01 250]}})
 
 (defn color-named
-  "{:day :night} for a named color or #rrggbb, or nil. Hex colors brighten
-  enough to read at night."
+  "Hex colors are brightened to read at night."
   [text]
   (when (string? text)
     (or (get named-colors (string/lower-case text))
@@ -349,10 +333,7 @@
                 least-night-lightness 0.66]
             {:day oklch :night (update oklch 0 max least-night-lightness)})))))
 
-(defn- pattern-layer
-  "A layer that colors the pages with a file matching `patterns` in
-  `color` and leaves the rest to other layers."
-  [{layer-key :key :keys [label patterns color]}]
+(defn- pattern-layer [{layer-key :key :keys [label patterns color]}]
   (let [scope (selection/compile-selection {:include patterns :ignore []})
         matches? (fn [node] (some #(selection/selected? scope (:path %)) (:files node)))]
     {:key layer-key
@@ -366,10 +347,8 @@
      :describe (fn [_context node] (when (matches? node) "matches"))
      :legend (fn [context] [(merge {:label label :target [layer-key :color]} (:color context))])}))
 
-(defn custom-layer
-  "The layer a validated cloud file entry describes: a heat layer for
-  {:metric :colors} or a pattern layer for {:patterns :colors}. Lines and
-  flag matches shade along the logarithm."
+(defn- custom-layer
+  "A heat layer for {:metric :colors}, a pattern layer for {:patterns :colors}."
   [{layer-key :key :keys [label metric colors patterns]}]
   (if metric
     (let [[low high] (map color-named colors)]
@@ -377,29 +356,26 @@
                    :log-scale? (or (= :lines metric) (vector? metric)) :low-label "less" :high-label "more"}))
     (pattern-layer {:key layer-key :label label :patterns patterns :color (color-named (first colors))})))
 
-(defn registry
-  "Every layer a cloud offers, the built-in ones followed by those its
-  cloud file declares."
-  [custom-specs]
+(defn registry [custom-specs]
   (into built-in (map custom-layer) custom-specs))
 
 ;; Using layers
 
 (defn prepare
-  "Map of each layer's key to what it works out for `snapshot`, taking the
-  colors chosen in `overrides`, {layer-key {entry {:day :night}}}, over its
-  own."
+  "{layer-key context}. `overrides` is {layer-key {entry {:day :night}}}."
   ([layers snapshot] (prepare layers snapshot {}))
   ([layers snapshot overrides]
-   (into {}
-         (map (fn [{layer-key :key prepare-context :prepare recolor :recolor}]
-                (let [context (prepare-context snapshot)]
-                  [layer-key (if (and recolor (seq overrides)) (recolor context overrides) context)])))
-         layers)))
+   ;; Layers may share a :prepare, which then runs once.
+   (let [prepared (memoize (fn [prepare-context] (prepare-context snapshot)))]
+     (into {}
+           (map (fn [{layer-key :key prepare-context :prepare recolor :recolor}]
+                  (let [context (prepared prepare-context)]
+                    [layer-key (if (and recolor (seq overrides)) (recolor context overrides) context)])))
+           layers))))
 
 (defn default-keys
-  "Layers on by default, folder and dependents, joined by language once a
-  tenth of the pages are outside the most common language."
+  "Folder and dependents, and language once a tenth of the pages are
+  outside the most common one."
   [snapshot]
   (let [counts (vals (frequencies (map page/language-of (vals (:namespaces snapshot)))))
         page-count (reduce + 0 counts)
@@ -412,22 +388,16 @@
 (defn layer-color [{:keys [color]} context node]
   (color context node))
 
-(defn colored-alone?
-  "True while a layer that mutes the others is among the `enabled` keys."
-  [layers enabled]
+(defn colored-alone? [layers enabled]
   (boolean (some #(and (:alone? %) (contains? enabled (:key %))) layers)))
 
-(defn coloring-keys
-  "Which of the `enabled` keys color pages now, for whatever explains the
-  colors in view."
-  [layers enabled]
+(defn coloring-keys [layers enabled]
   (if (colored-alone? layers enabled)
     (into #{} (comp (filter :alone?) (map :key) (filter enabled)) layers)
     enabled))
 
-(defn page-color
-  "A page's {:day :night} color blended from the layers whose keys are in
-  `enabled`, or nil when none of them colors it."
+(defn- page-color
+  "{:day :night}, or nil when no layer colors it."
   [layers contexts enabled node]
   (blend-themes (keep (fn [{layer-key :key :keys [weight] :as layer}]
                         (when (contains? enabled layer-key)
@@ -435,32 +405,25 @@
                                    (vector (or weight 1)))))
                       layers)))
 
-(defn page-colors
-  "Map of page id to its blended {:day :night} color, nil for a page no
-  enabled layer colors and for a page shown though ignored, which stays
-  gray."
-  [layers contexts enabled snapshot]
+(defn page-colors [layers contexts enabled snapshot]
   (let [coloring (coloring-keys layers enabled)]
     (into {}
           (map (fn [[id node]] [id (when-not (:ignored? node) (page-color layers contexts coloring node))]))
           (:namespaces snapshot))))
 
 (defn folder-hues
-  "Map of page id to the hue of its folder's color by day, which the
-  folder's cloud takes, leaving out pages shown though ignored, whose
-  clouds stay plain."
+  "Leaves out pages shown though ignored, which stay gray."
   [contexts snapshot]
-  (let [colors (get-in contexts [:folder :colors])]
+  (let [{:keys [colors folders]} (:folder contexts)]
     (into {}
           (keep (fn [[id node]]
                   (when-not (:ignored? node)
-                    (when-let [day (:day (get colors (folder-path node)))] [id (nth day 2)]))))
+                    (when-let [day (:day (get colors (get folders id)))] [id (nth day 2)]))))
           (:namespaces snapshot))))
 
 (defn cloud-tint
-  "How strongly folder clouds take their folders' colors, :strong while
-  the Folder layer colors the pages alone, :slight under other layers, or
-  nil once the viewer turns tinting off."
+  ":strong while Folder is the only layer, :slight with others, nil when
+  turned off."
   [active-layers tint-clouds?]
   (cond
     (not tint-clouds?) nil
@@ -468,9 +431,7 @@
     :else :slight))
 
 (defn breakdown
-  "What each enabled layer says about `node`, in registry order, as
-  {:key :label :color :description}, with the :target a chosen color for
-  this page would take when the layer has one."
+  "[{:key :label :color :description :target}], for the inspector."
   [layers contexts enabled node]
   (for [{layer-key :key :keys [label describe entry] :as layer} layers
         :when (contains? enabled layer-key)]
@@ -482,9 +443,6 @@
                :description (describe context node)}
         (some? chosen-entry) (assoc :target [layer-key chosen-entry])))))
 
-(defn target-color
-  "The {:day :night} color a chooser target [layer-key entry] shows now, or
-  nil."
-  [layers contexts [layer-key entry]]
+(defn target-color [layers contexts [layer-key entry]]
   (when-let [entry-color (some #(when (= layer-key (:key %)) (:entry-color %)) layers)]
     (entry-color (get contexts layer-key) entry)))

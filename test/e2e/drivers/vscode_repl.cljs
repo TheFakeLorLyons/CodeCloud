@@ -13,8 +13,7 @@
             [promesa.core :as p]))
 
 (defn- start-nrepl!
-  "Starts nbb's nREPL server in `folder`, resolving to its port once it
-  writes .nrepl-port."
+  "Resolves to its port, once it writes .nrepl-port."
   [folder]
   (p/let [port (process/free-port)
           child (process/start! js/process.execPath

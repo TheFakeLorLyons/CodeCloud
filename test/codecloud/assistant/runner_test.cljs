@@ -1,7 +1,5 @@
 (ns codecloud.assistant.runner-test
-  "Runs questions through the assistant against stand-in Anthropic and
-  OpenAI-style servers, with a stand-in for the hub's tools, and reads
-  the models each lists."
+  "Runs questions against stand-in providers and tools."
   (:require [cljs.test :refer [async deftest is testing]]
             [codecloud.assistant.conversation :as conversation]
             [codecloud.assistant.providers :as providers]
@@ -18,17 +16,18 @@
   [{:name "cloud_overview" :title "The codebase at a glance" :description "The codebase's shape" :schema {"type" "object"}}])
 
 (defn- question-run
-  "Resolves to {:conversation :tool-calls :changes} after `question` ran
-  against `provider` with `api-key`, stopping after `stop-after` changes
-  when given."
+  "Resolves to {:conversation :tool-calls :changes :usages}, stopped after
+  `stop-after` changes when given."
   [provider api-key model question stop-after]
   (let [held (atom conversation/empty-conversation)
         changes (atom 0)
+        on-change (fn [_] (swap! changes inc))
         tool-calls (atom [])
         usages (atom [])]
-    (.then (runner/run-question!
+    (on-change (swap! held conversation/asked question))
+    (.then (runner/answer!
             {:conversation held
-             :on-change (fn [_] (swap! changes inc))
+             :on-change on-change
              :ask! (fn [turns on-progress]
                      (.then (runner/stream-reply! provider
                                                   (providers/reply-request provider api-key model
@@ -41,8 +40,7 @@
                           (swap! tool-calls conj [tool-name input])
                           (js/Promise.resolve {"content" [{"type" "text" "text" "orchard: 17 pages in 17 files\nMore lines."}]}))
              :titles {"cloud_overview" "The codebase at a glance"}
-             :stopped? #(and stop-after (>= @changes stop-after))}
-            question)
+             :stopped? #(and stop-after (>= @changes stop-after))})
            (fn [_] {:conversation @held :tool-calls @tool-calls :changes @changes :usages @usages}))))
 
 (defn- entry-summary [entries]

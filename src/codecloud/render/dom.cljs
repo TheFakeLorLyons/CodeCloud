@@ -1,14 +1,12 @@
 (ns codecloud.render.dom
-  "A small hiccup-to-DOM builder. Panels build once, then update text,
-  classes, and attributes in place, which keeps focus."
+  "Builds DOM from hiccup. Panels build once and change in place, which
+  keeps the focus."
   (:require [clojure.string :as string]))
 
 (def ^:private svg-tags
   #{"svg" "path" "circle" "line" "polyline" "polygon" "rect" "g" "ellipse"})
 
-(defn- parse-tag
-  "Splits :div#id.first.second into its tag name, id, and classes."
-  [tag]
+(defn- parse-tag [tag]
   (let [[tag-name & qualifiers] (string/split (name tag) #"(?=[#.])")]
     {:tag-name tag-name
      :id (some #(when (string/starts-with? % "#") (subs % 1)) qualifiers)
@@ -31,9 +29,7 @@
       :else (.setAttribute node attribute-name (str value)))))
 
 (defn element
-  "DOM node for hiccup such as [:button.chip {:on-click handler}
-  \"Label\"]. Strings become text, sequences fragments, nil nothing, and
-  DOM nodes pass through."
+  "Sequences become fragments, and DOM nodes pass through."
   [hiccup]
   (cond
     (nil? hiccup) nil
@@ -66,8 +62,8 @@
             node)))
 
 (defn pooled-element!
-  "The `index`th element of `pool`, an atom holding a vector, built from
-  `hiccup` and added to `parent` when the pool holds fewer."
+  "`pool` is an atom holding a vector. Builds from `hiccup` only when it
+  holds too few."
   [^js parent pool index hiccup]
   (or (get @pool index)
       (let [^js node (element hiccup)]
@@ -86,7 +82,7 @@
   parent)
 
 (defn set-text!
-  "Sets an element's text when it differs, so unchanged text costs nothing."
+  "Only when it differs."
   [^js node text]
   (let [text (str text)]
     (when (not= text (.-textContent node))
@@ -95,18 +91,22 @@
 (defn toggle-class! [^js node class-name present?]
   (.toggle (.-classList node) class-name (boolean present?)))
 
+(defn on-change!
+  "Calls `show!` when `value` isn't what the map in `shown` holds as `part`."
+  [shown part value show!]
+  (when (not= value (get @shown part))
+    (swap! shown assoc part value)
+    (show!)))
+
 (defn translation [x y]
   (str "translate(" (js/Math.round x) "px, " (js/Math.round y) "px)"))
 
-(defn find-in
-  "First descendant of `parent` matching a CSS selector."
-  [^js parent selector]
+(defn find-in [^js parent selector]
   (.querySelector parent selector))
 
 (defn follow-drag!
-  "Calls `move!` with how far the pointer pressed in `event` has moved,
-  across and down, then `done!` once it lets go. The pressed element
-  captures the pointer meanwhile, so windows it crosses cannot take it."
+  "`move!` takes how far the pointer has gone, across and down. The pressed
+  element keeps the pointer, so windows it crosses can't take it."
   [^js event move! done!]
   (let [^js target (.-currentTarget event)
         start-x (.-clientX event)

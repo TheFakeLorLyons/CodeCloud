@@ -1,41 +1,33 @@
 (ns codecloud.render.page-text
-  "Readable text on near pages, the code tiles at the sharpness the screen
-  needs, the name band, and the large name of the names-only view."
+  "Text on near pages, in tiles as sharp as the screen needs, with the name
+  band and the large name of the names-only view."
   (:require ["three" :as three]
             [codecloud.presentation.page :as page]
             [codecloud.render.planes :as planes]
             [codecloud.render.text :as text]))
 
 (def ^:private tile-levels
-  "Canvas pixels per line at which text tiles are drawn. A tile uses the
-  smallest level that is at least as sharp as the screen shows it."
+  "Canvas pixels per line. A tile takes the smallest that is sharp enough."
   [8 12 18 26 38 52])
 
 (defn time-left?
-  "True while the frame's budget for drawing text and tables lasts. Only the
-  drawing counts against it."
+  "Counts only what runs through `building`."
   [{:keys [build-spent build-budget]}]
   (< @build-spent build-budget))
 
 (defn building
-  "Runs `build`, which draws text or a table, counting its time against
-  the frame's budget, and returns what it returns."
+  "Runs `build`, and counts its time against the frame's budget."
   [{:keys [build-spent]} build]
   (let [started (js/performance.now)
         built (build)]
     (vswap! build-spent + (- (js/performance.now) started))
     built))
 
-(defn tile-level
-  "The sharpness, in canvas pixels per line, that text drawn at
-  `pixels-per-unit` on screen needs."
-  [pixels-per-unit device-pixel-ratio]
+(defn tile-level [pixels-per-unit device-pixel-ratio]
   (let [needed (* pixels-per-unit device-pixel-ratio)]
     (or (first (filter #(>= % needed) tile-levels)) (peek tile-levels))))
 
-(defn- flat-mesh
-  "A unit plane showing `texture`, drawn after page bodies at its depth."
-  [^js texture]
+(defn- flat-mesh [^js texture]
   (let [^js material (three/MeshBasicMaterial. #js {:map texture
                                                     :transparent true
                                                     :depthWrite false
@@ -52,23 +44,16 @@
       (when-let [^js texture (.-map material)] (.dispose texture))
       (.dispose material))))
 
-(defn dispose-text!
-  "The page without its text tiles and name band."
-  [page-object]
+(defn dispose-text! [page-object]
   (doseq [{:keys [mesh]} (vals (:tiles page-object))]
     (dispose-flat-mesh! mesh))
   (dispose-flat-mesh! (get-in page-object [:title :mesh]))
   (assoc page-object :tiles {} :title nil :text-share 0.0))
 
-(defn dispose-name!
-  "Frees the large name of the names-only view."
-  [page-object]
+(defn dispose-name! [page-object]
   (dispose-flat-mesh! (get-in page-object [:name :mesh])))
 
-(defn- tile-span
-  "Rows, as :first-line and :end-line of the rows' lines, and page-local
-  rectangle of tile `tile-index` of `column`."
-  [{:keys [rows row-count column-width] :as geometry} column tile-index]
+(defn- tile-span [{:keys [rows row-count column-width] :as geometry} column tile-index]
   (let [first-row (* tile-index text/tile-lines)
         first-line (+ (* column rows) first-row)
         end-line (min (+ first-line text/tile-lines) (* (inc column) rows) row-count)
@@ -82,8 +67,7 @@
      :height (- end-line first-line)}))
 
 (defn- wanted-tiles
-  "[column chunk] keys of the tiles of a page that fall on screen, with a
-  margin."
+  "[[column chunk]] on screen, with a margin."
   [{:keys [visual screen-x screen-y pixels-per-unit]} {:keys [viewport]}]
   (let [{:keys [columns rows] :as geometry} (:geometry visual)
         {:keys [width height]} viewport
@@ -103,19 +87,16 @@
             [column tile-index]))))
 
 (defn sync-tiles
-  "Keeps text tiles for what is on screen at a sharpness matching the
-  screen, drawing new ones while the frame has time, and drops the rest.
-  `lines` holds a line for each row the page draws."
+  "Draws new tiles while the frame has time. `lines` has one for each row."
   [page-object lines level frame]
   (let [{:keys [tiles overlay visual]} page-object
         {:keys [theme-name editor-font code-colors]} frame
         geometry (:geometry visual)
         wanted (wanted-tiles page-object frame)
-        ;; A tile stays while it is no blurrier than the screen needs and
-        ;; not far sharper than it, and while the lines, sky, colors,
-        ;; font, and page shape it was drawn for last, so an edit redraws
-        ;; only the tiles whose lines changed. A kept tile takes the newest
-        ;; lines, so later frames match them by identity alone.
+        ;; A tile stays while it is about as sharp as the screen needs, and
+        ;; its lines, sky, colors, font, and page shape are the same, so an
+        ;; edit only redraws the tiles it touches. A kept tile takes the
+        ;; newest lines, so later frames can compare by identity.
         content-of (fn [[column tile-index]]
                      (let [{:keys [first-line end-line]} (tile-span geometry column tile-index)]
                        (subvec lines (min first-line (count lines)) (min end-line (count lines)))))
@@ -163,10 +144,7 @@
                 (sort wanted))]
     (assoc page-object :tiles refreshed :text-ready? ready?)))
 
-(defn sync-title
-  "The namespace's name in the band at the top of the page, drawn at the
-  sharpness of the page's text."
-  [page-object level {:keys [theme-name editor-font] :as frame}]
+(defn sync-title [page-object level {:keys [theme-name editor-font] :as frame}]
   (let [{:keys [visual title overlay]} page-object
         label (select-keys visual [:rank :tag :prefix :leaf :dirty?])
         title-key [label level theme-name editor-font (select-keys (:geometry visual) [:width :height])]]
@@ -206,10 +184,7 @@
       (set! (.-opacity ^js (.-material mesh)) opacity)
       (set! (.-visible mesh) (> opacity least-visible)))))
 
-(defn set-text-opacity!
-  "Fades the page's text tiles and name band, and the large name of the
-  names-only view, with the page."
-  [{:keys [tiles title text-share] large-name :name} opacity pill]
+(defn set-text-opacity! [{:keys [tiles title text-share] large-name :name} opacity pill]
   (let [text-opacity (* text-share (min 1 (* 1.15 opacity)))]
     (doseq [{:keys [mesh]} (vals tiles)]
       (set-material-opacity! mesh text-opacity))

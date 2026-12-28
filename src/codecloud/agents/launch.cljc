@@ -1,26 +1,22 @@
 (ns codecloud.agents.launch
-  "Recognizes command lines that start an agent, such as `claude`, apart
-  from those managing one, such as `claude mcp list`, and rebuilds command
-  lines from the keys typed into a terminal."
+  "Recognizes command lines that start an agent, as claude and not claude
+  mcp list, and builds the one that starts Claude Code with the hub."
   (:require [clojure.string :as string]))
 
 (def ^:private agent-programs
-  "Programs that start an agent, by the name a terminal runs them under,
-  with the name the hub gives the agent once it connects."
+  "{program name}, the name being what the hub calls the agent."
   {"claude" "Claude Code"
    "codex" "Codex"
    "opencode" "opencode"
    "gemini" "Gemini CLI"})
 
 (def ^:private managing-words
-  "First arguments that run one of a program's own commands, which manage
-  the agent or print help or a version, rather than start an agent."
+  "First arguments that manage the agent or print something."
   #{"mcp" "config" "doctor" "update" "upgrade" "install" "uninstall" "setup-token" "migrate-installer" "plugin"
     "plugins" "auth" "login" "logout" "completion" "help" "version" "--help" "-h" "--version" "-v" "-V"})
 
 (defn- program-name
-  "The program a command's first word runs, without quotes, its folder,
-  or a Windows extension, in lower case."
+  "Without quotes, folder, or a Windows extension."
   [word]
   (-> word
       (string/replace #"^[\"']+|[\"']+$" "")
@@ -31,9 +27,7 @@
       string/lower-case))
 
 (defn launched-agent
-  "The name the hub gives the agent `command-line` starts once it
-  connects, or nil when the command starts no agent. PowerShell's call
-  operator before the program counts as no word."
+  "What the hub will call the agent, or nil when the command starts none."
   [command-line]
   (let [words (remove string/blank? (string/split (string/trim (or command-line "")) #"\s+"))
         words (if (= "&" (first words)) (rest words) words)]
@@ -41,20 +35,48 @@
       (when-not (contains? managing-words (second words))
         agent-name))))
 
+;; Starting Claude Code
+
+(defn hub-config
+  "The file for Claude Code's --mcp-config."
+  [server-name url token]
+  {"mcpServers" {server-name {"type" "http"
+                              "url" url
+                              "headers" {"Authorization" (str "Bearer " token)}}}})
+
+(defn- shell-family [shell-file]
+  (case (program-name (str shell-file))
+    ("pwsh" "powershell") :powershell
+    "cmd" :cmd
+    :posix))
+
+(defn- quoted-path [family path-text]
+  (case family
+    :cmd (str "\"" path-text "\"")
+    :powershell (str "'" (string/replace path-text "'" "''") "'")
+    :posix (str "'" (string/replace path-text "'" "'\\''") "'")))
+
+(defn agent-command
+  "`hub-config-file` is nil when no hub serves."
+  [{:keys [claude-command shell-file hub-config-file]}]
+  (let [family (shell-family shell-file)
+        program (cond
+                  (not (string/includes? claude-command " ")) claude-command
+                  (= :powershell family) (str "& \"" claude-command "\"")
+                  :else (str "\"" claude-command "\""))]
+    (cond-> program
+      hub-config-file (str " --mcp-config " (quoted-path family hub-config-file)))))
+
 ;; Lines typed into a terminal
 
 (def empty-typing
-  "What `typed` keeps before any key: an empty line, known so far."
+  "What `typed` starts from."
   {:line "" :known? true})
 
 (defn- char-code [character]
   #?(:clj (int character) :cljs (.charCodeAt character 0)))
 
-(defn- escape-length
-  "How many characters the escape sequence at `index` of `text` takes: a
-  control sequence runs to its final character, a sequence led by O
-  takes one more, and any other escape one."
-  [text index]
+(defn- escape-length [text index]
   (let [following (get text (inc index))]
     (case following
       \[ (let [end (some #(when (<= 64 (char-code (get text %)) 126) %) (range (+ index 2) (count text)))]
@@ -64,9 +86,8 @@
       2)))
 
 (defn typed
-  "Reads `data`, keys sent to a terminal, after what `typing` kept, as
-  {:typing :lines}, :lines the command lines Enter ended. A line edited by
-  arrows, history, or Tab ends as no line."
+  "{:typing :lines}, :lines being the command lines Enter ended. One edited
+  by arrows, history, or Tab can't be known, and gives none."
   [typing data]
   (let [text (str data)
         length (count text)]

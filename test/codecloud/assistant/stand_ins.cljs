@@ -1,7 +1,6 @@
 (ns codecloud.assistant.stand-ins
-  "Stand-ins for an Anthropic server and an OpenAI-style server, each
-  listing two models for the key \"test-key\" and answering by calling
-  cloud_overview, then quoting the tool's first line in streamed pieces."
+  "Stand-ins for an Anthropic and an OpenAI-style server. Each lists two
+  models, calls cloud_overview, then quotes its first line."
   (:require ["http" :as http]
             [clojure.string :as string]))
 
@@ -11,10 +10,7 @@
   (.writeHead response status #js {"content-type" "application/json"})
   (.end response (js/JSON.stringify (clj->js data))))
 
-(defn- send-events!
-  "Streams `events`, each [event-name data], as server-sent events, a
-  piece at a time."
-  [^js response events]
+(defn- send-events! [^js response events]
   (.writeHead response 200 #js {"content-type" "text/event-stream" "cache-control" "no-cache"})
   (doseq [[event-name data] events]
     (.write response (str (when event-name (str "event: " event-name "\n"))
@@ -22,8 +18,7 @@
   (.end response))
 
 (defn- tool-answer
-  "The first line of the tool's answer in the conversation, or nil while
-  no tool has answered."
+  "Its first line, or nil before a tool has answered."
   [messages]
   (some (fn [message]
           (let [content (get message "content")]
@@ -34,8 +29,7 @@
         (reverse messages)))
 
 (defn- usage
-  "What a request reports it used. A cached request writes its first turn
-  to the cache and reads it back on the next."
+  "A cached request writes to the cache on its first turn and reads it on the next."
   [cached? later-turn?]
   (let [prefix 600]
     {"input_tokens" (if cached? 40 (+ prefix 40))
@@ -116,9 +110,8 @@
                    :else (send-json! response 404 {"error" "no such route"}))))))
 
 (defn start!
-  "Resolves to {:port :requests :server} for both stand-ins on one port,
-  the Anthropic one under /anthropic and the OpenAI-style one under
-  /openai, with `requests` an atom of every request received."
+  "Resolves to {:port :requests :server}, the providers under /anthropic
+  and /openai. `requests` is an atom."
   []
   (js/Promise.
    (fn [fulfill _reject]

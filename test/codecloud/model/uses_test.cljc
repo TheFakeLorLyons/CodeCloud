@@ -1,6 +1,4 @@
 (ns codecloud.model.uses-test
-  "Checks finding where a definition is used, through the aliases and
-  refers of Clojure files and by name in other languages."
   (:require [clojure.test :refer [deftest is testing]]
             [codecloud.model.parse :as parse]
             [codecloud.model.uses :as uses]))
@@ -55,6 +53,11 @@
            (uses/places {:path "web/js/colors.js" :language :javascript
                          :text "import { WIDTH } from \"./plot.js\";\nreturn WIDTH / 2;\n"}
                         page definition))))
+  (testing "the name of a definition that begins at its attribute"
+    (is (= [{:line 5 :column 1}]
+           (uses/places {:path "lib.rs" :language :rust :text "#[inline]\nfn carve() {\n}\n\ncarve();\n"}
+                        {:id "lib.rs" :kind :module :language :rust :files [{:path "lib.rs"}]}
+                        {:name "carve" :kind :function :line 1 :end-line 3 :path "lib.rs"}))))
   (testing "a Clojure file requiring a module by a relative string reaches its exports through the alias"
     (let [page {:id "web/js/plot.js" :kind :module :language :javascript :files [{:path "web/js/plot.js"}]}]
       (is (= [{:line 3 :column 2}]

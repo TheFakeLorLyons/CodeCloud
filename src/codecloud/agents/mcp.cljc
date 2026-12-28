@@ -1,18 +1,13 @@
 (ns codecloud.agents.mcp
-  "The Model Context Protocol over JSON-RPC 2.0, as the hub speaks it.
-  Messages are maps with string keys, passed through unchanged; `route`
-  decides what each means.")
+  "The Model Context Protocol, over JSON-RPC 2.0. Messages are maps with
+  string keys.")
 
 (def supported-versions
-  "Protocol revisions the hub speaks, newest first. A client asking for
-  any other revision is offered the newest and decides for itself
-  whether to go on."
+  "Newest first. A client asking for another is offered the newest."
   ["2025-11-25" "2025-06-18" "2025-03-26" "2024-11-05"])
 
 (def ^:private error-codes
-  "JSON-RPC's codes for the errors the hub reports; -32000 is the first of
-  the codes JSON-RPC leaves to servers, used for refusals by the
-  transport."
+  "JSON-RPC's. -32000 is the first it leaves to servers, for refusals."
   {:parse-error -32700
    :invalid-request -32600
    :method-not-found -32601
@@ -23,9 +18,7 @@
 (defn supported-version? [version]
   (boolean (some #{version} supported-versions)))
 
-(defn negotiated-version
-  "The revision that answers an `initialize` asking for `requested`."
-  [requested]
+(defn negotiated-version [requested]
   (if (supported-version? requested) requested (first supported-versions)))
 
 ;; Messages
@@ -34,8 +27,7 @@
   (or (string? id) (number? id)))
 
 (defn message-kind
-  "The kind of a JSON-RPC message, one of :request, :notification,
-  :response, and :invalid."
+  ":request, :notification, :response, or :invalid."
   [message]
   (let [has-id? (and (map? message) (contains? message "id"))]
     (cond
@@ -59,31 +51,23 @@
   {"jsonrpc" "2.0" "id" id "result" result})
 
 (defn error-response
-  "An error answering request `id`, nil when the request had none,
-  `error-key` naming one of JSON-RPC's codes."
+  "`id` is nil when the request had none."
   [id error-key text]
   {"jsonrpc" "2.0" "id" id "error" {"code" (get error-codes error-key) "message" text}})
 
 ;; Tool results
 
-(defn text-result
-  "A tool's answer holding `text`."
-  [text]
+(defn text-result [text]
   {"content" [{"type" "text" "text" text}]})
 
 (defn failed-result
-  "A tool's answer saying it could not do what was asked, which an agent
-  reads and can act on, as it cannot a protocol error."
+  "Agents can read and act on this, as they can't on a protocol error."
   [text]
   {"content" [{"type" "text" "text" text}] "isError" true})
 
 ;; Routing
 
-(defn initialize-result
-  "The answer to `initialize`, naming the revision both sides speak from
-  then on, the hub's capabilities, who it is, and how agents should use
-  it."
-  [requested-version server-info instructions]
+(defn- initialize-result [requested-version server-info instructions]
   (cond-> {"protocolVersion" (negotiated-version requested-version)
            "capabilities" {"tools" {"listChanged" true}}
            "serverInfo" server-info}
@@ -120,9 +104,8 @@
     {:reply (error-response id :method-not-found (str "The hub does not handle " method))}))
 
 (defn route
-  "What the hub does with one message: a :reply to send, a tool :call to
-  run, an :opened session, the :notified method, or nothing for answers to
-  requests it never sent."
+  "What to do with a message: a :reply to send, a tool :call to run, an
+  :opened session, the :notified method, or nothing."
   [server message]
   (case (message-kind message)
     :request (route-request server message)

@@ -4,6 +4,7 @@ import process from "node:process";
 import { parseArgs } from "node:util";
 import Level from "./level.js";
 import { Escape } from "./game.js";
+import usage from "./usage.js";
 
 const OPTIONS = {
   seed: { type: "string", default: "0" },
@@ -39,8 +40,7 @@ async function levelFrom(command, argv, extra = {}) {
   const values = parse(argv, { ...OPTIONS, ...extra });
   if (values.help) {
     const { epilog } = await import("./notes.js");
-    const usage = `usage: ${command} [--seed N] [--width W] [--height H] [--level 0|1|2]`;
-    console.log(`${usage}${"moves" in extra ? " [--moves wasdx]" : ""}\n\n${epilog()}`);
+    console.log(`${usage(command, extra)}\n\n${epilog()}`);
     return [null, values];
   }
   const [seed, width, height, number] = Object.keys(BOUNDS).map((name) => wholeNumber(name, values[name]));

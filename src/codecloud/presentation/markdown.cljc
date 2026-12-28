@@ -1,15 +1,11 @@
 (ns codecloud.presentation.markdown
-  "Markdown as the assistant writes it, read into hiccup. Text stays text,
-  links lead only to HTTP or HTTPS pages, and an open fence, as in a
-  streaming reply, runs to the end."
+  "The assistant's Markdown as hiccup. Links lead only to web pages, and an
+  open fence runs to the end, as in a reply still streaming."
   (:require [clojure.string :as string]))
 
 ;; Blocks
 
-(def ^:private fence-pattern
-  "A line opening fenced code, with backticks and an info string free of
-  them, or with tildes."
-  #"^ {0,3}(?:(`{3,})([^`]*)|(~{3,})(.*))$")
+(def ^:private fence-pattern #"^ {0,3}(?:(`{3,})([^`]*)|(~{3,})(.*))$")
 
 (def ^:private closing-fence-pattern #"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 
@@ -22,9 +18,6 @@
 (def ^:private quote-pattern #"^ {0,3}>[ ]?(.*)$")
 
 (def ^:private table-separator-pattern #"^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$")
-
-(defn- parse-number [digits]
-  #?(:clj (Long/parseLong digits) :cljs (js/parseInt digits 10)))
 
 (defn- indentation [line]
   (count (re-find #"^ *" line)))
@@ -42,40 +35,32 @@
     {:kind :heading :level (count hashes) :text text}))
 
 (defn- item-of
-  "The list item `line` begins, {:indent :ordered? :number :content-indent
-  :text}, else nil. The content indent is the column the item's text
-  starts at, where its continuation lines line up."
+  "{:indent :ordered? :number :content-indent :text}, else nil.
+  Continuation lines line up at :content-indent."
   [line]
   (when-let [[_ spaces marker text] (re-matches item-pattern line)]
     (let [ordered? (not (contains? #{"-" "*" "+"} marker))]
       {:indent (count spaces)
        :ordered? ordered?
-       :number (when ordered? (parse-number (subs marker 0 (dec (count marker)))))
+       :number (when ordered? (parse-long (subs marker 0 (dec (count marker)))))
        :content-indent (if (seq text) (- (count line) (count text)) (+ (count spaces) (count marker) 1))
        :text text})))
 
-(defn- table-start?
-  "True when the line at `at` heads a table, holding a bar with a line of
-  dashes and bars after it."
-  [lines at]
+(defn- table-start? [lines at]
   (let [separator (get lines (inc at))]
     (boolean (and separator
                   (string/includes? (nth lines at) "|")
                   (string/includes? separator "|")
                   (re-matches table-separator-pattern separator)))))
 
-(defn- starts-block?
-  "True when `line` begins a block other than a paragraph, ending the
-  paragraph or list item above it."
-  [line]
+(defn- starts-block? [line]
   (boolean (or (fence-of line) (heading-of line) (re-matches rule-pattern line)
                (re-matches quote-pattern line) (item-of line))))
 
 (declare blocks)
 
 (defn- fenced-code
-  "[block next] for the fenced code opening at `at`, which runs to its
-  closing fence or to the end."
+  "[block next]."
   [lines at]
   (let [{:keys [fence language]} (fence-of (nth lines at))
         indent (indentation (nth lines at))
@@ -96,9 +81,7 @@
       :blocks (blocks (mapv #(second (re-matches quote-pattern %)) (subvec lines at end)))}
      end]))
 
-(defn- table-cells
-  "The cells of a table row, without its outer bars, a bar written \\| kept."
-  [line]
+(defn- table-cells [line]
   (let [trimmed (string/trim line)
         opened (if (string/starts-with? trimmed "|") (subs trimmed 1) trimmed)
         inner (if (and (string/ends-with? opened "|") (not (string/ends-with? opened "\\|")))
@@ -110,13 +93,9 @@
   (cond
     (and (string/starts-with? cell ":") (string/ends-with? cell ":")) "center"
     (string/ends-with? cell ":") "right"
-    (string/starts-with? cell ":") "left"
-    :else nil))
+    (string/starts-with? cell ":") "left"))
 
-(defn- table-block
-  "[block next] for the table headed at `at`, every row as wide as its
-  header."
-  [lines at]
+(defn- table-block [lines at]
   (let [header (table-cells (nth lines at))
         width (count header)
         fitted (fn [cells] (vec (take width (concat cells (repeat "")))))
@@ -134,12 +113,10 @@
   (some #(when-not (string/blank? (nth lines %)) %) (range from (count lines))))
 
 (defn- list-block
-  "[block next] for the list starting at `at`. An item holds the lines
-  indented under it as blocks of their own, and a numbered item ends a
-  list of bullets, as a bullet ends a numbered list."
+  "[block next]. A numbered item ends a list of bullets, and the other way round."
   [lines at]
   (let [{list-indent :indent :as first-item} (item-of (nth lines at))
-        ;; An item indented one space more than the first still sits beside it.
+        ;; An item one space further in is still a sibling.
         sibling-slack 1
         sibling? (fn [item] (and item
                                  (<= (:indent item) (+ list-indent sibling-slack))
@@ -176,9 +153,7 @@
 
             :else [(finished items) index]))))))
 
-(defn- paragraph
-  "[block next] for the paragraph beginning at `at`, its lines kept apart."
-  [lines at]
+(defn- paragraph [lines at]
   (let [end (or (some #(let [line (nth lines %)]
                          (when (or (string/blank? line) (starts-block? line) (table-start? lines %)) %))
                       (range (inc at) (count lines)))
@@ -187,9 +162,8 @@
      end]))
 
 (defn- blocks
-  "The blocks of `lines`, each a map whose :kind, :heading, :paragraph,
-  :code, :list, :quote, :table, or :rule, says what else it holds; list
-  items and quotes hold blocks of their own."
+  "Maps with a :kind of :heading, :paragraph, :code, :list, :quote, :table,
+  or :rule. List items and quotes hold blocks of their own."
   [lines]
   (loop [at 0
          found []]
@@ -207,17 +181,13 @@
                            :else (paragraph lines at))]
         (recur next-at (cond-> found block (conj block)))))))
 
-(defn read-blocks
-  "The blocks of Markdown `text`, as `blocks` describes them, with tabs
-  read as four spaces."
-  [text]
+(defn read-blocks [text]
   (blocks (vec (string/split-lines (string/replace (str text) "\t" "    ")))))
 
 ;; Inline marks
 
 (def ^:private reference-pattern
-  "A web address, or a word that may name a file, with a line or a range
-  of lines after a colon."
+  "A web address, or a word that may be a file, with a line or range after a colon."
   #"https?://[^\s<>()\[\]`]*[^\s<>()\[\]`.,;:!?'\"*_]|(?:\.{0,2}/)?(?:[\w.\-]+/)*[\w.\-]*\w\.[A-Za-z0-9]+(?::\d+(?:[-–]\d+)?)?")
 
 (def ^:private link-pattern #"^\[([^\]\n]+)\]\(\s*<?([^\s()<>]+)>?(?:\s+\"[^\"\n]*\")?\s*\)")
@@ -238,10 +208,7 @@
   (when (and place-for place-link)
     (place-for reference)))
 
-(defn- referenced
-  "Hiccup for a line of plain `text`, the web addresses and places it
-  names made links."
-  [text {:keys [place-link] :as options}]
+(defn- referenced [text {:keys [place-link] :as options}]
   (loop [from 0
          nodes []]
     (if-let [[start matched] (next-match reference-pattern text from)]
@@ -249,16 +216,14 @@
             place (when-not (re-find web-address-pattern matched) (place-of matched options))
             link (cond
                    (re-find web-address-pattern matched) (web-link matched [matched])
-                   place (place-link place [matched])
-                   :else nil)]
+                   place (place-link place [matched]))]
         (recur end (if link
                      (conj nodes (subs text from start) link)
                      (conj nodes (subs text from end)))))
       (conj nodes (subs text from)))))
 
 (defn- plain
-  "Hiccup for plain `text`, each line break kept, or in a :document? read
-  as a space, as Markdown files are written."
+  "Keeps line breaks, unless :document?."
   [text options]
   (if (empty? text)
     []
@@ -268,9 +233,7 @@
          (apply concat)
          vec)))
 
-(defn- merged
-  "`nodes` with neighboring strings joined and empty ones gone."
-  [nodes]
+(defn- merged [nodes]
   (reduce (fn [joined node]
             (cond
               (= "" node) joined
@@ -288,8 +251,7 @@
 (declare inline)
 
 (defn- code-span
-  "[node end] for the inline code whose backticks begin at `position`, or
-  nil when they never close. Code naming a place links to it."
+  "[node end], or nil when it never closes."
   [text position options]
   (let [run (re-find #"^`+" (subs text position))
         start (+ position (count run))
@@ -305,9 +267,8 @@
          (+ close (count run))]))))
 
 (defn- link
-  "[node end] for the link written at `position`, or nil. A link to a web
-  page stays one, a link to a place in the codebase goes there, and any
-  other link shows its words alone."
+  "[node end], or nil. Anything but a web page or a place in the codebase
+  shows its words alone."
   [text position options]
   (when-let [[matched label target] (re-find link-pattern (subs text position))]
     (let [children (inline label options)
@@ -321,9 +282,8 @@
        (+ position (count matched))])))
 
 (defn- closing-marker
-  "Where `marker` closes the emphasis opened before `from`, which is after
-  something other than space, outside a double mark for a single one, and
-  outside a word for an underscore. Nil when it never does."
+  "Not after a space, not inside a double mark for a single one, and not
+  inside a word for an underscore."
   [text marker from]
   (let [single? (= 1 (count marker))
         character (subs marker 0 1)]
@@ -339,8 +299,7 @@
             (recur (inc found))))))))
 
 (defn- emphasis
-  "[node end] for the emphasis, strong emphasis, or struck text opening
-  at `position`, or nil. An underscore inside a word opens nothing."
+  "[node end], or nil."
   [text position options]
   (let [character (str (get text position))
         doubled? (= character (str (get text (inc position))))
@@ -357,9 +316,7 @@
           [(into [tag] (inline (subs text start close) options)) (+ close (count marker))])))))
 
 (defn- image
-  "[node end] for an image, ![words](address), at `position`, drawn from
-  where :image-source in `options` puts the address, or its words when
-  that gives nowhere. Without :image-source, nothing is an image."
+  "[node end]. Nothing is an image without :image-source."
   [text position {:keys [image-source]}]
   (when (and image-source (= "[" (str (get text (inc position)))))
     (when-let [[matched words address] (re-find link-pattern (subs text (inc position)))]
@@ -369,8 +326,7 @@
        (+ position 1 (count matched))])))
 
 (defn- mark-at
-  "[node end] for the inline mark at `position`, or nil when none begins
-  there."
+  "[node end] for the mark at `position`, or nil."
   [text position options]
   (case (str (get text position))
     "!" (image text position options)
@@ -382,9 +338,7 @@
     ("*" "_" "~") (emphasis text position options)
     nil))
 
-(defn- inline
-  "Hiccup nodes for `text` with its inline marks read."
-  [text options]
+(defn- inline [text options]
   (loop [position 0
          plain-start 0
          nodes []]
@@ -431,8 +385,7 @@
                      rows)]])))
 
 (defn hiccup
-  "Hiccup for Markdown `text`. With :place-for and :place-link in `options`,
-  references such as src/core.clj:12 become links; :document? keeps heading
-  levels, and :image-source shows images."
+  "With :place-for and :place-link in `options`, src/core.clj:12 becomes a
+  link. :document? keeps heading levels, and :image-source shows images."
   [text options]
   (mapv #(block-hiccup % options) (read-blocks text)))

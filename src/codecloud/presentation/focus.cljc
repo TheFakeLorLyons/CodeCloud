@@ -1,11 +1,8 @@
 (ns codecloud.presentation.focus
-  "What the person is looking at, reported to the host for agents: the
-  snapshot, the lifted page or folder, the caret and selection, the pages on
-  screen, and the filter.")
+  "What the person is looking at, for agents that ask.")
 
 (defn report
-  "The focus report of view state `state`, given `in-view`, the ids of
-  the pages on screen, the largest first. Positions count from zero."
+  "`in-view` holds the pages on screen, largest first. Positions count from zero."
   [state in-view]
   (let [most-reported 40
         {:keys [path namespace-id]} (:editing state)

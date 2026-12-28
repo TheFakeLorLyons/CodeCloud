@@ -1,11 +1,11 @@
 (ns codecloud.render.vscode-main
-  "Entry point of the cloud view inside a VS Code webview."
+  "Entry point of the view in a VS Code webview."
   (:require [cljs.reader :as reader]
             [codecloud.protocol :as protocol]
             [codecloud.render.app :as app]))
 
 (defn- saved-view-state
-  "Camera placement the webview stored before VS Code hid or restored it."
+  "The camera, from before VS Code hid the webview."
   [^js api]
   (try
     (when-let [saved (.getState api)]

@@ -1,7 +1,6 @@
 (ns codecloud.render.folders
-  "Folder clouds as one mesh of puffs following the pages, lit from above,
-  tinted by folder hue, and round from every side. An environment light to
-  draw shows flat discs or none."
+  "Folder clouds, one mesh of puffs that follow the pages. Light
+  environments draw flat discs or nothing."
   (:require ["three" :as three]
             [codecloud.presentation.color :as color]
             [codecloud.presentation.layout :as layout]
@@ -11,8 +10,7 @@
             [codecloud.render.shaders :as shaders]))
 
 (def ^:private puff-attributes
-  "Attributes that hold one value per puff, written to each of its four
-  corners, by name and size."
+  "Name and size of what holds one value per puff."
   {"puffCenter" 3
    "position" 3
    "puffSize" 1
@@ -36,9 +34,7 @@
 (defn create-layer [^js scene]
   {:scene scene
    :material (folder-material)
-   :mesh (atom nil)
-   :capacity (atom 0)
-   :tints (atom {})})
+   :drawn (atom {:mesh nil :capacity 0 :written nil :extents {} :tints {}})})
 
 (defn- puff-geometry [puff-capacity]
   (let [vertex-count (* 4 puff-capacity)
@@ -63,17 +59,14 @@
   (layout/unit-random (str text ":" salt)))
 
 (def ^:private member-puff-shape
-  "Jitter, size, and noise seed of the puff behind one page, the same in
-  every frame, so computed once per page."
+  "Worked out once per page, so it never changes."
   (memoize (fn [id]
              {:jitter [(- (seeded id "x") 0.5) (- (seeded id "y") 0.5) (- (seeded id "z") 0.5)]
               :size (+ 1.55 (* 0.3 (seeded id "size")))
               :seed (seeded id "seed")})))
 
 (def ^:private billow-shape
-  "Direction, size, and noise seed of one rim billow, once per folder and
-  billow. Billows spread evenly over a sphere a little lower than wide,
-  each turned by the golden angle from the last, with a jittered rise."
+  "Spread over a slightly flat sphere by the golden angle."
   (memoize (fn [path billow billow-count]
              (let [golden-angle (* js/Math.PI (- 3 (js/Math.sqrt 5)))
                    height-share 0.8
@@ -89,22 +82,25 @@
                 :seed (seeded path (str "seed" billow))}))))
 
 (defn folder-extent
-  "Center and radius of a sphere around a folder's pages, from members
-  given as {:position :radius}."
+  "`members` are {:position :radius}."
   [members]
   (let [member-count (count members)
-        center (mapv (fn [axis] (/ (reduce + (map #(nth (:position %) axis) members)) member-count)) [0 1 2])
-        radius (reduce max 1
-                       (map (fn [{:keys [position radius]}]
-                              (+ radius (js/Math.hypot (- (nth position 0) (nth center 0))
-                                                       (- (nth position 1) (nth center 1))
-                                                       (- (nth position 2) (nth center 2)))))
-                            members))]
-    {:center center :radius radius}))
+        [total-x total-y total-z] (reduce (fn [[sum-x sum-y sum-z] {[x y z] :position}]
+                                            [(+ sum-x x) (+ sum-y y) (+ sum-z z)])
+                                          [0 0 0]
+                                          members)
+        center-x (/ total-x member-count)
+        center-y (/ total-y member-count)
+        center-z (/ total-z member-count)
+        least-radius 1]
+    {:center [center-x center-y center-z]
+     :radius (reduce (fn [largest {[x y z] :position :keys [radius]}]
+                       (max largest (+ radius (js/Math.hypot (- x center-x) (- y center-y) (- z center-z)))))
+                     least-radius
+                     members)}))
 
 (defn- folder-puffs
-  "Puffs of one folder as {:center :size :seed :alpha}, one in the middle,
-  billows around the rim, and one behind each page."
+  "One in the middle, billows around the rim, and one behind each page."
   [path members {:keys [center radius]} alpha]
   (let [presence (reduce max 0 (map :presence members))
         [center-x center-y center-z] center
@@ -138,10 +134,7 @@
                    :alpha (* 0.8 alpha presence)}]
     (concat [core-puff] rim-puffs member-puffs)))
 
-(defn- disc-puff
-  "The one flat disc standing for a folder, a little wider than its pages
-  and fainter than a cloud."
-  [path members {:keys [center radius]} alpha]
+(defn- disc-puff [path members {:keys [center radius]} alpha]
   (let [reach 1.12
         disc-share 0.5
         presence (reduce max 0 (map :presence members))]
@@ -151,23 +144,21 @@
      :alpha (* disc-share alpha presence)}))
 
 (def ^:private dusk-rgb
-  "The warm light and mauve shade sunset lends every folder cloud."
   {:light (color/oklch->rgb (palette/color-of :dusk :cloud))
    :shade (color/oklch->rgb (palette/color-of :dusk :cloud-shade))})
 
 (defn- cloud-colors
-  "Lit and shaded colors of a folder's cloud for this moment of the day,
-  kept per folder until its hue or tint changes."
-  [{:keys [tints]} path hue tint night]
-  (let [{remembered :tinted colors :colors} (get @tints path)
+  "Kept until the folder's hue or tint changes."
+  [{:keys [drawn]} path hue tint night]
+  (let [{remembered :tinted colors :colors} (get-in @drawn [:tints path])
         colors (if (and colors (= [hue tint] remembered))
                  colors
                  (let [computed (palette/folder-cloud-rgb hue tint)]
-                   (swap! tints assoc path {:tinted [hue tint] :colors computed})
+                   (swap! drawn assoc-in [:tints path] {:tinted [hue tint] :colors computed})
                    computed))
         dusk (sky-state/dusk-amount night)
-        ;; Sunset lights a cloud warm and shades it mauve, short of
-        ;; hiding its folder's color.
+        ;; Sunset lights a cloud warm and shades it mauve, but never hides its
+        ;; folder's color.
         dusk-share 0.4]
     {:light (palette/mix-rgb (palette/mix-rgb (get-in colors [:day :light]) (get-in colors [:night :light]) night)
                              (get dusk-rgb :light)
@@ -176,25 +167,20 @@
                              (get dusk-rgb :shade)
                              (* dusk-share dusk))}))
 
-(defn- ensure-capacity!
-  "Rebuilds the mesh twice as large when `puff-count` puffs overflow it."
-  [{:keys [^js scene ^js material mesh capacity]} puff-count]
-  (when (> puff-count @capacity)
+(defn- ensure-capacity! [{:keys [^js scene ^js material drawn]} puff-count]
+  (when (> puff-count (:capacity @drawn))
     (let [smallest-capacity 64
           new-capacity (max smallest-capacity (* 2 puff-count))]
-      (when-let [^js previous @mesh]
+      (when-let [^js previous (:mesh @drawn)]
         (.remove scene previous)
         (.dispose (.-geometry previous)))
       (let [^js puff-mesh (three/Mesh. (puff-geometry new-capacity) material)]
         (set! (.-frustumCulled puff-mesh) false)
         (set! (.-renderOrder puff-mesh) -1)
         (.add scene puff-mesh)
-        (reset! mesh puff-mesh)
-        (reset! capacity new-capacity)))))
+        (swap! drawn assoc :mesh puff-mesh :capacity new-capacity)))))
 
-(defn- folder-clouds
-  "Folders with pages to gather, each with its extent and colors."
-  [layer folders tint night]
+(defn- folder-clouds [layer folders tint night]
   (into []
         (keep (fn [[path {:keys [members emphasis hue]}]]
                 (when (seq members)
@@ -218,10 +204,7 @@
         (dotimes [slot item-size]
           (aset vertex-array (+ base slot) (nth values slot)))))))
 
-(defn- write-puffs!
-  "Writes the puffs of every cloud into the mesh's attributes, each cloud
-  given as {:puffs :colors :extent}, and draws that many."
-  [^js geometry clouds]
+(defn- write-puffs! [^js geometry clouds]
   (let [array-of (fn [attribute-name] (.-array (.getAttribute geometry attribute-name)))
         centers (array-of "puffCenter")
         positions (array-of "position")
@@ -253,13 +236,11 @@
       (set! (.-needsUpdate (.getAttribute geometry attribute-name)) true))
     (.setDrawRange geometry 0 (* 6 puff-count))))
 
-(defn update-folders!
-  "Rebuilds every puff from this frame's page positions, each folder shown
-  as `look` says, :clouds, :discs, or :none, returning each folder's
-  {:center :radius}."
-  [{:keys [^js material mesh] :as layer} {:keys [folders tint presence night motion look] clock :time}]
+(defn- write-clouds!
+  "Returns {path {:center :radius}}."
+  [{:keys [drawn] :as layer} folders {:keys [tint presence night look]}]
   (let [base-alpha (cloud-alpha night presence)
-        ;; A dimmed folder's cloud stays faintly in view.
+        ;; Still faintly there when dimmed.
         least-emphasis 0.35
         puffs-of (fn [{:keys [path members extent emphasis]}]
                    (let [alpha (* base-alpha (max least-emphasis emphasis))]
@@ -269,10 +250,20 @@
                        (vec (folder-puffs path members extent alpha)))))
         clouds (mapv #(assoc % :puffs (puffs-of %)) (folder-clouds layer folders tint night))]
     (ensure-capacity! layer (reduce + 0 (map (comp count :puffs) clouds)))
-    (when-let [^js puff-mesh @mesh]
-      (write-puffs! (.-geometry puff-mesh) clouds)
-      (let [^js uniforms (.-uniforms material)]
-        (set! (.-value (.-time uniforms)) clock)
-        (set! (.-value (.-motion uniforms)) motion)
-        (set! (.-value (.-plain uniforms)) (if (= :discs look) 1.0 0.0))))
+    (when-let [^js puff-mesh (:mesh @drawn)]
+      (write-puffs! (.-geometry puff-mesh) clouds))
     (into {} (map (juxt :path :extent)) clouds)))
+
+(defn update-folders!
+  "Returns {path {:center :radius}}. Writes only when the sky or
+  `pages-key` changes, which stands for the pages and their places."
+  [{:keys [^js material drawn] :as layer} {:keys [folders-of pages-key tint presence night motion look] clock :time :as shown}]
+  (let [written-key [pages-key tint presence night look]
+        ^js uniforms (.-uniforms material)]
+    (when (not= written-key (:written @drawn))
+      (let [extents (write-clouds! layer (folders-of) shown)]
+        (swap! drawn assoc :written written-key :extents extents)))
+    (set! (.-value (.-time uniforms)) clock)
+    (set! (.-value (.-motion uniforms)) motion)
+    (set! (.-value (.-plain uniforms)) (if (= :discs look) 1.0 0.0))
+    (:extents @drawn)))

@@ -1,7 +1,6 @@
 (ns codecloud.e2e.many-files
-  "A generated folder of 20000 files, or as many as CODECLOUD_E2E_MANY_FILES
-  names, in Clojure, JavaScript, and Python, with a tenth of them under
-  node_modules, which CodeCloud always ignores."
+  "A generated folder of 20000 files, or CODECLOUD_E2E_MANY_FILES, a tenth
+  of them under node_modules, which is always ignored."
   (:require ["fs" :as fs]
             ["os" :as os]
             ["path" :as path]
@@ -53,16 +52,14 @@
   (max 0 (- (count @source-files) analyzed-limit)))
 
 (defn expected-pages
-  "{language-label count} of the pages a cloud of the folder holds, the
-  first analyzed-limit source files in path order."
+  "{language-label count} for the first analyzed-limit files in path order."
   []
   (let [label-of {"clj" "Clojure" "js" "JavaScript" "py" "Python"}]
     (frequencies (map #(label-of (last (string/split % #"\.")))
                       (take analyzed-limit (sort (map first @source-files)))))))
 
 (defn write-project!
-  "Writes the folder outside any repository, deleted when the driver ends,
-  and returns its path."
+  "Outside any repository. Returns its path."
   []
   (let [directory (fs/mkdtempSync (path/join (os/tmpdir) "codecloud-many-files-"))
         written-at (js/Date.now)]
@@ -73,15 +70,13 @@
     directory))
 
 (defn notice
-  "What the analyzer says of the files past the limit, or nil when none."
+  "nil when no file is past the limit."
   []
   (when (pos? (skipped-count))
     (str "Read the first " analyzed-limit " source files and skipped " (skipped-count) " more")))
 
 (defn counted-pages
-  "The open totals table's page count for each language, digits alone
-  since the view groups thousands, once the counts match expected-pages,
-  or nil after `patience` milliseconds."
+  "nil after `patience` milliseconds."
   [target patience]
   (let [expected (expected-pages)]
     (wait/until #(p/let [counts (p/all (map (fn [label] (dom/pages-of target label)) (keys expected)))

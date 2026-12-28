@@ -1,17 +1,15 @@
 (ns codecloud.render.navigation
-  "Camera controls, by which a drag orbits, a right or Shift drag pans,
-  scrolling zooms toward the pointer, and framing flies to the cloud or a
-  page. Drags keep some momentum and flights ease in and out."
+  "The camera's controls: a drag orbits, a right or Shift drag pans,
+  scrolling zooms toward the pointer, and flights ease in and out."
   (:require ["three" :as three]
             [codecloud.collections :as collections]))
 
 (def field-of-view
-  "Vertical field of view of the cloud camera, in degrees."
+  "Vertical, in degrees."
   50)
 
 (def ^:private polar-margin
-  "Radians the camera keeps from looking straight down or up, where
-  orbiting would flip the view."
+  "Radians kept from straight up or down, where orbiting would flip."
   0.08)
 
 (defn- bounded-polar [polar]
@@ -20,7 +18,7 @@
 (defn create-controller [^js camera]
   {:camera camera
    :target (three/Vector3. 0 0 0)
-   ;; The camera opens a little above the horizon, looking down -z.
+   ;; Opens a little above the horizon, looking down -z.
    :spherical (let [opening-distance 160
                     opening-polar 1.32]
                 (three/Spherical. opening-distance opening-polar 0.0))
@@ -37,9 +35,7 @@
 (defn cancel-flight! [{:keys [flight]}]
   (reset! flight nil))
 
-(defn orbit!
-  "Turns the camera around its target by a pointer movement in pixels."
-  [{:keys [^js spherical momentum] :as controller} delta-x delta-y viewport-height]
+(defn orbit! [{:keys [^js spherical momentum] :as controller} delta-x delta-y viewport-height]
   (cancel-flight! controller)
   (let [turn-per-pixel (/ (* 2 js/Math.PI) viewport-height)
         azimuth-change (* -1 turn-per-pixel delta-x)
@@ -49,8 +45,7 @@
     (reset! momentum {:azimuth azimuth-change :polar polar-change :dragging? true})))
 
 (defn pan!
-  "Slides the camera and its target across the screen plane by a pointer
-  movement in pixels, so the point under the pointer follows it."
+  "The point under the pointer follows it."
   [{:keys [^js camera ^js target ^js spherical] :as controller} delta-x delta-y viewport-height]
   (cancel-flight! controller)
   (let [units-per-pixel (/ (* 2 (.-radius spherical) (js/Math.tan (/ (* field-of-view js/Math.PI) 360)))
@@ -61,8 +56,7 @@
     (.addScaledVector target up (* delta-y units-per-pixel))))
 
 (defn zoom-about!
-  "Scales the camera distance by `factor` about `focus-point`, which stays
-  put on screen. Returns the new distance."
+  "The focus stays put on screen. Returns the new distance."
   [{:keys [^js target ^js spherical limits] :as controller} [focus-x focus-y focus-z] factor]
   (cancel-flight! controller)
   (let [{:keys [min-distance max-distance]} limits
@@ -74,8 +68,7 @@
     (.-radius spherical)))
 
 (defn retarget-along-view!
-  "Moves the point the camera turns around to `distance` straight ahead,
-  leaving the camera where it is and looking the same way."
+  "Moves the pivot along the line of sight, and not the camera."
   [{:keys [^js camera ^js target ^js spherical] :as controller} wanted-distance]
   (cancel-flight! controller)
   (let [^js forward (.getWorldDirection camera (three/Vector3.))]
@@ -88,8 +81,7 @@
     (- 1 (/ (js/Math.pow (+ (* -2 fraction) 2) 3) 2))))
 
 (defn fly-to!
-  "Animates the target to [x y z] and the distance to `to-distance` over
-  `duration` seconds, keeping the viewing angle."
+  "Keeps the viewing angle. `duration` is in seconds."
   [{:keys [^js target ^js spherical flight momentum]} [x y z] to-distance duration]
   (reset! momentum {:azimuth 0 :polar 0 :dragging? false})
   (reset! flight {:from-target (.clone target)
@@ -99,9 +91,7 @@
                   :elapsed 0
                   :duration (max 0.001 duration)}))
 
-(defn jump-to!
-  "Places the camera at once, for an arrival from the editor."
-  [{:keys [^js target ^js spherical] :as controller} [x y z] to-distance]
+(defn jump-to! [{:keys [^js target ^js spherical] :as controller} [x y z] to-distance]
   (cancel-flight! controller)
   (.set target x y z)
   (set! (.-radius spherical) to-distance))
@@ -132,16 +122,14 @@
   (.updateMatrixWorld camera))
 
 (defn release-drag!
-  "Ends a drag, keeping its last movement as momentum unless the pointer
-  had paused before letting go."
+  "Keeps some momentum unless the pointer had paused."
   [{:keys [momentum]} paused?]
   (if paused?
     (reset! momentum {:azimuth 0 :polar 0 :dragging? false})
     (swap! momentum assoc :dragging? false)))
 
 (defn focus-point-under
-  "World point under a pointer position in device coordinates, on the
-  plane through the target facing the camera."
+  "On the plane through the target, facing the camera."
   [{:keys [^js camera ^js target]} pointer-x pointer-y]
   (let [^js raycaster (three/Raycaster.)
         ^js normal (.negate (.getWorldDirection camera (three/Vector3.)))

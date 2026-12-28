@@ -4,9 +4,7 @@
             [codecloud.agents.tools :as tools]
             [codecloud.presentation.page :as page]))
 
-(def ^:private minute
-  "A minute in milliseconds."
-  60000)
+(def ^:private minute 60000)
 
 (def ^:private claude {:id "session-1" :name "Claude Code" :client "claude-code"})
 
@@ -29,7 +27,7 @@
     (is (= [[core 1 40] [util 4 5]] (mapv (juxt :path :start :end) (:reads agent-entry))))
     (is (= ["CC" 235] ((juxt :initials :hue) agent-entry)) "the first agent takes the first hue")
     (testing "a read past its lifetime is gone from the summary"
-      (is (= [util] (map :path (:reads (first (:agents (presence/summary read-twice (+ minute presence/read-lifetime 1)))))))))
+      (is (= [util] (map :path (:reads (first (:agents (presence/summary read-twice (+ minute presence/read-lifetime 1) nil))))))))
     (testing "a call reading no file only says what the agent is doing"
       (is (= [core util] (map :path (:reads (agent-of (presence/read-by read-twice claude {:doing "surveying the codebase"} (* 3 minute))
                                                      "session-1"))))))

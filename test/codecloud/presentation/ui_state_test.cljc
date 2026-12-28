@@ -1,13 +1,17 @@
 (ns codecloud.presentation.ui-state-test
   (:require [clojure.string]
             [clojure.test :refer [deftest is testing]]
+            [codecloud.model.snapshot-difference :as snapshot-difference]
             [codecloud.presentation.arranging :as arranging]
             [codecloud.presentation.display-settings :as display-settings]
             [codecloud.presentation.edit-session :as edit-session]
             [codecloud.presentation.editing-state :as editing-state]
+            [codecloud.presentation.event-runs :as event-runs]
             [codecloud.presentation.layer-coloring :as layer-coloring]
+            [codecloud.presentation.panes :as panes]
             [codecloud.presentation.search :as search]
             [codecloud.presentation.shown :as shown]
+            [codecloud.presentation.switches :as switches]
             [codecloud.presentation.ui-state :as ui-state]))
 
 (defn- snapshot-with-id [snapshot-id]
@@ -20,7 +24,7 @@
   [{:sha "c3" :subject "newest"} {:sha "c2" :subject "middle"} {:sha "c1" :subject "oldest"}])
 
 (defn- run-events [events]
-  (ui-state/handle-all ui-state/initial-state events))
+  (event-runs/handle-all ui-state/initial-state events))
 
 (defn- sent-types [effects]
   (keep (fn [[effect-kind message]] (when (= :send effect-kind) (:type message))) effects))
@@ -43,20 +47,46 @@
 (deftest snapshot-differences
   (let [working (assoc (snapshot-with-id :working-tree) :time 100)
         loaded (:state (run-events [[:host {:type :host/snapshot :snapshot working}]]))
-        grown (assoc-in working [:namespaces "app.db" :importance] 0.6)
-        difference {:base-time 100 :changed {"app.db" (get-in grown [:namespaces "app.db"])} :removed [] :parts {:time 200}}]
+        grown (-> working (assoc :time 200) (assoc-in [:namespaces "app.db" :importance] 0.6))
+        patch (fn [before after] [:host (assoc (snapshot-difference/difference before after) :type :host/snapshot-patch)])
+        asked-whole (fn [effects]
+                      (keep (fn [[effect-kind message]]
+                              (when (= :send effect-kind) (select-keys message [:type :snapshot-id :whole?])))
+                            effects))]
     (testing "a difference from the snapshot held shows the snapshot it makes"
-      (let [{:keys [state effects]} (ui-state/handle loaded [:host (assoc difference :type :host/snapshot-patch)])]
-        (is (= (assoc grown :time 200) (:working-snapshot state)))
+      (let [{:keys [state effects]} (ui-state/handle loaded (patch working grown))]
+        (is (= grown (:working-snapshot state)))
         (is (= 0.6 (get-in state [:snapshot :namespaces "app.db" :importance])))
         (is (some #{[:snapshot-shown :working-tree]} effects))
         (is (empty? (sent-types effects)))))
     (testing "a difference from another snapshot asks the host for the snapshot whole"
-      (let [{:keys [state effects]} (ui-state/handle loaded [:host (assoc difference :type :host/snapshot-patch :base-time 50)])]
+      (let [{:keys [state effects]} (ui-state/handle loaded (patch (assoc working :time 50) grown))]
         (is (= working (:working-snapshot state)))
-        (is (= [:view/select-snapshot] (sent-types effects)))
-        (is (= :working-tree (get-in (first (keep (fn [[effect-kind message]] (when (= :send effect-kind) message)) effects))
-                                     [:snapshot-id])))))))
+        (is (= [{:type :view/select-snapshot :snapshot-id :working-tree :whole? true}] (asked-whole effects)))))
+    (testing "what the editor said of a page's text goes when the text changes"
+      (let [page-id "app/Main.kt"
+            before (assoc-in working [:namespaces page-id] {:name page-id :definitions [] :files [{:path page-id :content-key "first"}]})
+            after (-> before (assoc :time 200) (assoc-in [:namespaces page-id :files 0 :content-key] "second"))
+            answered (assoc-in ui-state/initial-state [:editor-answers :file-symbols page-id]
+                               {:content-key "first" :value [{:name "main"}]})
+            definitions (fn [{:keys [state]}] (map :name (get-in state [:snapshot :namespaces page-id :definitions])))
+            shown (ui-state/handle answered [:host {:type :host/snapshot :snapshot before}])]
+        (is (= ["main"] (definitions shown)))
+        (is (= [] (definitions (ui-state/handle (:state shown) (patch before after)))))))
+    (let [[c1 c2 c3] (map #(assoc (snapshot-with-id %) :time 10) ["c1" "c2" "c3"])
+          at-c1 (:state (event-runs/handle-all loaded [[:select-snapshot "c1"] (patch working c1)]))]
+      (testing "a commit comes as a difference too"
+        (is (= c1 (:snapshot at-c1)))
+        (is (= working (:working-snapshot at-c1))))
+      (testing "one passed over doesn't show, and the next is still taken from it"
+        (let [passed-over (:state (event-runs/handle-all at-c1 [[:select-snapshot "c3"] (patch c1 c2)]))]
+          (is (= "c1" (get-in passed-over [:snapshot :id])))
+          (is (= c3 (:snapshot (:state (ui-state/handle passed-over (patch c2 c3))))))))
+      (testing "one that can't be rebuilt is asked for whole only while it is wanted"
+        (let [wanting (:state (ui-state/handle at-c1 [:select-snapshot "c3"]))]
+          (is (= [{:type :view/select-snapshot :snapshot-id "c3" :whole? true}]
+                 (asked-whole (:effects (ui-state/handle wanting (patch c2 c3))))))
+          (is (empty? (:effects (ui-state/handle wanting (patch c3 c2))))))))))
 
 (deftest history-stepping-and-playback
   (let [loaded (:state (run-events [[:host {:type :host/history :commits commits :available? true}]
@@ -66,8 +96,8 @@
         (is (= "c3" (:requested-snapshot-id state)))
         (is (= [:view/select-snapshot] (sent-types effects)))))
     (testing "stepping forward from the newest commit returns to the working tree at once"
-      (let [at-newest (:state (ui-state/handle-all loaded [[:select-snapshot "c3"]
-                                                           [:host {:type :host/snapshot :snapshot (snapshot-with-id "c3")}]]))
+      (let [at-newest (:state (event-runs/handle-all loaded [[:select-snapshot "c3"]
+                                                             [:host {:type :host/snapshot :snapshot (snapshot-with-id "c3")}]]))
             {:keys [state effects]} (ui-state/handle at-newest [:step-history 1])]
         (is (= :working-tree (get-in state [:snapshot :id])))
         (is (empty? (sent-types effects)))))
@@ -77,15 +107,37 @@
             _ (is (true? (:playing? started)))
             waiting (ui-state/handle started [:playback-tick])
             _ (is (= "c1" (get-in waiting [:state :requested-snapshot-id])) "ticks wait for the requested snapshot")
-            final-state (:state (ui-state/handle-all started
-                                                     [[:host {:type :host/snapshot :snapshot (snapshot-with-id "c1")}]
-                                                      [:playback-tick]
-                                                      [:host {:type :host/snapshot :snapshot (snapshot-with-id "c2")}]
-                                                      [:playback-tick]
-                                                      [:host {:type :host/snapshot :snapshot (snapshot-with-id "c3")}]
-                                                      [:playback-tick]]))]
+            final-state (:state (event-runs/handle-all started
+                                                       [[:host {:type :host/snapshot :snapshot (snapshot-with-id "c1")}]
+                                                        [:playback-tick]
+                                                        [:host {:type :host/snapshot :snapshot (snapshot-with-id "c2")}]
+                                                        [:playback-tick]
+                                                        [:host {:type :host/snapshot :snapshot (snapshot-with-id "c3")}]
+                                                        [:playback-tick]]))]
         (is (= :working-tree (get-in final-state [:snapshot :id])))
         (is (false? (:playing? final-state)))))))
+
+(deftest commits-asked-for-once-and-given-up-when-unread
+  (let [loaded (:state (run-events [[:host {:type :host/history :commits commits :available? true}]
+                                    [:host {:type :host/snapshot :snapshot (snapshot-with-id :working-tree)}]]))
+        selection (fn [effects]
+                    (some (fn [[_effect-kind message]]
+                            (when (= :view/select-snapshot (:type message)) (select-keys message [:snapshot-id :next-id])))
+                          effects))
+        {asked :state} (ui-state/handle loaded [:select-snapshot "c2"])]
+    (testing "a commit already asked for is not asked for again"
+      (is (empty? (:effects (ui-state/handle asked [:select-snapshot "c2"])))))
+    (testing "steps go on from the commit asked for, and name the one after it"
+      (is (= {:snapshot-id "c1"} (selection (:effects (ui-state/handle asked [:step-history -1])))))
+      (is (= {:snapshot-id "c3" :next-id "c2"} (selection (:effects (ui-state/handle loaded [:step-history -1])))))
+      (is (= {:snapshot-id "c1" :next-id "c2"} (selection (:effects (ui-state/handle loaded [:toggle-playback]))))))
+    (testing "one the host cannot read leaves what shows, and stops the playing"
+      (let [playing (:state (ui-state/handle loaded [:toggle-playback]))
+            {:keys [state]} (ui-state/handle playing [:host {:type :host/snapshot-unread :snapshot-id "c1"}])]
+        (is (= :working-tree (:requested-snapshot-id state)))
+        (is (false? (:playing? state)))
+        (is (= "c1" (:requested-snapshot-id (:state (ui-state/handle playing [:host {:type :host/snapshot-unread :snapshot-id "c3"}]))))
+            "unless another was asked for since")))))
 
 (deftest lifting-and-sources
   (let [loaded (:state (run-events [[:host {:type :host/snapshot :snapshot (snapshot-with-id :working-tree)}]]))
@@ -128,11 +180,11 @@
                                     [:host {:type :host/views :views {"core" {:include ["/src/app/core.clj"] :ignore []}}}]
                                     [:click-namespace "app.db"]]))
         {hidden :state hide-effects :effects} (ui-state/handle loaded [:hide-page "app.db"])]
-    (is (= #{"app.core"} (shown/visible-ids hidden)))
+    (is (= #{"app.core"} (:visible-ids hidden)))
     (is (nil? (:focused-id hidden)) "a lifted page that the filter hides is set down")
     (is (= [:view/save-preference] (sent-types hide-effects)))
-    (is (= #{"app.core"} (shown/visible-ids (:state (ui-state/handle loaded [:toggle-view "core"])))))
-    (is (= #{"app.core" "app.db"} (shown/visible-ids (:state (ui-state/handle hidden [:clear-filter])))))
+    (is (= #{"app.core"} (:visible-ids (:state (ui-state/handle loaded [:toggle-view "core"])))))
+    (is (= #{"app.core" "app.db"} (:visible-ids (:state (ui-state/handle hidden [:clear-filter])))))
     (testing "the current filter saves as a named view"
       (let [{:keys [effects]} (ui-state/handle hidden [:save-view "  without db "])
             [[_ message]] effects]
@@ -141,7 +193,7 @@
     (is (empty? (:effects (ui-state/handle hidden [:save-view "   "]))))
     (testing "arriving from the editor at a hidden namespace shows it again"
       (let [{:keys [state effects]} (ui-state/handle hidden [:host {:type :host/arrive :path "src/app/db.clj" :line 2}])]
-        (is (contains? (shown/visible-ids state) "app.db"))
+        (is (contains? (:visible-ids state) "app.db"))
         (is (some #(= :arrive (first %)) effects)))))
   (let [{:keys [state effects]} (run-events [[:toggle-display-mode]])]
     (is (= :names (:display-mode state)))
@@ -165,19 +217,19 @@
 
 (deftest searching
   (let [loaded (:state (run-events [[:host {:type :host/snapshot :snapshot (snapshot-with-id :working-tree)}]]))
-        {:keys [state effects]} (ui-state/handle-all loaded [[:open-search] [:search-query "db"] [:search-submit]])]
+        {:keys [state effects]} (event-runs/handle-all loaded [[:open-search] [:search-query "db"] [:search-submit]])]
     (is (= "app.db" (:focused-id state)))
     (is (some #{[:lift "app.db"]} effects))
     (is (false? (get-in state [:search :open?]))))
   (testing "the arrow keys choose among the results, most important first, and wrap around"
     (let [loaded (:state (run-events [[:host {:type :host/snapshot :snapshot (snapshot-with-id :working-tree)}]]))
-          searched (:state (ui-state/handle-all loaded [[:open-search] [:search-query "app"]]))]
+          searched (:state (event-runs/handle-all loaded [[:open-search] [:search-query "app"]]))]
       (is (= ["app.core" "app.db"] (search/search-results searched)))
-      (is (= "app.db" (:focused-id (:state (ui-state/handle-all searched [[:search-move 1] [:search-submit]])))))
-      (is (= "app.db" (:focused-id (:state (ui-state/handle-all searched [[:search-move -1] [:search-submit]])))))
-      (is (= "app.core" (:focused-id (:state (ui-state/handle-all searched [[:search-move 1] [:search-move 1]
-                                                                             [:search-submit]])))))
-      (is (= 0 (get-in (:state (ui-state/handle-all searched [[:search-move 1] [:search-query "ap"]]))
+      (is (= "app.db" (:focused-id (:state (event-runs/handle-all searched [[:search-move 1] [:search-submit]])))))
+      (is (= "app.db" (:focused-id (:state (event-runs/handle-all searched [[:search-move -1] [:search-submit]])))))
+      (is (= "app.core" (:focused-id (:state (event-runs/handle-all searched [[:search-move 1] [:search-move 1]
+                                                                               [:search-submit]])))))
+      (is (= 0 (get-in (:state (event-runs/handle-all searched [[:search-move 1] [:search-query "ap"]]))
                        [:search :selected]))
           "a new query starts at the top again")
       (is (= "app.db" (:focused-id (:state (ui-state/handle searched [:search-pick "app.db"]))))))))
@@ -204,9 +256,9 @@
       (testing "saving asks the host to save the file"
         (is (= [:view/save] (sent-types (:effects (ui-state/handle state [:save-file]))))))
       (testing "a buffer stays until the working tree catches up with its last edit"
-        (let [acknowledged (:state (ui-state/handle-all state [[:host {:type :host/edited :path db-path :revision 1
-                                                                      :content-key "k1" :dirty? true}]
-                                                               [:end-editing]]))
+        (let [acknowledged (:state (event-runs/handle-all state [[:host {:type :host/edited :path db-path :revision 1
+                                                                        :content-key "k1" :dirty? true}]
+                                                                 [:end-editing]]))
               caught-up (assoc-in (snapshot-with-id :working-tree) [:namespaces "app.db" :files 0 :content-key] "k1")]
           (is (contains? (:buffers acknowledged) db-path))
           (is (empty? (:buffers (:state (ui-state/handle acknowledged [:host {:type :host/snapshot :snapshot caught-up}])))))))
@@ -217,18 +269,18 @@
           (is (= 1 (:epoch (second (first (:effects (ui-state/handle rebased [:edit :type "x"])))))))))
       (testing "a change from elsewhere while no buffer is open still counts, so editing again builds on it"
         (let [caught-up (assoc-in (snapshot-with-id :working-tree) [:namespaces "app.db" :files 0 :content-key] "k1")
-              settled (:state (ui-state/handle-all state [[:host {:type :host/edited :path db-path :revision 1
-                                                                  :content-key "k1" :dirty? true}]
-                                                          [:end-editing]
-                                                          [:host {:type :host/snapshot :snapshot caught-up}]
-                                                          [:host {:type :host/sources
-                                                                  :entries [{:namespace-id "app.db" :source-key ["app.db" ["k1"]]
-                                                                             :files [{:path db-path :text "(ns app.db)\n(def x 10)\n"}]}]}]
-                                                          [:host {:type :host/document :path db-path :text "(ns app.db)\n(def x 2)\n"
-                                                                  :content-key "k3" :epoch 4 :dirty? false}]]))
-              resumed (ui-state/handle-all settled [[:begin-editing {:namespace-id "app.db" :path db-path :position [1 8]
-                                                                    :columns 1 :rows 2}]
-                                                    [:edit :type "5"]])]
+              settled (:state (event-runs/handle-all state [[:host {:type :host/edited :path db-path :revision 1
+                                                                    :content-key "k1" :dirty? true}]
+                                                            [:end-editing]
+                                                            [:host {:type :host/snapshot :snapshot caught-up}]
+                                                            [:host {:type :host/sources
+                                                                    :entries [{:namespace-id "app.db" :source-key ["app.db" ["k1"]]
+                                                                               :files [{:path db-path :text "(ns app.db)\n(def x 10)\n"}]}]}]
+                                                            [:host {:type :host/document :path db-path :text "(ns app.db)\n(def x 2)\n"
+                                                                    :content-key "k3" :epoch 4 :dirty? false}]]))
+              resumed (event-runs/handle-all settled [[:begin-editing {:namespace-id "app.db" :path db-path :position [1 8]
+                                                                      :columns 1 :rows 2}]
+                                                      [:edit :type "5"]])]
           (is (empty? (:buffers settled)))
           (is (= [4] (map :epoch (filter #(= :view/edit (:type %)) (map second (:effects resumed))))))))
       (testing "saving elsewhere clears the unsaved mark"
@@ -247,23 +299,26 @@
           {:keys [state]} (ui-state/handle historical [:begin-editing {:namespace-id "app.db" :path "src/app/db.clj"
                                                                        :position [0 0]}])]
       (is (nil? (:editing state)))
-      (is (seq (:notices state)))))
+      (is (= 1 (count (:notices state))))
+      (is (= state (:state (ui-state/handle state [:refuse-in-history]))) "a click more says nothing new")
+      (is (= state (:state (ui-state/handle historical [:open-find {:replace? false}])) (:state (ui-state/handle state [:open-find {:replace? false}])))
+          "find says the same, however often its keys are pressed")
+      (is (= [[:send {:type :view/open-location :path "src/app/db.clj" :line 3 :column 1 :snapshot-id "c1"}]]
+             (:effects (ui-state/handle historical [:dive {:path "src/app/db.clj" :line 3}])))
+          "the editor opens the file as it was")))
   (testing "a file in a language without an adapter is read-only"
     (let [snapshot {:id :working-tree
-                    :namespaces {"native/A.java" {:name "native/A.java" :kind :module :language :java
-                                                  :files [{:path "native/A.java" :language :java}]}}
+                    :namespaces {"native/A.kt" {:name "native/A.kt" :kind :module :language :kotlin
+                                                  :files [{:path "native/A.kt" :language :kotlin}]}}
                     :edges []}
           loaded (:state (run-events [[:host {:type :host/snapshot :snapshot snapshot}]]))
-          {:keys [state]} (ui-state/handle loaded [:begin-editing {:namespace-id "native/A.java" :path "native/A.java"
+          {:keys [state]} (ui-state/handle loaded [:begin-editing {:namespace-id "native/A.kt" :path "native/A.kt"
                                                                    :position [0 0]}])]
       (is (nil? (:editing state)))
       (is (seq (:notices state)))
-      (is (not (edit-session/editable? loaded (get-in snapshot [:namespaces "native/A.java"]) "native/A.java"))))))
+      (is (not (edit-session/editable? loaded (get-in snapshot [:namespaces "native/A.kt"]) "native/A.kt"))))))
 
-(defn- editing-db
-  "The state editing src/app/db.clj, holding `text`, with the caret at
-  `position`."
-  [text position]
+(defn- editing-db [text position]
   (let [loaded (:state (run-events [[:host {:type :host/snapshot :snapshot (snapshot-with-id :working-tree)}]
                                     [:host {:type :host/sources
                                             :entries [{:namespace-id "app.db" :source-key ["app.db" [nil]]
@@ -410,13 +465,6 @@
         (is (= [[:send {:type :view/save-preference :key :color-layers :value [:dependents]}]] effects))
         (is (not (layer-coloring/colored-by-default? state)))
         (is (= #{:dependents :length} (:active-layers (:state (ui-state/handle state [:toggle-color-layer :length])))))))
-    (testing "folder clouds take their folders' colors unless the viewer turns that off"
-      (is (true? (:tint-clouds? loaded)))
-      (let [{:keys [state effects]} (ui-state/handle loaded [:toggle-cloud-tint])]
-        (is (false? (:tint-clouds? state)))
-        (is (= [[:send {:type :view/save-preference :key :tint-clouds? :value false}]] effects)))
-      (is (false? (:tint-clouds? (:state (ui-state/handle loaded [:host {:type :host/init :tint-clouds? false}])))))
-      (is (true? (:tint-clouds? (:state (ui-state/handle loaded [:host {:type :host/init}]))))))
     (testing "with every layer off, every page is gray"
       (let [state (:state (ui-state/handle loaded [:set-color-layers []]))]
         (is (= #{} (:active-layers state)))
@@ -433,18 +481,13 @@
         (is (= :cloud/tests (:key (peek (:layer-registry state)))))
         (is (some? (get-in only-tests [:page-colors "app.db"])))
         (is (nil? (get-in only-tests [:page-colors "app.core"])))))
-    (testing "the totals open and close, and the choice is remembered"
-      (let [{:keys [state effects]} (ui-state/handle loaded [:toggle-totals])]
-        (is (true? (:totals-open? state)))
-        (is (= [:view/save-preference] (sent-types effects)))
-        (is (false? (:totals-open? (:state (ui-state/handle state [:toggle-totals])))))))
     (testing "spacing stays within its limits and steps by a ratio"
       (let [{:keys [least most]} arranging/spread-limits]
         (is (= most (:spread (:state (ui-state/handle loaded [:set-spread 99])))))
         (is (= least (:spread (:state (ui-state/handle loaded [:preview-spread 0])))))
         (is (< 1.2 (:spread (:state (ui-state/handle loaded [:step-spread 1]))) 1.3))))
     (testing "pages go back one at a time or all together"
-      (let [moved (:state (ui-state/handle-all loaded [[:move-page "app.db" [1 0 0]] [:move-page "app.core" [0 1 0]]]))]
+      (let [moved (:state (event-runs/handle-all loaded [[:move-page "app.db" [1 0 0]] [:move-page "app.core" [0 1 0]]]))]
         (is (= ["app.core"] (keys (:moved-pages (:state (ui-state/handle moved [:put-back "app.db"]))))))
         (is (= {} (:moved-pages (:state (ui-state/handle moved [:reset-page-positions])))))))
     (testing "remembered preferences arrive with init"
@@ -482,17 +525,17 @@
                                     (when (= :view/save-preference (:type message)) (select-keys message [:key :value])))
                                   effects))]
     (is (= :beside (:header-mode loaded)))
-    (is (= #{"src/board.cpp" "src/board.hpp"} (shown/visible-ids loaded)))
+    (is (= #{"src/board.cpp" "src/board.hpp"} (:visible-ids loaded)))
     (testing "hidden headers leave the cloud, and the choice is remembered"
       (let [{:keys [state effects]} (ui-state/handle loaded [:set-header-mode :hidden])]
-        (is (= #{"src/board.cpp"} (shown/visible-ids state)))
+        (is (= #{"src/board.cpp"} (:visible-ids state)))
         (is (some #{[:refit]} effects))
         (is (= [{:key :header-mode :value :hidden}] (saved-preferences effects)))
         (is (= #{"src/board.cpp" "src/board.hpp"}
-               (shown/visible-ids (:state (ui-state/handle state [:set-header-mode :alone])))))))
+               (:visible-ids (:state (ui-state/handle state [:set-header-mode :alone])))))))
     (testing "a remembered mode arrives with the host's first message"
       (is (= #{"src/board.cpp"}
-             (shown/visible-ids (:state (run-events [[:host {:type :host/init :header-mode :hidden}]
+             (:visible-ids (:state (run-events [[:host {:type :host/init :header-mode :hidden}]
                                                         [:host {:type :host/snapshot :snapshot snapshot}]]))))))
     (testing "choosing the mode in force changes nothing"
       (is (empty? (:effects (ui-state/handle loaded [:set-header-mode :beside])))))))
@@ -519,7 +562,7 @@
 (deftest hidden-pages-leave-weights-and-colors
   (let [loaded (:state (run-events [[:host {:type :host/snapshot :snapshot linked-snapshot}]]))
         {:keys [state effects]} (ui-state/handle loaded [:toggle-page "app.core"])]
-    (is (= #{"app.db" "tools.build"} (shown/visible-ids state)))
+    (is (= #{"app.db" "tools.build"} (:visible-ids state)))
     (is (= [:view/save-preference] (sent-types effects)))
     (is (not-any? #{[:refit]} effects) "a single page leaves the camera where it is")
     (testing "the shown pages are measured among themselves"
@@ -534,9 +577,9 @@
             "folder hues spread again over the folders still shown")))
     (testing "the page comes back"
       (is (= #{"app.core" "app.db" "tools.build"}
-             (shown/visible-ids (:state (ui-state/handle state [:toggle-page "app.core"]))))))
+             (:visible-ids (:state (ui-state/handle state [:toggle-page "app.core"]))))))
     (testing "a folder and its pages turn off together"
-      (is (= #{"tools.build"} (shown/visible-ids (:state (ui-state/handle loaded [:toggle-folder "src/app"]))))))))
+      (is (= #{"tools.build"} (:visible-ids (:state (ui-state/handle loaded [:toggle-folder "src/app"]))))))))
 
 (deftest colors-can-be-chosen
   (let [loaded (:state (run-events [[:host {:type :host/snapshot :snapshot linked-snapshot}]]))
@@ -564,9 +607,7 @@
 (defn- sent-messages [effects]
   (keep (fn [[effect-kind message]] (when (= :send effect-kind) (dissoc message :protocol/version))) effects))
 
-(defn- editing-file
-  "The state editing `text` as the file of app.db, the caret at `position`."
-  [text position]
+(defn- editing-file [text position]
   (let [loaded (:state (run-events [[:host {:type :host/snapshot :snapshot (snapshot-with-id :working-tree)}]
                                     [:host {:type :host/sources :snapshot-id :working-tree
                                             :entries [{:namespace-id "app.db" :source-key ["app.db" [nil]]
@@ -588,15 +629,39 @@
     (testing "a click on another page still stops editing"
       (is (nil? (:editing (:state (ui-state/handle lifted [:click-namespace "app.core"]))))))))
 
-(deftest the-inspector-minimizes
-  (let [{:keys [state effects]} (ui-state/handle ui-state/initial-state [:toggle-inspector])]
-    (is (true? (:inspector-minimized? state)))
-    (is (= [{:type :view/save-preference :key :inspector-minimized? :value true}] (sent-messages effects)))
-    (is (false? (:inspector-minimized? (:state (ui-state/handle state [:toggle-inspector]))))))
-  (testing "the choice comes back with the host's first message"
-    (is (true? (:inspector-minimized? (:state (ui-state/handle ui-state/initial-state
-                                                                 [:host {:type :host/init :inspector-minimized? true}])))))
-    (is (false? (:inspector-minimized? (:state (ui-state/handle ui-state/initial-state [:host {:type :host/init}])))))))
+(deftest each-side-keeps-its-own-dock
+  (let [handled (fn [state & events] (:state (event-runs/handle-all state events)))
+        flipped (handled ui-state/initial-state [:resize-dock 420] [:toggle :ui-flipped?])
+        {left :state left-effects :effects} (ui-state/handle flipped [:resize-dock 500])]
+    (is (= panes/dock-defaults (panes/shown-dock flipped)) "a side never changed opens at its default")
+    (is (= [{:type :view/save-preference :key :left-dock :value (:left-dock left)}] (sent-messages left-effects)))
+    (is (= 500 (:width (panes/shown-dock left))))
+    (is (= 420 (:width (panes/shown-dock (handled left [:toggle :ui-flipped?])))) "and going back finds the right as it was")
+    (is (= 500 (:width (panes/shown-dock (handled left [:toggle :ui-flipped?] [:toggle :ui-flipped?])))))
+    (testing "a pane minimized on one side is whole on the other, and opens whole"
+      (let [minimized (handled flipped [:toggle-views-panel] [:toggle-pane-minimized :views])
+            {:keys [state effects]} (ui-state/handle (handled minimized [:toggle-views-panel]) [:toggle-views-panel])]
+        (is (= [#{} #{:views}] (map (comp :minimized minimized) [:dock :left-dock])))
+        (is (= #{} (:minimized (:left-dock state))))
+        (is (= [:left-dock] (map :key (sent-messages effects))))))
+    (testing "both come back with the host's first message"
+      (let [message {:type :host/init :ui-flipped? true :dock {:width 420} :left-dock {:width 500}}
+            started (handled ui-state/initial-state [:host message])]
+        (is (= [420 500] (map (comp :width started) [:dock :left-dock])))
+        (is (= 500 (:width (panes/shown-dock started))))))))
+
+(deftest every-switch-flips-and-is-remembered
+  (doseq [[switch start] switches/starting
+          :let [flipped (not start)
+                {:keys [state effects]} (ui-state/handle ui-state/initial-state [:toggle switch])
+                told (fn [preferences]
+                       (get (:state (ui-state/handle state [:host (merge {:type :host/init} preferences)])) switch))]]
+    (testing switch
+      (is (= flipped (get state switch)))
+      (is (= [{:type :view/save-preference :key switch :value flipped}] (sent-messages effects)))
+      (is (= start (get (:state (ui-state/handle state [:toggle switch])) switch)))
+      (is (= flipped (told {switch flipped})) "the host's remembered choice holds when a cloud opens")
+      (is (= start (told {})) "and without one it starts as usual"))))
 
 (deftest environments-are-chosen-and-remembered
   (let [greenhouse {:id "Greenhouse" :name "Greenhouse" :backdrop :room :light :day :folders :discs :space {:layout :room}}
@@ -649,20 +714,7 @@
     (is (= [{:type :view/agents-wavescope-bands :bands :all}] (sent-messages effects))
         "and the host keeps it as a setting")))
 
-(deftest the-bars-along-the-edges-hide-when-asked
-  (let [{:keys [state effects]} (ui-state/handle ui-state/initial-state [:toggle-auto-hide-bars])]
-    (is (false? (:auto-hide-bars? ui-state/initial-state)))
-    (is (true? (:auto-hide-bars? state)))
-    (is (= [{:type :view/save-preference :key :auto-hide-bars? :value true}] (sent-messages effects))
-        "the choice is remembered for every cloud")
-    (is (false? (:auto-hide-bars? (:state (ui-state/handle state [:toggle-auto-hide-bars]))))))
-  (is (true? (:auto-hide-bars? (:state (ui-state/handle ui-state/initial-state
-                                                        [:host {:type :host/init :settings {} :auto-hide-bars? true}]))))
-      "the host's remembered choice holds when a cloud opens"))
-
-(defn- presence-message
-  "A :host/presence message with Claude Code at `place` and its pins."
-  [place pins]
+(defn- presence-message [place pins]
   {:type :host/presence
    :agents [{:id "session-1" :name "Claude Code" :initials "CC" :hue 235 :present? true :place place
              :doing "reading" :reads [] :changes []}]
@@ -722,7 +774,7 @@
             changed (fn [& times]
                       (assoc-in (presence-message {:path "src/app/db.clj" :line 1} []) [:agents 0 :changes]
                                 (vec (for [at times] {:path "src/app/db.clj" :start 1 :end 1 :added 1 :removed 1 :at at}))))
-            noticed (:state (ui-state/handle-all editing [[:host (changed 2000)] [:host (changed 2000 3000)]]))]
+            noticed (:state (event-runs/handle-all editing [[:host (changed 2000)] [:host (changed 2000 3000)]]))]
         (is (= ["Claude Code changed src/app/db.clj, which is open here."] (:notices noticed)))))
     (testing "a place no page holds goes nowhere"
       (is (empty? (:effects (ui-state/handle shown [:show-place {:path "notes.txt" :line 1}])))))))
@@ -768,10 +820,10 @@
 
 (deftest the-arrange-pane-resets-to-default
   (let [loaded (:state (run-events [[:host {:type :host/snapshot :snapshot (snapshot-with-id :working-tree)}]]))
-        arranged (:state (ui-state/handle-all loaded [[:set-arrangement :lines]
-                                                      [:set-spread 2.0]
-                                                      [:toggle-color-layer :folder]
-                                                      [:move-page "app.db" [1 2 3]]]))
+        arranged (:state (event-runs/handle-all loaded [[:set-arrangement :lines]
+                                                        [:set-spread 2.0]
+                                                        [:toggle-color-layer :folder]
+                                                        [:move-page "app.db" [1 2 3]]]))
         {reset :state effects :effects} (ui-state/handle arranged [:reset-arrangement])
         remembered (keep (fn [[effect-kind message]] (when (= :send effect-kind) [(:key message) (:value message)])) effects)]
     (is (not (arranging/arranged-by-default? arranged)))
@@ -829,12 +881,12 @@
    :edges []})
 
 (def ^:private normalize-place
-  {:namespace-id "orchard.util" :path "src/orchard/util.clj" :name "normalize" :line 7 :end-line 9})
+  {:snapshot-id :working-tree :namespace-id "orchard.util" :path "src/orchard/util.clj" :name "normalize" :line 7 :end-line 9})
 
 (deftest jumps-walk-back-and-forward-in-the-cloud
   (let [loaded (:state (run-events [[:host {:type :host/snapshot :snapshot trail-snapshot}]]))
         view {:local [1.5 -2] :distance 30}
-        left {:namespace-id "orchard.core" :path "src/orchard/core.clj" :line 7 :view view :name "plant"}
+        left {:snapshot-id :working-tree :namespace-id "orchard.core" :path "src/orchard/core.clj" :line 7 :view view :name "plant"}
         jumped (:state (ui-state/handle loaded [:jump-to-name {:namespace-id "orchard.core" :name "util/normalize" :x 40 :y 50
                                                                :from {:path "src/orchard/core.clj" :line 7 :view view}}]))
         {back :state back-effects :effects} (ui-state/handle jumped [:go-back])]
@@ -854,13 +906,13 @@
             chosen (:state (ui-state/handle offered [:jump-to-choice {:namespace-id "board.cpp" :path "board.cpp"
                                                                       :name "Board::read" :line 12}]))]
         (is (= :definitions (get-in offered [:menu :kind])))
-        (is (= [[{:namespace-id "main.cpp" :path "main.cpp" :line 4 :name nil} 12]]
+        (is (= [[{:snapshot-id :working-tree :namespace-id "main.cpp" :path "main.cpp" :line 4 :name nil} 12]]
                (map (juxt :from (comp :line :to)) (get-in chosen [:jump-trail :jumps]))))))
     (testing "a step back to a page the filter hides shows it again"
       (let [hidden (:state (ui-state/handle jumped [:toggle-page "orchard.core"]))
             {revealed :state revealed-effects :effects} (ui-state/handle hidden [:go-back])]
-        (is (not (contains? (shown/visible-ids hidden) "orchard.core")))
-        (is (contains? (shown/visible-ids revealed) "orchard.core"))
+        (is (not (contains? (:visible-ids hidden) "orchard.core")))
+        (is (contains? (:visible-ids revealed) "orchard.core"))
         (is (some #{[:return-to left]} revealed-effects))))
     (testing "a step to a page gone from the cloud says so"
       (let [gone (assoc-in jumped [:jump-trail :jumps 0 :from] (assoc left :namespace-id "orchard.gone" :path "src/orchard/gone.clj"))
@@ -868,6 +920,87 @@
         (is (= ["gone.clj is no longer in the cloud."] (:notices stepped)))
         (is (not-any? #(= :return-to (first %)) stepped-effects))
         (is (= 0 (get-in stepped [:jump-trail :at])))))))
+
+(def ^:private earlier-snapshot
+  "As trail-snapshot was at c2. Since then normalize moved up its page,
+  plant moved to core, and prune went."
+  (-> trail-snapshot
+      (assoc :id "c2")
+      (assoc-in [:namespaces "orchard.util" :definitions]
+                [{:name "normalize" :line 20 :end-line 22} {:name "plant" :line 30 :end-line 31} {:name "prune" :line 40 :end-line 41}])
+      (assoc-in [:namespaces "orchard.core" :definitions] [])))
+
+(defn- in-history []
+  (:state (run-events [[:host {:type :host/history :commits commits :available? true}]
+                       [:host {:type :host/snapshot :snapshot trail-snapshot}]
+                       [:select-snapshot "c2"]
+                       [:host {:type :host/snapshot :snapshot earlier-snapshot}]])))
+
+(defn- jump-from-core [state written-name]
+  (ui-state/handle state [:jump-to-name {:namespace-id "orchard.core" :name written-name :x 40 :y 50 :language-id "clojure"
+                                         :from {:path "src/orchard/core.clj" :line 3 :view {:local [0 0] :distance 30}}}]))
+
+(deftest names-in-an-earlier-commit-lead-to-the-code-now
+  (let [viewing (in-history)
+        {jumped :state jump-effects :effects} (jump-from-core viewing "util/normalize")
+        left {:snapshot-id "c2" :namespace-id "orchard.core" :path "src/orchard/core.clj" :line 3
+              :view {:local [0 0] :distance 30} :name nil}]
+    (testing "a name goes to its definition where it stands now, without asking the editor"
+      (is (= :working-tree (get-in jumped [:snapshot :id])))
+      (is (some #{[:fly-to-line normalize-place]} jump-effects))
+      (is (not-any? #{:view/ask} (sent-types jump-effects))))
+    (testing "a step back returns to the commit, once it is read"
+      (let [{waiting :state wait-effects :effects} (ui-state/handle jumped [:go-back])
+            {back :state back-effects :effects} (ui-state/handle waiting [:host {:type :host/snapshot :snapshot earlier-snapshot}])]
+        (is (= [{:from left :to normalize-place}] (get-in jumped [:jump-trail :jumps])))
+        (is (= [:view/select-snapshot] (sent-types wait-effects)))
+        (is (not-any? #(= :return-to (first %)) wait-effects))
+        (is (= "c2" (get-in back [:snapshot :id])))
+        (is (some #{[:return-to left]} back-effects))
+        (is (nil? (:awaited-place back)))
+        (testing "and a step forward to the code now"
+          (let [{forward :state forward-effects :effects} (ui-state/handle back [:go-forward])]
+            (is (= :working-tree (get-in forward [:snapshot :id])))
+            (is (some #{[:return-to normalize-place]} forward-effects))))))
+    (testing "choosing another commit meanwhile gives the step up"
+      (let [elsewhere (:state (event-runs/handle-all jumped [[:go-back] [:select-snapshot "c1"]]))
+            {:keys [effects]} (ui-state/handle elsewhere [:host {:type :host/snapshot :snapshot (assoc earlier-snapshot :id "c1")}])]
+        (is (not-any? #(= :return-to (first %)) effects))))
+    (testing "so does a commit that cannot be read, however often the code changes after"
+      (let [unread (:state (event-runs/handle-all jumped [[:go-back] [:host {:type :host/snapshot-unread :snapshot-id "c2"}]]))
+            {:keys [effects]} (ui-state/handle unread [:host {:type :host/snapshot :snapshot trail-snapshot}])]
+        (is (not-any? #(= :return-to (first %)) effects))))
+    (testing "a definition that left its page is offered where it may be now"
+      (let [{:keys [state]} (jump-from-core viewing "util/plant")]
+        (is (= "c2" (get-in state [:snapshot :id])))
+        (is (= [["orchard.core" 6 :working-tree]]
+               (map (juxt :namespace-id :line :snapshot-id) (get-in state [:menu :choices]))))))
+    (testing "one gone from the code is shown where it was, and said to be gone"
+      (let [{:keys [state effects]} (jump-from-core viewing "util/prune")]
+        (is (= "c2" (get-in state [:snapshot :id])))
+        (is (= ["No page shown defines util/prune now. This is where it was."] (:notices state)))
+        (is (= ["orchard.util" 40]
+               (some (fn [[effect-kind location]]
+                       (when (= :fly-to-line effect-kind) ((juxt :namespace-id :line) location)))
+                     effects)))))
+    (testing "a name that meant nothing there is only guessed at where the language allows it"
+      (let [{:keys [state]} (jump-from-core viewing "normalize")]
+        (is (nil? (:menu state)) "in Clojure a bare name is a local or a library's")
+        (is (= ["No page shown defines normalize."] (:notices state))))
+      (let [{:keys [state]} (ui-state/handle viewing [:jump-to-name {:namespace-id "main.cpp" :name "read" :x 40 :y 50
+                                                                     :from {:path "main.cpp" :line 4}}])]
+        (is (= [["board.cpp" 7 :working-tree] ["board.cpp" 12 :working-tree]]
+               (map (juxt :namespace-id :line :snapshot-id) (get-in state [:menu :choices]))))))
+    (testing "a name for a whole page goes to its file where that stands now"
+      (let [importing {"app" {:name "app" :language :python :files [{:path "app.py"}] :definitions [] :imported-names {"tools" {:page "tools"}}}}
+            with-pages (fn [snapshot tools-path]
+                         (update snapshot :namespaces merge importing {"tools" {:name "tools" :language :python :files [{:path tools-path}]}}))
+            {:keys [effects]} (-> viewing
+                                  (update :visible-snapshot with-pages "tools.py")
+                                  (update :working-snapshot with-pages "lib/tools.py")
+                                  (ui-state/handle [:jump-to-name {:namespace-id "app" :name "tools" :from {:path "app.py" :line 1}}]))]
+        (is (some #{[:fly-to-line {:snapshot-id :working-tree :namespace-id "tools" :path "lib/tools.py" :name "tools.py" :line 1}]}
+                  effects))))))
 
 (deftest views-pane-go-tos-join-the-trail
   (let [loaded (:state (run-events [[:host {:type :host/snapshot :snapshot trail-snapshot}]]))
@@ -880,7 +1013,8 @@
       (is (= [:note-departure util-place] (first gone-effects)))
       (is (some #{[:fly-to "orchard.util"]} gone-effects)))
     (testing "the view noted and the file join the trail"
-      (is (= [{:from {:camera view :label "Earlier view" :description "the earlier view"} :to util-place}]
+      (is (= [{:from {:snapshot-id :working-tree :camera view :label "Earlier view" :description "the earlier view"}
+               :to (assoc util-place :snapshot-id :working-tree)}]
              (get-in joined [:jump-trail :jumps]))))
     (testing "a step back flies to the view the go-to left"
       (is (some #{[:fly-to-view view]} back-effects))
@@ -892,7 +1026,7 @@
     (testing "a view left on a page is named for its file and returned to on that page"
       (let [on-page {:namespace-id "orchard.core" :view {:local [0 0] :distance 30}}
             from-page (:state (ui-state/handle loaded [:departed {:from on-page :to util-place}]))
-            left (assoc on-page :label "core.clj" :description "core.clj")]
+            left (assoc on-page :snapshot-id :working-tree :label "core.clj" :description "core.clj")]
         (is (= left (get-in from-page [:jump-trail :jumps 0 :from])))
         (is (some #{[:return-to left]} (:effects (ui-state/handle from-page [:go-back]))))))
     (testing "a folder gone to joins the trail and frames again going forward"
@@ -922,6 +1056,106 @@
       (is (== 1.5 (get-in in-cell [:preview :stack 0 :zoom])))
       (is (== 1 (get-in held [:preview :stack 0 :zoom]))))))
 
+(def ^:private maze-snapshot
+  "One page imports a definition, and uses a method that can only be found by name."
+  {:id :working-tree
+   :namespaces {"play.py" {:name "play.py" :importance 1.0 :language :python :files [{:path "play.py" :language :python}]
+                           :imported-names {"Level" {:page "level.py" :name "Level"}} :imported-pages []
+                           :definitions [{:name "start" :line 4 :end-line 9}]}
+                "level.py" {:name "level.py" :importance 0.5 :language :python :files [{:path "level.py" :language :python}]
+                            :definitions [{:name "Level" :line 3 :end-line 20} {:name "Level.draw" :line 6 :end-line 9}]}
+                "attic.py" {:name "attic.py" :importance 0.1 :language :python :files [{:path "attic.py" :language :python}]
+                            :definitions [{:name "sweep" :line 2 :end-line 3}]}}
+   :edges [{:from "play.py" :to "level.py" :kind :import :uses {"Level" 1}}]})
+
+(defn- on-name
+  "Zero-based line 5 of play.py."
+  [written]
+  {:namespace-id "play.py" :name written :path "play.py" :line 5 :column 8 :language-id :python :x 40 :y 50
+   :from {:path "play.py" :line 6}})
+
+(defn- asked-intents [effects]
+  (keep (fn [[_send message]] (when (= :view/ask (:type message)) (:intent message))) effects))
+
+(defn- maze-state [host-intents]
+  (assoc (:state (run-events [[:host {:type :host/snapshot :snapshot maze-snapshot}]])) :host-intents host-intents))
+
+(defn- answered
+  "As if the host answered the latest question with `value`."
+  [state value]
+  (ui-state/handle state [:host {:type :host/answer :id (dec (:next-question-id state)) :value value}]))
+
+(deftest jumps-go-by-import-then-the-editor-then-the-name
+  (let [with-editor (maze-state #{:definition :hover :references})
+        jump (fn [state written] (ui-state/handle state [:jump-to-name (on-name written)]))
+        flown-to (fn [effects] (some (fn [[effect-kind place]] (when (= :fly-to-line effect-kind) ((juxt :namespace-id :line) place))) effects))]
+    (testing "an imported name is answered at once, with nothing asked"
+      (let [{:keys [effects]} (jump with-editor "Level")]
+        (is (= ["level.py" 3] (flown-to effects)))
+        (is (empty? (asked-intents effects)))))
+    (testing "a name the imports leave open is the editor's to answer, soon"
+      (let [{:keys [state effects]} (jump with-editor "level.draw")
+            question (some (fn [[_send message]] (when (= :view/ask (:type message)) message)) effects)]
+        (is (= {:path "play.py" :line 5 :column 8} (select-keys (:arguments question) [:path :line :column])))
+        (is (pos? (get-in question [:arguments :most-milliseconds])))
+        (is (nil? (flown-to effects)))
+        (testing "and its answer decides"
+          (is (= ["play.py" 5] (flown-to (:effects (answered state {:path "play.py" :line 4 :column 2}))))))
+        (testing "a place outside the cloud opens in the editor, a jar's by its address"
+          (is (some #{[:send {:type :view/open-location :path "/lib/core.clj" :uri "jar:lib" :line 8 :column 3}]}
+                    (:effects (answered state {:path "/lib/core.clj" :uri "jar:lib" :line 7 :column 2})))))
+        (testing "with no answer the name is matched alone"
+          (is (= ["level.py" 6] (flown-to (:effects (answered state nil))))))))
+    (testing "without an editor the name is matched at once"
+      (is (= ["level.py" 6] (flown-to (:effects (jump (maze-state #{}) "level.draw"))))))
+    (testing "a page never imported is only offered, since the name may be another thing"
+      (let [{:keys [state effects]} (jump (maze-state #{}) "sweep")]
+        (is (nil? (flown-to effects)))
+        (is (= ["attic.py"] (map :namespace-id (get-in state [:menu :choices]))))))
+    (testing "an earlier commit is never asked about, since the files have moved on"
+      (let [{:keys [effects]} (jump (assoc-in with-editor [:snapshot :id] "c1") "level.draw")]
+        (is (= ["level.py" 6] (flown-to effects)))
+        (is (empty? (asked-intents effects)))))))
+
+(deftest uses-come-from-the-editor-for-every-language
+  (let [with-editor (maze-state #{:definition :hover :references})
+        {:keys [state effects]} (ui-state/handle with-editor [:list-references (on-name "Level")])]
+    (is (= [:references] (asked-intents effects)))
+    (testing "the places it gives are offered in a menu"
+      (is (= [["play.py" 6] ["level.py" 3]]
+             (map (juxt :path :line) (get-in (:state (answered state [{:path "play.py" :line 5} {:path "level.py" :line 2}]))
+                                             [:menu :choices])))))
+    (testing "when it knows none, the name's definition is shown instead"
+      (is (some #(= :fly-to-line (first %)) (:effects (answered state [])))))))
+
+(deftest a-held-name-previews-what-a-jump-would-reach
+  (let [with-editor (maze-state #{:definition :hover :references})
+        hold (fn [state written] (ui-state/handle state [:preview-name (on-name written)]))
+        previewed (fn [{:keys [state]}] (get-in state [:preview :stack 0 :choice :name]))]
+    (testing "an imported name previews at once"
+      (is (= "Level" (previewed (hold with-editor "Level")))))
+    (testing "an open name waits for the editor"
+      (let [{:keys [state effects]} (hold with-editor "level.draw")]
+        (is (= [:definition] (asked-intents effects)))
+        (is (nil? (previewed {:state state})))
+        (testing "and previews the definition it gives"
+          (is (= "Level.draw" (previewed (answered state {:path "level.py" :line 5 :column 8})))))
+        (testing "is matched by name when it gives none"
+          (is (= "Level.draw" (previewed (answered state nil)))))
+        (testing "shows the editor's hover for a name only a page never imported defines"
+          (is (= [:hover] (asked-intents (:effects (answered (:state (hold with-editor "sweep")) nil))))))
+        (testing "shows the editor's hover for a place that is no definition of the cloud"
+          (let [local (answered state {:path "play.py" :line 4 :column 4})]
+            (is (= [:hover] (asked-intents (:effects local))))
+            (is (nil? (previewed local)))
+            (is (= "<p>a local</p>" (get-in (:state (answered (:state local) {:html "<p>a local</p>"})) [:editor-hover :html])))))
+        (testing "and drops an answer that comes once the pointer has left"
+          (is (nil? (previewed (answered (:state (ui-state/handle state [:end-preview])) {:path "level.py" :line 5 :column 8})))))))
+    (testing "with previews off, only names defined nowhere in the cloud are asked about"
+      (let [off (:state (ui-state/handle with-editor [:toggle-definition-preview]))]
+        (is (empty? (asked-intents (:effects (hold off "Level")))))
+        (is (= [:hover] (asked-intents (:effects (hold off "width")))))))))
+
 (def ^:private seed-file "(ns app.db)\n(def seed 2)\n(Seed seed)")
 (def ^:private seed-file-lines ["(ns app.db)" "(def seed 2)" "(Seed seed)"])
 
@@ -929,14 +1163,13 @@
   (get-in state [:buffers "src/app/db.clj"]))
 
 (defn- selection-of
-  "Where the selection of the file being edited begins and ends."
+  "[start end]."
   [state]
   (let [{:keys [anchor caret]} (edited-buffer state)]
     [anchor caret]))
 
 (defn- with-buffer
-  "`state` with `change` and its arguments made to the buffer being
-  edited."
+  "Applies `change` to the edited buffer."
   [state change & arguments]
   (apply update-in state [:buffers "src/app/db.clj"] change arguments))
 
@@ -953,18 +1186,18 @@
       (is (empty? (sent-messages opening-effects)) "selecting a match changes nothing in the file"))
     (testing "steps reach the next and previous matches, going round at either end"
       (is (= [[2 1] [2 5]] (selection-of (:state (ui-state/handle opened [:find-step :next])))))
-      (is (= [[2 6] [2 10]] (selection-of (:state (ui-state/handle-all opened [[:find-step :next] [:find-step :next]])))))
-      (is (= [[1 5] [1 9]] (selection-of (:state (ui-state/handle-all opened (repeat 3 [:find-step :next]))))))
+      (is (= [[2 6] [2 10]] (selection-of (:state (event-runs/handle-all opened [[:find-step :next] [:find-step :next]])))))
+      (is (= [[1 5] [1 9]] (selection-of (:state (event-runs/handle-all opened (repeat 3 [:find-step :next]))))))
       (is (= [[2 6] [2 10]] (selection-of (:state (ui-state/handle opened [:find-step :previous]))))))
     (testing "as the query grows letter by letter, the selection stays where it began"
-      (is (= [[1 5] [1 7]] (selection-of (:state (ui-state/handle-all opened [[:set-find-query "s"] [:set-find-query "se"]])))))
+      (is (= [[1 5] [1 7]] (selection-of (:state (event-runs/handle-all opened [[:set-find-query "s"] [:set-find-query "se"]])))))
       (is (= [[2 6] [2 10]] (selection-of (:state (ui-state/handle (with-buffer opened editing-state/place [2 3] false)
                                                                    [:set-find-query "seed"]))))
           "from the caret, the first match after it"))
     (testing "the switches change what matches"
       (let [cased (:state (ui-state/handle opened [:toggle-find-option :case?]))]
         (is (true? (get-in cased [:find :case?])))
-        (is (= [[2 1] [2 5]] (selection-of (:state (ui-state/handle-all opened [[:toggle-find-option :case?] [:set-find-query "Seed"]])))))
+        (is (= [[2 1] [2 5]] (selection-of (:state (event-runs/handle-all opened [[:toggle-find-option :case?] [:set-find-query "Seed"]])))))
         (is (= (:find opened) (:find (:state (ui-state/handle opened [:toggle-find-option :open?]))))
             "only the three switches flip")))
     (testing "a selection on one line seeds the find, and a word starting with a capital seeds as written"
@@ -979,21 +1212,21 @@
                                                      [:open-find {}]))
                             [:find :query]))))
     (testing "a find already open keeps its query while one of its matches is selected"
-      (let [pattern (:state (ui-state/handle-all opened [[:toggle-find-option :regex?] [:set-find-query "s\\w+d"]]))]
+      (let [pattern (:state (event-runs/handle-all opened [[:toggle-find-option :regex?] [:set-find-query "s\\w+d"]]))]
         (is (= [[1 5] [1 9]] (selection-of pattern)))
         (is (= "s\\w+d" (get-in (:state (ui-state/handle pattern [:open-find {:replace? false}])) [:find :query])))))
     (testing "with regular expressions on, a seed matches only itself"
-      (let [closed (-> (:state (ui-state/handle-all opened [[:toggle-find-option :regex?] [:close-find]]))
+      (let [closed (-> (:state (event-runs/handle-all opened [[:toggle-find-option :regex?] [:close-find]]))
                        (with-buffer editing-state/select-range [1 0] [1 4]))]
         (is (= "\\(def" (get-in (:state (ui-state/handle closed [:open-find {}])) [:find :query])))))
     (testing "replace opens with its row, the keyboard going to the replace field once there is a query"
       (let [{:keys [state effects]} (ui-state/handle editing [:open-find {:replace? true}])]
         (is (true? (get-in state [:find :replace?])))
         (is (some #{[:focus-find :replacement]} effects)))
-      (is (true? (get-in (:state (ui-state/handle-all editing [[:open-find {:replace? true}] [:open-find {:replace? false}]]))
+      (is (true? (get-in (:state (event-runs/handle-all editing [[:open-find {:replace? true}] [:open-find {:replace? false}]]))
                          [:find :replace?]))
           "Ctrl+F keeps the row of a find already open")
-      (is (false? (get-in (:state (ui-state/handle-all editing [[:open-find {:replace? true}] [:close-find] [:open-find {:replace? false}]]))
+      (is (false? (get-in (:state (event-runs/handle-all editing [[:open-find {:replace? true}] [:close-find] [:open-find {:replace? false}]]))
                           [:find :replace?]))
           "and opens without it")
       (let [{:keys [state effects]} (ui-state/handle opened [:toggle-find-replace])]
@@ -1036,18 +1269,6 @@
                                            [:open-find {:replace? false}])]
       (is (false? (get-in state [:find :open?])))
       (is (= "Click into a page's code to find in its file." (peek (:notices state)))))))
-
-(deftest the-inspector-hides-entirely-when-asked
-  (let [{:keys [state effects]} (ui-state/handle ui-state/initial-state [:toggle-inspector-hidden])]
-    (is (false? (:inspector-hidden? ui-state/initial-state)))
-    (is (true? (:inspector-hidden? state)))
-    (is (= [{:type :view/save-preference :key :inspector-hidden? :value true}] (sent-messages effects))
-        "the choice is remembered for every cloud")
-    (is (empty? (:notices state)) "hiding it leaves nothing on the screen")
-    (is (false? (:inspector-hidden? (:state (ui-state/handle state [:toggle-inspector-hidden]))))))
-  (is (true? (:inspector-hidden? (:state (ui-state/handle ui-state/initial-state
-                                                          [:host {:type :host/init :settings {} :inspector-hidden? true}]))))
-      "the host's remembered choice holds when a cloud opens"))
 
 (deftest no-two-features-handle-one-event-or-message
   (doseq [handler-maps [ui-state/feature-handlers ui-state/feature-message-handlers]

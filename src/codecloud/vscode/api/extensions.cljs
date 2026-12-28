@@ -1,19 +1,15 @@
 (ns codecloud.vscode.api.extensions
-  "The installed extensions: what their manifests contribute, such as
-  commands, languages, color themes, and files for previews, whether one
-  runs, and Calva's API."
+  "What the installed extensions contribute, and Calva's API."
   (:require [codecloud.vscode.api :as api]
             ["path" :as path]))
 
 (def ^:private calva-id "betterthantomorrow.calva")
 
-(defn- installed
-  "Every installed extension."
-  []
+(defn- installed []
   (array-seq (or (some-> api/vscode .-extensions .-all) #js [])))
 
 (defn- contributes
-  "What `extension`'s manifest contributes, or nil."
+  "From its manifest, or nil."
   [^js extension]
   (some-> extension .-packageJSON .-contributes))
 
@@ -21,9 +17,7 @@
   (.getExtension (.-extensions api/vscode) extension-id))
 
 (defn contributed-commands
-  "Every command the installed extensions contribute, as {:command :title
-  :category :extension}, a title or category given as {:value} read as
-  its value."
+  "[{:command :title :category :extension}]."
   []
   (let [text (fn [value] (if (string? value) value (some-> ^js value .-value)))]
     (for [^js extension (installed)
@@ -38,8 +32,7 @@
        :extension (.-id extension)})))
 
 (defn theme-contributions
-  "Every color theme the installed extensions contribute, as {:id :label
-  :ui-theme :path}, :path being the theme file's absolute path."
+  "[{:id :label :ui-theme :path}]."
   []
   (for [^js extension (installed)
         :let [^js themes (some-> (contributes extension) .-themes)]
@@ -52,9 +45,8 @@
      :path (path/join (.-extensionPath extension) (.-path theme))}))
 
 (defn language-contributions
-  "Each running extension's {:extension-path :declared-languages
-  :declared-grammars}, the entries as its manifest holds them, with string
-  keys."
+  "[{:extension-path :declared-languages :declared-grammars}], the entries
+  as in the manifest."
   []
   (for [^js extension (installed)
         :let [^js contributed (contributes extension)]
@@ -64,31 +56,24 @@
      :declared-grammars (js->clj (if (array? (.-grammars contributed)) (.-grammars contributed) #js []))}))
 
 (defn contributed-paths
-  "The absolute path of each file installed extensions contribute under
-  `point` of their manifests, such as markdown.previewScripts."
+  "`point` is a contribution point such as markdown.previewScripts."
   [point]
   (for [^js extension (installed)
         relative (or (some-> (contributes extension) (aget point)) [])
         :when (string? relative)]
     (path/join (.-extensionPath extension) relative)))
 
-(defn on-extensions-change!
-  "Calls `handler` as extensions install, uninstall, or change. Returns a
-  disposable."
-  [handler]
+(defn on-extensions-change! [handler]
   (.onDidChange (.-extensions api/vscode) (fn [_] (handler))))
 
 (defn calva-installed? []
   (some? (extension-named calva-id)))
 
-(defn calva-active?
-  "True while Calva runs."
-  []
+(defn calva-active? []
   (boolean (some-> (extension-named calva-id) .-isActive)))
 
 (defn calva-api
-  "Resolves to the first version of Calva's extension API, starting Calva
-  when it waits, or to nil without Calva."
+  "Resolves to Calva's API, starting Calva if needed, or nil without it."
   []
   (if-let [^js extension (extension-named calva-id)]
     (-> (.activate extension)

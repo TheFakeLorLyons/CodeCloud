@@ -1,10 +1,9 @@
 (ns codecloud.collections
-  "Small collection helpers that clojure.core leaves out."
+  "Small helpers clojure.core leaves out."
   (:require [clojure.string :as string]))
 
 (defn distinct-by
-  "Vector of the items whose `key-fn` value has not appeared before,
-  keeping the first item for each key in its original order."
+  "The first item for each `key-fn` value, in order."
   [key-fn items]
   (let [seen-keys (volatile! (transient #{}))]
     (persistent!
@@ -17,14 +16,11 @@
              (transient [])
              items))))
 
-(defn clamp
-  "Limits a number to the closed range from `low` to `high`."
-  [low high value]
+(defn clamp [low high value]
   (max low (min high value)))
 
 (defn spoken-list
-  "Joins items the way a sentence lists them, as in a, a and b, or a, b,
-  and c, with `conjunction` in place of and when given."
+  "As a, b, and c, or with `conjunction` in place of and."
   ([items] (spoken-list items "and"))
   ([items conjunction]
    (let [items (vec items)]

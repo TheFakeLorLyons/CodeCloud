@@ -33,8 +33,7 @@
           (.end response)))))
 
 (defn start!
-  "Serves `root` on 127.0.0.1 at `port`, or a free one, resolving to
-  {:server :port}."
+  "On 127.0.0.1. Resolves to {:server :port}."
   ([root] (start! root 0))
   ([root port]
    (p/create

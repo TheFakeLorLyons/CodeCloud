@@ -1,6 +1,6 @@
 (ns codecloud.render.hud.messages
-  "Reading progress, a chord waiting for its second key, dismissable
-  notices, and the empty cloud's message."
+  "Reading progress, a chord waiting for its second key, notices, and the
+  empty cloud's message."
   (:require [codecloud.render.dom :as dom]
             [codecloud.render.icons :as icons]))
 
@@ -24,20 +24,18 @@
 
 (def notices-panel
   {:id :notices
-   :mount (fn [dispatch]
-            {:root (dom/element [:div.hud-notices {:role "status"}])
-             :dispatch dispatch
-             :shown (atom nil)})
+   :mount (fn [_dispatch]
+            {:root (dom/element [:div.hud-notices {:role "status"}])})
    :update (fn [{:keys [root dispatch shown]} {:keys [notices]}]
-             (when (not= notices @shown)
-               (reset! shown notices)
-               (dom/replace-children!
-                root
-                (map-indexed (fn [index notice]
-                               [:p.notice [:span notice]
-                                [:button.icon-button {:aria-label "Dismiss" :on-click #(dispatch [:dismiss-notice index])}
-                                 icons/close]])
-                             notices))))})
+             (dom/on-change! shown :notices notices
+                             #(dom/replace-children!
+                               root
+                               (map-indexed (fn [index notice]
+                                              [:p.notice [:span notice]
+                                               [:button.icon-button {:aria-label "Dismiss"
+                                                                     :on-click (fn [_] (dispatch [:dismiss-notice index]))}
+                                                icons/close]])
+                                            notices))))})
 
 (def empty-panel
   {:id :empty

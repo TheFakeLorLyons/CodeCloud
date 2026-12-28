@@ -1,15 +1,12 @@
 (ns codecloud.presentation.agents
-  "Following the agents at work in the code, and the pins they leave."
+  "Following agents as they work, and the pins they leave."
   (:require [codecloud.presentation.handling :refer [changed quietly send-effect unchanged with-notice]]
             [codecloud.presentation.navigation :as navigation]
             [codecloud.presentation.presence-state :as presence-state]
+            [codecloud.presentation.repl-state :as repl-state]
             [codecloud.presentation.shown :as shown]))
 
-(defn- take-presence
-  "The state after the host said where agents work, with a notice for each
-  change to a file open in the cloud and a flight when the followed agent
-  moved."
-  [state message]
+(defn- take-presence [state message]
   (let [before (:presence state)
         after (presence-state/received before message)
         [notices latest] (presence-state/change-notices (:agents after) (set (keys (:buffers state))) (:dirty-paths state)
@@ -18,17 +15,13 @@
                         (assoc state :presence (assoc after :noticed-through latest))
                         (remove (set (:notices state)) notices))
         destination (when (= :working-tree (get-in state [:snapshot :id]))
-                      (presence-state/followed-place before after (presence-state/page-index (:snapshot state)) (shown/visible-ids state)))]
+                      (presence-state/followed-place before after (presence-state/page-index (:snapshot state)) (:visible-ids state)))]
     (if destination
       (let [[requested source-effect] (shown/request-sources noticed [(:namespace-id destination)])]
         (changed requested source-effect [:fly-to-line (assoc destination :framing :following)]))
       (unchanged noticed))))
 
-(defn- follow-agent
-  "Follows agent `agent-id` with the camera until the person moves it,
-  flying to where the agent works now, framed as following, or, for an
-  agent yet to read anything, once it does."
-  [state agent-id]
+(defn- follow-agent [state agent-id]
   (let [following (update state :presence #(assoc % :following agent-id :awaiting nil))]
     (if-let [place (:place (presence-state/agent-named (:presence state) agent-id))]
       (update (navigation/show-place following place) :effects
@@ -41,43 +34,46 @@
       (unchanged following))))
 
 (defn- with-overdue-check
-  "The outcome of `state`, which may have begun waiting for an agent,
-  checking a while later whether one connected."
+  "Checks a while later whether the agent waited for has connected."
   [state]
   (let [;; Claude Code connects within a second or two of starting, so
-        ;; twenty seconds without an agent means none will come.
+        ;; After twenty seconds without an agent, none will come.
         patience-milliseconds 20000]
     (if-let [number (get-in state [:presence :awaiting :number])]
       (changed state [:later {:milliseconds patience-milliseconds :event [:awaiting-overdue number]}])
       (unchanged state))))
 
-(defn- follow-an-agent
-  "Follows the agent that connected last, or, with none connected, waits
-  to follow the next to connect."
-  [state]
+(defn- follow-an-agent [state]
   (if-let [newest (first (presence-state/connected-agents (:presence state)))]
     (follow-agent state (:id newest))
     (with-overdue-check (update state :presence presence-state/awaiting nil))))
 
-(defn- toggle-following
-  "Stops following an agent, or waiting for one, or else follows an agent
-  as follow-an-agent does."
-  [state]
+(defn- toggle-following [state]
   (let [{:keys [following awaiting]} (:presence state)]
     (if (or following awaiting)
       (unchanged (update state :presence presence-state/stopped))
       (follow-an-agent state))))
 
 (defn- take-agent-launch
-  "Follows the agent a command just started in a terminal once it
-  connects, or at once when it connected already."
-  [state {agent-name :agent :keys [at]}]
-  (with-overdue-check (update state :presence presence-state/launched agent-name at)))
+  "The agent may have connected already."
+  [state {agent-name :agent :keys [at tab]}]
+  (with-overdue-check (update state :presence presence-state/launched agent-name at tab)))
 
-(defn- note-overdue-wait
-  "Marks wait `number` as overdue when the cloud still waits for an
-  agent then, so the chip says no agent connected."
-  [state number]
+(defn- start-claude-code
+  "Opens a shell only when no Claude Code is at work or starting."
+  [state]
+  (let [{:keys [agent tab] :as at-work} (presence-state/at-work (:presence state) "Claude Code")
+        shell-tab (when (repl-state/session state tab) tab)
+        menu-closed (assoc-in state [:repl :menu-open?] false)
+        shown-state (if shell-tab (:state (repl-state/show-tab menu-closed shell-tab)) menu-closed)]
+    (cond
+      (nil? at-work) (repl-state/new-shell-tab state nil true)
+      (nil? agent) (changed shown-state)
+      shell-tab (follow-agent shown-state (:id agent))
+      :else (-> (follow-agent shown-state (:id agent))
+                (update :state with-notice "Claude Code is already connected, from outside the cloud, so CodeCloud follows it instead of starting another.")))))
+
+(defn- note-overdue-wait [state number]
   (if (= number (get-in state [:presence :awaiting :number]))
     (unchanged (assoc-in state [:presence :awaiting :overdue?] true))
     (unchanged state)))
@@ -94,6 +90,7 @@
    :agents-wavescope-bands (fn [state bands]
                              (changed (assoc-in state [:agents :wavescope-bands] bands)
                                       (send-effect :view/agents-wavescope-bands {:bands bands})))
+   :start-agent start-claude-code
    :follow-agent follow-agent
    :follow-an-agent follow-an-agent
    :toggle-following toggle-following
@@ -110,4 +107,5 @@
                            (assoc state :agents (select-keys message [:serving? :url :agents :problem :reporting :wavescope-bands]))))
    :host/presence take-presence
    :host/agent-launched take-agent-launch
+   :host/start-agent (fn [state _message] (start-claude-code state))
    :host/follow-an-agent (fn [state _message] (follow-an-agent state))})

@@ -1,6 +1,5 @@
 (ns codecloud.agents.hub-test
-  "Runs the hub with the wavescope-mcp bundle the build makes, dist/wavescope.mjs,
-  against the polyglot fixture, calling it as an agent would."
+  "Runs the hub with dist/wavescope.mjs, calling it as an agent does."
   (:require ["http" :as http]
             ["path" :as path]
             [cljs.test :refer [async deftest is testing]]
@@ -42,14 +41,12 @@
 (defn- result-text [result]
   (get-in result ["content" 0 "text"]))
 
-(defn- named-lines
-  "The first line each line of a summary names, in the summary's order."
-  [summary]
+(defn- named-lines [summary]
   (keep #(some-> (re-find #"^\[(\d+)" %) second js/parseInt) (string/split-lines summary)))
 
 (defn- listen!
-  "Opens `agent`'s event stream on the hub, adding what arrives to the
-  `heard` atom. Returns the request, to abort when done."
+  "Collects the agent's event stream in the atom `heard`. Returns the
+  request, to abort."
   [{:keys [port session] hub-token :token} heard]
   (doto (.get http #js {:host "127.0.0.1" :port port :path hub/endpoint
                         :headers (clj->js (assoc (agent/headers-for hub-token session) "Accept" "text/event-stream"))}
@@ -57,7 +54,7 @@
     (.on "error" (fn [_error] nil))))
 
 (defn- heard-within
-  "Resolves to true once `heard` holds `text`, or to false after a while."
+  "Resolves to false after a while."
   [heard text]
   (js/Promise.
    (fn [fulfill _reject]
@@ -70,8 +67,7 @@
          (check))))))
 
 (defn- true-within
-  "Resolves to true once `ready?` returns true, or to false after
-  `patience` milliseconds, three seconds unless given."
+  "Resolves to false after `patience` milliseconds."
   ([ready?] (true-within ready? 3000))
   ([ready? patience]
    (js/Promise.
@@ -196,13 +192,14 @@
 
 (deftest the-listed-tools-match-wavescope
   (async done
-    (let [client-holder (atom nil)]
+    (let [client-holder (atom nil)
+          listing-milliseconds 15000]
       (-> (mcp-stdio/start! (assoc wavescope :client-info {"name" "codecloud-test" "version" "test"}))
           (.then (fn [client]
                    (reset! client-holder client)
-                   (mcp-stdio/list-tools! client)))
-          (.then (fn [wavescope-tools]
-                   (let [by-name (into {} (map (juxt #(get % "name") identity)) wavescope-tools)]
+                   (mcp-stdio/request! client "tools/list" {} listing-milliseconds)))
+          (.then (fn [listing]
+                   (let [by-name (into {} (map (juxt #(get % "name") identity)) (get listing "tools"))]
                      (doseq [listed tools/wavescope-tools
                              :let [tool-name (get listed "name")
                                    original (get by-name tool-name)]]
@@ -219,8 +216,7 @@
                       (done)))))))
 
 (defn- caret-at
-  "A caret on `line` of the fixture's file at `relative-path`, counting
-  from zero, placed in an editor a moment ago."
+  "`line` counts from zero."
   [relative-path line]
   {:file (path/join fixture-root relative-path) :line line :column 4 :anchor-line line :anchor-column 4
    :source :editor :at (js/Date.now)})
@@ -242,7 +238,7 @@
                    (reset! agent-holder connected)
                    (call! "cloud_overview" {"limit" 3})))
           (.then (fn [result]
-                   (is (string/starts-with? (result-text result) "polyglot: 35 pages in 35 files") (result-text result))
+                   (is (string/starts-with? (result-text result) "polyglot: 44 pages in 44 files") (result-text result))
                    (call! "uses_of" {"name" "bandpass"})))
           (.then (fn [result]
                    (is (string/includes? (result-text result) "  src/eeg/stream.py:20 in Stream.read: filtered = bandpass(raw, 1, 50, board.RATE)")
@@ -274,9 +270,7 @@
                         (.finally (hub/stop! running) done)
                         (done))))))))
 
-(defn- agent-named
-  "The agent called `agent-name` in a presence summary."
-  [summary agent-name]
+(defn- agent-named [summary agent-name]
   (some #(when (= agent-name (:name %)) %) (:agents summary)))
 
 (deftest agents-show-where-they-work

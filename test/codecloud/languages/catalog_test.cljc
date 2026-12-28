@@ -1,7 +1,8 @@
 (ns ^:serial codecloud.languages.catalog-test
-  "Marked serial for the JVM runner: these tests teach the catalog editor
-  languages, which other namespaces read."
-  (:require [clojure.test :refer [deftest is testing]]
+  "Serial, since it teaches the catalog languages that other namespaces would see."
+  (:require [clojure.string :as string]
+            [clojure.test :refer [deftest is testing]]
+            [codecloud.fixtures :as fixtures]
             [codecloud.languages.catalog :as catalog]
             [codecloud.model.ignore :as ignore]))
 
@@ -58,3 +59,15 @@
   (catalog/learn-editor-languages! [])
   (is (nil? (catalog/language-by-name "src/main.zig")))
   (is (= catalog/kinds (catalog/known-kinds))))
+
+(deftest the-editors-menus-know-every-language
+  ;; VS Code shows the menus of package.json before any code of ours runs,
+  ;; so their conditions list the extensions themselves.
+  (let [extensions-in (fn [[_ alternatives]]
+                        (set (string/split (string/replace alternatives "\\" "") #"\|")))
+        menus (filter #(contains? % "clj")
+                      (map extensions-in (re-seq #"resourceExtname =~ /\^\\\\\.\((.*?)\)\$/i" (fixtures/read-text "package.json"))))]
+    (is (seq menus))
+    (doseq [{:keys [id extensions]} catalog/languages
+            extension extensions]
+      (is (every? #(contains? % extension) menus) (str "the menus of package.json know ." extension " of " id)))))

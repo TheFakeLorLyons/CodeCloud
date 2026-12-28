@@ -22,12 +22,12 @@
   (boolean (some (complement :passed?) @results)))
 
 (defn on-finish!
-  "Runs `cleanup` when the driver ends, the latest registered first."
+  "The latest registered runs first."
   [cleanup]
   (swap! cleanups conj cleanup))
 
 (defn- run-cleanups!
-  "Runs each cleanup whether or not those before it failed."
+  "Goes on past one that fails."
   []
   (let [pending @cleanups]
     (reset! cleanups ())
@@ -47,9 +47,8 @@
     (if (seq failed) 1 0)))
 
 (defn run!
-  "Runs a driver's steps and cleanups, exiting nonzero when a check failed
-  or a step threw. A driver stopped from outside cleans up too, so the
-  editors and displays it started end with it."
+  "Exits nonzero when a check failed or a step threw. A driver stopped from
+  outside cleans up too."
   [steps]
   (doseq [signal ["SIGINT" "SIGTERM"]]
     (.once js/process signal

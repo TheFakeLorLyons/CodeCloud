@@ -2,6 +2,7 @@
  {:language :markdown,
   :files ["README.md"],
   :parse-error? false,
+  :doc nil,
   :definitions [],
   :requires [],
   :external []},
@@ -9,83 +10,185 @@
  {:language :css,
   :files ["less/main.less"],
   :parse-error? false,
-  :definitions [],
+  :doc
+  "The Backrooms' look in Less: the same palette, levels, and glyphs, with",
+  :definitions
+  [["@calm" :value 0]
+   ["--dread" :value 0]
+   [".map" :selector 0]
+   [".level" :selector 0]
+   ["flicker" :value 0]
+   [".cell" :selector 0]
+   [".cell--wall" :selector 0]
+   [".cell--player" :selector 0]
+   [".cell--smiler" :selector 0]
+   [".cell--exit" :selector 0]
+   [".cell--water" :selector 0]],
   :requires ["less/mixins.less" "less/palette.less"],
   :external []},
  "less/mixins.less"
  {:language :css,
   :files ["less/mixins.less"],
   :parse-error? false,
-  :definitions [],
+  :doc
+  "Mixins, imported by reference: the .panel rule set reaches the output only",
+  :definitions
+  [[".glyph" :function 6]
+   [".levels" :function 1]
+   ["--wall" :value 1]
+   ["--floor" :value 1]
+   ["--wall-glyph" :value 1]
+   ["--floor-glyph" :value 1]
+   [".shrinking" :function 1]
+   [".cell" :selector 0]
+   [".panel" :selector 1]],
   :requires [],
   :external []},
  "less/palette.less"
  {:language :css,
   :files ["less/palette.less"],
   :parse-error? false,
-  :definitions [],
+  :doc nil,
+  :definitions
+  [["@wallpaper" :value 0]
+   ["@carpet" :value 0]
+   ["@light" :value 1]
+   ["@ink" :value 2]
+   ["@water" :value 1]
+   ["@smiler" :value 1]
+   ["@map-font" :value 1]
+   ["@level-names" :value 1]
+   ["@lobby" :value 0]
+   ["@habitable-zone" :value 0]
+   ["@pipe-dreams" :value 0]],
   :requires [],
   :external []},
  "plain/glyphs.css"
  {:language :css,
   :files ["plain/glyphs.css"],
   :parse-error? false,
-  :definitions [],
+  :doc
+  "What each cell of the map shows. A string such as \"@import 'x.css';\" is",
+  :definitions
+  [[".cell" :selector 0]
+   [".cell--wall" :selector 0]
+   [".cell--player" :selector 0]
+   [".cell--smiler" :selector 0]
+   [".cell--exit" :selector 0]
+   [".cell--water" :selector 0]],
   :requires [],
   :external []},
  "plain/levels.css"
  {:language :css,
   :files ["plain/levels.css"],
   :parse-error? false,
-  :definitions [],
+  :doc
+  "Each level's walls and floor, the flicker of its lights, and the dread",
+  :definitions
+  [[".level" :selector 0]
+   [".level--lobby" :selector 0]
+   ["--wall" :value 0]
+   ["--floor" :value 0]
+   ["--wall-glyph" :value 0]
+   ["--floor-glyph" :value 0]
+   [".level--habitable-zone" :selector 0]
+   [".level--pipe-dreams" :selector 0]
+   ["--dread" :value 0]
+   ["flicker" :value 0]
+   [".cell" :selector 0]],
   :requires [],
   :external []},
  "plain/main.css"
  {:language :css,
   :files ["plain/main.css"],
   :parse-error? false,
-  :definitions [],
+  :doc
+  "The Backrooms' look in plain CSS: a palette, three levels, and the glyphs",
+  :definitions [[".map" :selector 0]],
   :requires ["plain/glyphs.css" "plain/levels.css" "plain/tokens.css"],
   :external []},
  "plain/tokens.css"
  {:language :css,
   :files ["plain/tokens.css"],
   :parse-error? false,
-  :definitions [],
+  :doc
+  "The palette: yellowed wallpaper, damp carpet, and fluorescent light.",
+  :definitions
+  [["--dread" :value 0]
+   ["--wallpaper" :value 0]
+   ["--carpet" :value 0]
+   ["--light" :value 0]
+   ["--ink" :value 0]
+   ["--water" :value 0]
+   ["--smiler" :value 0]
+   ["--map-font" :value 1]],
   :requires [],
   :external []},
  "sass/_palette.sass"
  {:language :css,
   :files ["sass/_palette.sass"],
   :parse-error? false,
+  :doc nil,
   :definitions
-  [["wallpaper" :value 0]
-   ["carpet" :value 0]
-   ["light" :value 0]
-   ["ink" :value 0]
-   ["water" :value 0]
-   ["smiler" :value 0]
-   ["map-font" :value 0]],
+  [["$wallpaper" :value 0]
+   ["$carpet" :value 1]
+   ["$light" :value 1]
+   ["$ink" :value 2]
+   ["$water" :value 0]
+   ["$smiler" :value 0]
+   ["$map-font" :value 1]
+   ["$themes" :value 1]
+   ["$glyphs" :value 1]],
   :requires [],
   :external []},
  "sass/main.sass"
  {:language :css,
   :files ["sass/main.sass"],
   :parse-error? false,
-  :definitions [["glyph" :function 0] ["cell-size" :function 0]],
+  :doc
+  "The Backrooms' look in indented Sass: the same palette, levels, and glyphs,",
+  :definitions
+  [["glyph" :function 0]
+   ["calm" :function 0]
+   ["cell-size" :function 0]
+   ["--dread" :value 0]
+   [".map" :selector 0]
+   [".level" :selector 0]
+   ["--wall" :value 0]
+   ["--floor" :value 0]
+   ["--wall-glyph" :value 0]
+   ["--floor-glyph" :value 0]
+   ["flicker" :value 0]
+   [".cell" :selector 0]
+   [".cell--wall" :selector 0]],
   :requires ["sass/_palette.sass"],
   :external ["sass:map" "sass:math"]},
  "scss/_levels.scss"
  {:language :css,
   :files ["scss/_levels.scss"],
   :parse-error? false,
-  :definitions [],
-  :requires ["scss/abstracts/_index.scss"],
+  :doc nil,
+  :definitions
+  [["--dread" :value 0]
+   ["%panel" :selector 0]
+   [".level" :selector 0]
+   ["--wall" :value 1]
+   ["--floor" :value 1]
+   ["--wall-glyph" :value 1]
+   ["--floor-glyph" :value 1]
+   ["flicker" :value 0]
+   [".cell" :selector 0]],
+  :requires
+  ["scss/abstracts/_index.scss"
+   "scss/abstracts/_mixins.scss"
+   "scss/abstracts/_tokens.scss"],
   :external ["sass:map"]},
  "scss/abstracts/_index.scss"
  {:language :css,
   :files ["scss/abstracts/_index.scss"],
   :parse-error? false,
+  :doc
+  "What every SCSS sheet here shares: the palette and the mixins.",
   :definitions [],
   :requires
   ["scss/abstracts/_mixins.scss" "scss/abstracts/_tokens.scss"],
@@ -94,32 +197,43 @@
  {:language :css,
   :files ["scss/abstracts/_mixins.scss"],
   :parse-error? false,
+  :doc nil,
   :definitions
-  [["glyph" :function 0]
-   ["calm" :function 0]
-   ["cell-size" :function 0]],
+  [["glyph" :function 3]
+   ["calm" :function 1]
+   ["cell-size" :function 1]],
   :requires ["scss/abstracts/_tokens.scss"],
   :external ["sass:math"]},
  "scss/abstracts/_tokens.scss"
  {:language :css,
   :files ["scss/abstracts/_tokens.scss"],
   :parse-error? false,
+  :doc nil,
   :definitions
-  [["wallpaper" :value 0]
-   ["carpet" :value 0]
-   ["light" :value 0]
-   ["ink" :value 0]
-   ["water" :value 0]
-   ["smiler" :value 0]
-   ["map-font" :value 0]
-   ["themes" :value 0]
-   ["glyphs" :value 0]],
+  [["$wallpaper" :value 0]
+   ["$carpet" :value 1]
+   ["$light" :value 1]
+   ["$ink" :value 2]
+   ["$water" :value 0]
+   ["$smiler" :value 0]
+   ["$map-font" :value 1]
+   ["$themes" :value 1]
+   ["$glyphs" :value 1]],
   :requires [],
   :external []},
  "scss/main.scss"
  {:language :css,
   :files ["scss/main.scss"],
   :parse-error? false,
-  :definitions [],
-  :requires ["scss/_levels.scss" "scss/abstracts/_index.scss"],
+  :doc
+  "The Backrooms' look in SCSS: the plain CSS's palette, levels, and glyphs,",
+  :definitions
+  [[".map" :selector 0]
+   [".cell" :selector 0]
+   [".cell--wall" :selector 0]],
+  :requires
+  ["scss/_levels.scss"
+   "scss/abstracts/_index.scss"
+   "scss/abstracts/_mixins.scss"
+   "scss/abstracts/_tokens.scss"],
   :external []}}

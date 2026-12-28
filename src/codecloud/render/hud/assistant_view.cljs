@@ -1,7 +1,5 @@
 (ns codecloud.render.hud.assistant-view
-  "The assistant pane: the model chosen, the conversation as Markdown whose
-  places fly there when clicked, and a box to ask in, where Enter asks and
-  Shift+Enter starts a new line."
+  "The assistant pane. Enter asks, and Shift+Enter starts a line."
   (:require [clojure.string :as string]
             [codecloud.presentation.assistant-state :as assistant-state]
             [codecloud.presentation.markdown :as markdown]
@@ -18,9 +16,7 @@
                                   :on-click #(dispatch [:show-place place])}]
         children))
 
-(defn- toggle-result!
-  "Shows or hides the answer of the tool whose disclosure was clicked."
-  [^js event]
+(defn- toggle-result! [^js event]
   (let [^js button (.-currentTarget event)
         ^js tool (.closest button ".assistant-tool")
         expanded? (not (.contains (.-classList tool) "is-expanded"))]
@@ -32,8 +28,7 @@
   {:running "running" :done "done" :failed "failed"})
 
 (defn- tool-hiccup
-  "A tool the assistant called, with its title, what it was about, whether
-  it runs, finished, or failed, and its answer behind a disclosure."
+  "Its answer opens on a click."
   [dispatch place-for {:keys [title target status result]}]
   (let [place (when target (place-for target))]
     [:div.assistant-tool {:class (str "is-" (name (or status :running)))}
@@ -42,8 +37,7 @@
       [:span.assistant-tool-title title [:span.visually-hidden (str ", " (get status-words status ""))]]
       (cond
         place (place-button dispatch place [target])
-        target [:span.assistant-tool-target target]
-        :else nil)
+        target [:span.assistant-tool-target target])
       (when result
         [:button.assistant-tool-toggle {:type "button" :aria-expanded "false"
                                         :title "What the tool answered" :aria-label "What the tool answered"
@@ -67,14 +61,14 @@
      [:p.assistant-notice text])))
 
 (defn- sync-transcript!
-  "Brings the transcript's elements in line with `entries`, redrawing only
-  entries whose version changed, and follows the newest when scrolled to
-  the end or `follow?`."
-  [^js transcript rendered entries draw follow?]
+  "Redraws only entries whose version changed. Follows the newest when
+  scrolled to the end, or with `follow?`."
+  [^js transcript shown entries draw follow?]
   (let [end-slack 32
+        {:keys [rendered]} @shown
         following? (or follow?
                        (< (- (.-scrollHeight transcript) (.-scrollTop transcript) (.-clientHeight transcript)) end-slack))
-        drawn (into {} (map (juxt :id identity)) @rendered)
+        drawn (into {} (map (juxt :id identity)) rendered)
         kept-ids (into #{} (map :id) entries)
         current (mapv (fn [{:keys [id version] :as entry}]
                         (let [{drawn-version :version :keys [^js node]} (get drawn id)]
@@ -85,7 +79,7 @@
                                    {:id id :version version :node replacement})
                             :else {:id id :version version :node (draw entry)})))
                       entries)]
-    (doseq [{:keys [id ^js node]} @rendered
+    (doseq [{:keys [id ^js node]} rendered
             :when (not (contains? kept-ids id))]
       (.remove node))
     (reduce (fn [^js expected {:keys [^js node]}]
@@ -94,21 +88,20 @@
               (.-nextSibling node))
             (.-firstChild transcript)
             current)
-    (reset! rendered current)
+    (swap! shown assoc :rendered current)
     (when following?
       (set! (.-scrollTop transcript) (.-scrollHeight transcript)))))
 
 (defn- finder-for
-  "The place finder for the files of `snapshot`, kept while the snapshot,
-  or at least its paths, stay the same, so the conversation is not drawn
-  again for nothing."
-  [cache snapshot]
-  (let [[cached-snapshot cached-paths finder] @cache]
-    (if (identical? snapshot cached-snapshot)
+  "Kept while the paths are the same, so the conversation isn't redrawn for
+  nothing."
+  [shown snapshot]
+  (let [[known-snapshot known-paths finder] (:finder @shown)]
+    (if (and finder (identical? snapshot known-snapshot))
       finder
       (let [paths (set (keys (presence-state/page-index snapshot)))
-            kept (if (= paths cached-paths) finder (assistant-state/place-finder paths))]
-        (reset! cache [snapshot paths kept])
+            kept (if (= paths known-paths) finder (assistant-state/place-finder paths))]
+        (swap! shown assoc :finder [snapshot paths kept])
         kept))))
 
 ;; Asking
@@ -117,27 +110,23 @@
   (let [tallest-pixels 132]
     (dom/fit-height! input tallest-pixels)))
 
-(defn- show-send-button!
-  "Lets the person ask once something is typed and no question runs."
-  [^js root ^js input {:keys [running?]}]
+(defn- show-send-button! [^js root ^js input {:keys [running?]}]
   (set! (.-disabled (dom/find-in root ".assistant-send")) (boolean (or running? (string/blank? (.-value input))))))
 
 (defn- send!
-  "Asks what was typed, emptying the box when a model can take it. With
-  no model chosen the typed question stays while the picker opens."
+  "The question stays in the box when no model is chosen."
   [dispatch ^js root ^js input shown]
   (let [text (string/trim (.-value input))
-        {:keys [ready? running?]} @shown]
+        {:keys [ready? running?] :as assistant} (:assistant @shown)]
     (when (and (seq text) (not running?))
       (dispatch [:assistant-ask text])
       (when ready?
         (set! (.-value input) "")
         (grow-input! input)
-        (show-send-button! root input (assoc @shown :running? true))))))
+        (show-send-button! root input (assoc assistant :running? true))))))
 
 (defn- on-key-down!
-  "Answers Enter and Escape typed into the box, keeping them from the
-  cloud and VS Code, whose keybindings get the rest."
+  "Keeps Enter and Escape from the cloud and VS Code."
   [dispatch ^js root ^js input shown ^js event]
   (let [typed-key (.-key event)
         answered! (fn []
@@ -195,11 +184,11 @@
                                                                    :on-click #(dispatch [:assistant-stop])}
                                icons/interrupt]]])
                   ^js input (dom/find-in root ".assistant-input")
-                  shown (atom assistant-state/initial)]
+                  shown (atom {:assistant assistant-state/initial})]
               (.addEventListener input "keydown" #(on-key-down! dispatch root input shown %))
               (.addEventListener input "input" (fn [_]
                                                  (grow-input! input)
-                                                 (show-send-button! root input @shown)))
+                                                 (show-send-button! root input (:assistant @shown))))
               (.addEventListener (dom/find-in root ".assistant-send") "click"
                                  (fn [_]
                                    (send! dispatch root input shown)
@@ -207,23 +196,18 @@
               {:root root
                :input input
                :transcript (dom/find-in root ".assistant-transcript")
-               :dispatch dispatch
-               :shown shown
-               :rendered (atom [])
-               :synced (atom nil)
-               :drawn-with (atom nil)
-               :finders (atom [::no-snapshot-yet nil nil])
-               :was-open? (atom false)}))
-   :update (fn [{:keys [^js root ^js input ^js transcript dispatch shown rendered synced drawn-with finders was-open?]}
+               :shown shown}))
+   :update (fn [{:keys [^js root ^js input ^js transcript dispatch shown]}
                 {:keys [assistant editing snapshot]}]
              (let [{:keys [open? entries running? model ready? hub?]} assistant
-                   opening? (and open? (not @was-open?))]
-               (reset! shown assistant)
+                   was-open? (:open? (:assistant @shown))
+                   opening? (and open? (not was-open?))]
+               (swap! shown assoc :assistant assistant)
                (dom/toggle-class! root "is-open" open?)
                (when open?
-                 (let [place-for (finder-for finders snapshot)
+                 (let [place-for (finder-for shown snapshot)
                        asked? (> (count (filter #(= :question (:kind %)) entries))
-                                 (count (filter #(= :question (:kind %)) @synced)))]
+                                 (count (filter #(= :question (:kind %)) (:entries @shown))))]
                    (dom/set-text! (dom/find-in root ".assistant-model-name") (or model "Choose a model"))
                    (dom/toggle-class! (dom/find-in root ".assistant-model-change") "is-hidden" (not ready?))
                    (dom/toggle-class! (dom/find-in root ".assistant-hub-note") "is-hidden" hub?)
@@ -233,16 +217,14 @@
                    (dom/toggle-class! root "is-running" running?)
                    (set! (.-disabled (dom/find-in root ".assistant-new")) (and (empty? entries) (not running?)))
                    (show-send-button! root input assistant)
-                   (when-not (identical? place-for @drawn-with)
-                     (reset! drawn-with place-for)
-                     (reset! rendered [])
-                     (reset! synced nil)
-                     (set! (.-textContent transcript) ""))
-                   (when (or opening? (not (identical? entries @synced)))
-                     (sync-transcript! transcript rendered entries #(entry-element dispatch place-for %) (or opening? asked?))
-                     (reset! synced entries))))
+                   (dom/on-change! shown :place-for place-for
+                                   (fn []
+                                     (swap! shown assoc :rendered [] :entries nil)
+                                     (set! (.-textContent transcript) "")))
+                   (when (or opening? (not (identical? entries (:entries @shown))))
+                     (sync-transcript! transcript shown entries #(entry-element dispatch place-for %) (or opening? asked?))
+                     (swap! shown assoc :entries entries))))
                (when (and opening? (not editing))
                  (js/requestAnimationFrame #(.focus input #js {:preventScroll true})))
-               (when (and (not open?) @was-open? (identical? input (.-activeElement js/document)))
-                 (.blur input))
-               (reset! was-open? open?)))})
+               (when (and (not open?) was-open? (identical? input (.-activeElement js/document)))
+                 (.blur input))))})

@@ -1,10 +1,11 @@
 (ns codecloud.vscode.clouds
-  "Finds the cloud covering a file, creates a cloud where none exists,
-  and opens a cloud where the viewer left the editor."
+  "Finds, creates, and opens the cloud for a file."
   (:require [clojure.string :as string]
             [codecloud.io.files :as files]
             [codecloud.io.task :as task]
+            [codecloud.languages.catalog :as catalog]
             [codecloud.model.config :as config]
+            [codecloud.model.source :refer [forward-slashes]]
             [codecloud.model.workspace :as workspace]
             [codecloud.vscode.api :as api]
             [codecloud.vscode.api.editors :as editors]
@@ -14,18 +15,17 @@
             ["path" :as path]))
 
 (def view-type
-  "The custom editor that shows *.cld files as clouds."
+  "The custom editor for *.cld files."
   "codecloud.cloud")
 
-(defn- forward-slashes [file-path]
-  (string/replace file-path "\\" "/"))
-
 (defn comparison-path
-  "A path written the way the workspace rules compare paths, with forward
-  slashes and, where the file system ignores case, one letter case."
+  "Forward slashes, and one letter case where the file system ignores it."
   [file-path]
   (let [forward (forward-slashes file-path)]
     (if (contains? #{"win32" "darwin"} (.-platform js/process)) (string/lower-case forward) forward)))
+
+(defn cloud-name [cloud-file]
+  (workspace/cloud-name (forward-slashes cloud-file) config/cloud-file-name))
 
 ;; The workspace's cloud files
 
@@ -34,9 +34,8 @@
              (fn [paths] (reset! (:paths index) (vec (sort paths))))))
 
 (defn create-index!
-  "Keeps the list of cloud files in the workspace current. Returns
-  {:paths (atom [path]) :ready :disposable}, where :ready resolves once
-  the first search of the workspace is done."
+  "{:paths (atom [path]) :ready :disposable}, :ready resolving after the
+  first search."
   []
   (let [index {:paths (atom [])}
         pending (atom nil)
@@ -49,8 +48,7 @@
            :disposable (folders/watch-workspace! "**/*.cld" schedule!))))
 
 (defn after-first-search
-  "Runs `action` once the index has searched the workspace, so a command
-  that wakes the extension finds the clouds already there."
+  "The command that wakes the extension runs before any cloud is found."
   [index action]
   (task/then (:ready index) (fn [_] (action))))
 
@@ -68,23 +66,21 @@
 
 (defn- project-directories [directories]
   (task/then (task/all (for [directory directories]
-                         (task/then (task/all (for [marker workspace/project-files]
+                         (task/then (task/all (for [marker catalog/project-markers]
                                                 (file-exists? (str directory "/" marker))))
                                     (fn [found] (when (some true? found) directory)))))
              (fn [found] (set (remove nil? found)))))
 
-(defn suggested-home
-  "Resolves to the folder where a cloud for `file-path` belongs: the
-  nearest enclosing project folder within the workspace folder."
+(defn- suggested-home
+  "The nearest project folder."
   [file-path]
   (let [top (forward-slashes (or (folders/workspace-folder-path-of file-path) (path/dirname file-path)))
         target (forward-slashes file-path)]
     (task/then (project-directories (workspace/ancestor-directories top target))
                (fn [project-folders] (workspace/cloud-home top target project-folders)))))
 
-(defn ensure-cloud-file!
-  "Resolves to the path of the cloud file in `directory`, writing the
-  starting template when there is none yet."
+(defn- ensure-cloud-file!
+  "Resolves to its path, written from the template when missing."
   [directory]
   (let [cloud-file (path/join directory config/cloud-file-name)]
     (task/then (file-exists? cloud-file)
@@ -98,14 +94,11 @@
 
 (defn- relative-arrival [cloud-file {:keys [file-path] :as arrival}]
   (when (and arrival file-path)
-    (let [relative (forward-slashes (path/relative (path/dirname cloud-file) file-path))]
-      (when-not (or (string/starts-with? relative "..") (path/isAbsolute relative))
-        (-> arrival (dissoc :file-path) (assoc :path relative))))))
+    (when-let [relative (files/path-within (path/dirname cloud-file) file-path)]
+      (-> arrival (dissoc :file-path) (assoc :path relative)))))
 
 (defn open-cloud!
-  "Shows `cloud-file` in `view-column`, starting on the line of `arrival`
-  {:file-path :line :text-scale} when given. A session opening later
-  takes it from the pending arrivals."
+  "`arrival` is {:file-path :line :text-scale} or nil."
   [{:keys [sessions pending-arrivals deliver-arrival!]} cloud-file arrival view-column]
   (let [cloud-key (comparison-path cloud-file)
         relative (relative-arrival cloud-file arrival)]
@@ -120,8 +113,7 @@
                        (deliver-arrival! session pending))))))))
 
 (defn create-and-open!
-  "Creates a cloud file in `directory` when it has none, then opens it.
-  The index learns of the new file at once, ahead of the file watcher."
+  "Tells the index at once, ahead of the file watcher."
   [{:keys [index] :as host} directory arrival view-column]
   (task/then (ensure-cloud-file! directory)
              (fn [cloud-file]
@@ -129,10 +121,7 @@
                (task/then (open-cloud! host cloud-file arrival view-column)
                           (constantly cloud-file)))))
 
-(defn- ask-to-create!
-  "Asks whether to create a cloud in `home`, or in a folder the viewer
-  picks, then creates and opens it."
-  [host question home arrival view-column]
+(defn- ask-to-create! [host question home arrival view-column]
   (task/then (prompts/info-message question "Create Cloud" "Choose Folder")
              (fn [choice]
                (case choice
@@ -143,10 +132,7 @@
                                                 (create-and-open! host chosen arrival view-column))))
                  nil))))
 
-(defn offer-new-cloud!
-  "Offers to create a cloud for `file-path` in its nearest project
-  folder."
-  [host file-path arrival view-column]
+(defn offer-new-cloud! [host file-path arrival view-column]
   (task/then (suggested-home file-path)
              (fn [home]
                (ask-to-create! host
@@ -155,8 +141,7 @@
                                home arrival view-column))))
 
 (defn choose-cloud!
-  "Opens a cloud when no editor says which, the only one, one picked from
-  several, or a new one in a workspace folder."
+  "The only one, one picked from several, or a new one."
   [{:keys [index] :as host} view-column]
   (let [cloud-files @(:paths index)]
     (case (count cloud-files)
@@ -176,7 +161,7 @@
                                            folder nil view-column))))))
       1 (open-cloud! host (first cloud-files) nil view-column)
       (task/then (prompts/quick-pick (map (fn [cloud-file]
-                                            {:label (workspace/cloud-name (forward-slashes cloud-file) config/cloud-file-name)
+                                            {:label (cloud-name cloud-file)
                                              :description cloud-file
                                              :value cloud-file})
                                           cloud-files)

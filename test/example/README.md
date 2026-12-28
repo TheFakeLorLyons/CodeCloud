@@ -11,6 +11,9 @@ The `language-adapters` job of the end-to-end suite runs every example whose too
 | [`typescript`](language-adapters/typescript) | TypeScript on Node 22.7 or later | `node --experimental-transform-types src/cli/noclip.ts --seed 7` |
 | [`clojure`](language-adapters/clojure) | Clojure and ClojureScript | `clojure -M:noclip --seed 7`, or `npx nbb -cp src -m backrooms.noclip --seed 7` |
 | [`shell`](language-adapters/shell) | Bash 4.3 or later | `bash bin/noclip --seed 7` |
+| [`r`](language-adapters/r) | R 4.1 or later | `Rscript bin/noclip.R --seed 7` |
+| [`rust`](language-adapters/rust) | Rust 1.66 or later | `cargo run --bin noclip -- --seed 7` |
+| [`java`](language-adapters/java) | Java 21 or later | `javac -d build $(find src -name '*.java')`, then `java -cp build backrooms.cli.Noclip --seed 7` |
 | [`c`](language-adapters/c) | C11 | `make`, then `build/noclip --seed 7` |
 | [`cpp`](language-adapters/cpp) | C++20 | `cmake -B build && cmake --build build`, then `build/backrooms noclip --seed 7` |
 | [`html`](language-adapters/html) | HTML, with its scripts and styles | `index.html?seed=7`, served over HTTP |

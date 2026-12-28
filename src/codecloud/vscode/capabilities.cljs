@@ -1,7 +1,7 @@
 (ns codecloud.vscode.capabilities
-  "VS Code's features, and those its extensions add, by intent. Each
-  resolves to nil where VS Code cannot help, and the cloud falls back on its
-  own way. Other hosts, such as the harness, answer the same intents."
+  "What VS Code and its extensions can answer, by intent. nil where they
+  can't, and the cloud then falls back on its own way. The harness answers
+  the same intents."
   (:require [codecloud.io.task :as task]
             [codecloud.vscode.api :as api]
             [codecloud.vscode.api.documents :as documents]
@@ -10,24 +10,17 @@
             [codecloud.vscode.language-answers :as language-answers]
             ["path" :as path]))
 
-(def intents
-  "The intents the view may ask that VS Code answers, through the language
-  features and grammars its extensions provide."
-  #{:file-symbols :semantic-tokens :syntax-tokens :hover :definition :references})
+(def intents #{:file-symbols :semantic-tokens :syntax-tokens :hover :definition :references})
 
 (defn markdown-html
-  "`text` rendered as VS Code's Markdown preview renders it, with the
-  markdown-it plugins extensions contribute, or nil."
+  "As VS Code's preview renders it, or nil."
   [text]
   (-> (task/resolved nil)
       (task/then (fn [_] (api/execute-command "markdown.api.render" text)))
       (task/then #(when (string? %) %))
       (task/recover (constantly nil))))
 
-(defn- asked-now
-  "What VS Code answers of `intent` about the file at `uri` at position
-  `at`, or nil."
-  [root-directory intent uri at]
+(defn- asked-now [root-directory intent uri at]
   (-> (task/resolved nil)
       (task/then
        (fn [_]
@@ -48,8 +41,7 @@
       (task/recover (constantly nil))))
 
 (defn- answered-in-time
-  "Resolves to what `ask` resolves to, asking again after each of `pauses`
-  while it resolves to nil."
+  "Asks again after each of `pauses` while the answer is nil."
   [ask pauses]
   (task/then (ask)
              (fn [value]
@@ -57,19 +49,15 @@
                  value
                  (task/then (task/pause (first pauses)) (fn [_] (answered-in-time ask (rest pauses))))))))
 
-(defn- syntax-tokens
-  "What VS Code's grammar for `language` makes of the file at `file-path`,
-  its unsaved changes included."
-  [{:keys [grammar-state log!]} language file-path]
+(defn- syntax-tokens [{:keys [grammar-state log!]} language file-path]
   (-> (documents/open-document file-path)
       (task/then #(editor-languages/syntax-tokens grammar-state log! language file-path (documents/document-text %)))
       (task/recover (constantly nil))))
 
 (defn answer
-  "What VS Code answers for `intent` about `path`, relative to
-  `root-directory`, at zero-based `line` and `column`, or nil. Symbols and
-  semantic tokens are retried a few times, as language servers read late."
-  [{:keys [root-directory] :as context} intent {file :path :keys [line column language]}]
+  "Zero-based. nil past `most-milliseconds`. Symbols and semantic tokens
+  are asked for a few times, since language servers start slowly."
+  [{:keys [root-directory] :as context} intent {file :path :keys [line column language most-milliseconds]}]
   (let [file-path (path/resolve root-directory file)
         uri (api/file-uri file-path)
         ask #(asked-now root-directory intent uri (fn [] (api/zero-based-position line column)))
@@ -77,4 +65,5 @@
     (cond
       (= :syntax-tokens intent) (syntax-tokens context language file-path)
       (contains? #{:file-symbols :semantic-tokens} intent) (answered-in-time ask retry-pauses)
+      most-milliseconds (task/within most-milliseconds (ask))
       :else (ask))))

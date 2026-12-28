@@ -1,6 +1,6 @@
 (ns codecloud.e2e.process
-  "Child processes, each in a group of its own outside Windows, so a kill
-  ends everything a process started."
+  "Child processes, each in a group of its own outside Windows, so killing
+  one ends all it started."
   (:require ["child_process" :as child-process]
             ["fs" :as fs]
             ["net" :as net]
@@ -10,13 +10,12 @@
 (def windows? (= "win32" js/process.platform))
 
 (defn- executable
-  "Windows runs npm's tools through .cmd files."
+  "npm's tools are .cmd files on Windows."
   [command]
   (if (and windows? (contains? #{"npx" "npm"} command)) (str command ".cmd") command))
 
 (defn- quoted-for-cmd
-  "A word as cmd.exe reads it whole; Node passes a .cmd file's arguments
-  through cmd.exe unquoted."
+  "Node passes arguments to cmd.exe unquoted."
   [word]
   (if (re-find #"[\s&()^|<>\"]" word)
     (str "\"" (string/replace word "\"" "\"\"") "\"")
@@ -33,8 +32,7 @@
                     (.close server (fn [] (fulfill port))))))))))
 
 (defn kill-tree!
-  "Kills `child` and everything it started, resolving once it has exited
-  or ten seconds have passed."
+  "Resolves once it has exited, or after ten seconds."
   [^js child]
   (let [patience-milliseconds 10000]
     (p/create
@@ -56,16 +54,13 @@
     children))
 
 (defn delete!
-  "Deletes `target`, resolving either way. Windows refuses to delete a file
-  a process holds, as a process just killed may for a moment, so this
-  retries."
+  "Resolves either way. Retries, since Windows won't delete a file still held."
   [target]
   (.catch (.rm (.-promises fs) target #js {:recursive true :force true :maxRetries 10 :retryDelay 200})
           (constantly nil)))
 
 (defn- stop-tree!
-  "Asks a process group to end, so a driver can close what it started, and
-  kills it after `grace-milliseconds`."
+  "Asks first, then kills after `grace-milliseconds`."
   [^js child grace-milliseconds]
   (if windows?
     (kill-tree! child)
@@ -74,15 +69,12 @@
           (catch :default _ nil))
         (js/setTimeout #(kill-tree! child) grace-milliseconds))))
 
-(defn stop-all!
-  "Stops every process started here that is still running."
-  [grace-milliseconds]
+(defn stop-all! [grace-milliseconds]
   (doseq [child @running]
     (stop-tree! child grace-milliseconds)))
 
 (defn start!
-  "Starts a process whose output goes to `log-file`, to a pipe when
-  `pipe-output?`, or nowhere."
+  "Output goes to `log-file`, to a pipe with `pipe-output?`, or nowhere."
   [command arguments {:keys [cwd env log-file pipe-output?]}]
   (let [output (cond log-file (fs/openSync log-file "a") pipe-output? "pipe" :else "ignore")
         spawned (executable command)
@@ -100,8 +92,7 @@
     child))
 
 (defn run
-  "Runs a command to its end, stopping it after `timeout-seconds`, and
-  resolves to {:code :seconds :timed-out?}."
+  "Resolves to {:code :seconds :timed-out?}."
   [command arguments {:keys [timeout-seconds] :as options}]
   (p/create
    (fn [fulfill _reject]

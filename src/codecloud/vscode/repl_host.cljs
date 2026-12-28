@@ -1,7 +1,6 @@
 (ns codecloud.vscode.repl-host
-  "One REPL tab of a cloud: finds the project's nREPL server through its
-  port file, keeps one connection, and relays evaluations and replies. Each
-  function takes {:repl :root-directory :post! :read-text}."
+  "A REPL tab's connection to the project's nREPL server. Functions take
+  {:repl :root-directory :post! :read-text}."
   (:require ["path" :as path]
             [clojure.string :as string]
             [codecloud.io.files :as files]
@@ -13,19 +12,14 @@
             [codecloud.protocol :as protocol]))
 
 (def ^:private port-files
-  "Files nREPL servers write their port into, relative to the folder they
-  serve, that of nREPL itself, Leiningen, and nbb, then that of
-  shadow-cljs."
+  "Of nREPL, Leiningen, nbb, and shadow-cljs."
   [".nrepl-port" ".shadow-cljs/nrepl.port"])
 
 (def ^:private local-hosts
-  "Where a server named by a port file listens, on the IPv4 loopback or
-  else the IPv6 one, since servers bind to either."
+  "Servers bind to either loopback."
   ["127.0.0.1" "::1"])
 
-(defn create
-  "The state of a REPL tab that has not connected yet."
-  []
+(defn create []
   (atom {:connection nil :opening nil :attempt 0 :pending #{} :closing? false}))
 
 ;; Finding the server
@@ -41,9 +35,8 @@
   (let [parent (path/dirname directory)]
     (cons directory (when (not= parent directory) (lazy-seq (folders-upward parent))))))
 
-(defn find-port
-  "Resolves to {:port :port-file} for the nearest port file in
-  `directory` or a folder above it, or nil when there is none."
+(defn- find-port
+  "Resolves to {:port :port-file}, the nearest at or above `directory`, or nil."
   [directory]
   (letfn [(search [candidates]
             (if-let [candidate (first candidates)]
@@ -60,9 +53,7 @@
   (post! (protocol/message :host/repl-status (assoc fields :status status))))
 
 (defn- post-output!
-  "Passes a reply to the view, with an exception's description cut to its
-  first line, since some servers print a whole stack into it, and a value
-  the server cut short marked so."
+  "Some servers print a whole stack into an exception, so only its first line goes."
   [{:keys [post!]} {:keys [value status] :as reply}]
   (let [longest-description 200
         description (some-> (:ex reply) string/split-lines first)]
@@ -72,8 +63,7 @@
                                (and value (some #{"nrepl.middleware.print/truncated"} status)) (assoc :value (str value " …")))))))
 
 (defn- runtime-label
-  "What the server runs, read from its describe reply's versions, such as
-  Clojure 1.12.0, or nil."
+  "Such as Clojure 1.12.0, or nil."
   [versions]
   (some (fn [[version-key runtime]]
           (when-let [{:keys [version-string]} (get versions version-key)]
@@ -92,18 +82,14 @@
       (str "Could not reach port " port named-by ": " (.-message error)))))
 
 (defn- namespace-habits
-  "How a server treats namespaces, read from its versions. nbb runs code
-  in the namespace its last ns form named, so code for another namespace
-  needs an ns form first."
+  "nbb runs code in the namespace of its last ns form, whatever the request says."
   [versions]
   (if (some #(contains? versions %) [:nbb :nbb-nrepl])
     {:honors-ns? false :switches-by-ns-form? true}
     {}))
 
 (defn- announce-connected!
-  "Tells the view the connection opened, naming what the server runs once
-  it says, or after a moment without an answer, and notes how the server
-  treats namespaces. Resolves to the connection once announced."
+  "Waits a moment for the server to say what it runs. Resolves to the connection."
   [{:keys [repl] :as context} connection port]
   (js/Promise.
    (fn [fulfill _reject]
@@ -133,9 +119,8 @@
                                            :message (if deliberate? "Disconnected." "The REPL server closed the connection.")}))))
 
 (defn- connect-any
-  "Resolves to a connection to the first of `hosts` that takes one at
-  `port`. When every host refuses, or a later one cannot be tried, such
-  as IPv6 on a machine without it, rejects with the first refusal."
+  "Resolves to a connection to the first host that takes one. Rejects with
+  the first refusal."
   [hosts port callbacks]
   (task/recover (nrepl/connect (assoc callbacks :host (first hosts) :port port))
                 (fn [^js error]
@@ -146,8 +131,8 @@
                     (task/rejected error)))))
 
 (defn- take-connection!
-  "Only for `connect-to!`. Attempts can overlap, so one overtaken by a newer
-  attempt closes its connection and rejects."
+  "Only for `connect-to!`. Attempts can overlap, so one overtaken by a
+  newer attempt closes its connection and rejects."
   [{:keys [repl] :as context} connection port latest-attempt?]
   (if (latest-attempt?)
     (let [previous-connection (:connection @repl)]
@@ -163,8 +148,8 @@
         (task/rejected (js/Error. "A newer connection took this one's place.")))))
 
 (defn- ^:async connect-to!
-  "Always dials; to reuse a connection, call `open!`. `target` is a
-  {:host :port}, or nil to take the port from a port file."
+  "Always dials. To reuse a connection, call `open!`. `target` is {:host
+  :port}, or nil for the port file's."
   [{:keys [root-directory] :as context} target latest-attempt?]
   (try
     (let [{:keys [host port] :as server} (await (or target (find-port root-directory)))]
@@ -184,8 +169,8 @@
       (throw attempt-error))))
 
 (defn- ^:async forget-once-settled
-  "Hand callers this instead of the attempt itself, so that `open!` stops
-  reusing the attempt once it has finished."
+  "Give callers this and not the attempt, so `open!` stops reusing it once
+  it has finished."
   [repl opening-attempt]
   (try
     (await opening-attempt)
@@ -196,9 +181,7 @@
                       tab-state))))))
 
 (defn- open!
-  "Resolves to the REPL's connection, opening one first when there is none
-  or when `target` names a server, else the server a port file names.
-  Rejects after telling the view why."
+  "Resolves to the connection, opened first if needed."
   [{:keys [repl] :as context} target]
   (let [{:keys [connection opening]} @repl]
     (cond
@@ -209,24 +192,18 @@
               (swap! repl assoc :opening opening-attempt)
               (forget-once-settled repl opening-attempt)))))
 
-(defn announce!
-  "Tells the view about the open connection again, as after it reloaded."
-  [{:keys [repl] :as context}]
+(defn announce! [{:keys [repl] :as context}]
   (when-let [connection (:connection @repl)]
     (announce-connected! context connection (:port connection))))
 
 (defn connect!
-  "Connects to the server at the :host and :port the view sent, or
-  without a port to the one a port file names, telling the view how it
-  went."
+  "Without a port, takes the port file's."
   [{:keys [repl] :as context} {:keys [host port]}]
   (if (and (nil? port) (:connection @repl))
     (announce! context)
     (task/recover (open! context (when port {:host host :port port})) (fn [_error] nil))))
 
-(defn close!
-  "Closes the REPL's connection, or gives up the one opening."
-  [{:keys [repl] :as context}]
+(defn close! [{:keys [repl] :as context}]
   (let [{:keys [connection opening]} (swap! repl update :attempt inc)]
     (cond
       connection (do (swap! repl assoc :closing? true)
@@ -247,10 +224,8 @@
   (post-output! context reply))
 
 (defn- send-request!
-  "Starts request `id` by calling `start!` with the connection, connecting
-  first when needed, or ends the request as not connected. `reply-id`,
-  the id the view knows, is `id` unless given. Resolves to whether it was
-  sent."
+  "`reply-id` is the id the view knows, when that isn't `id`. Resolves to
+  whether it was sent."
   ([context id start!] (send-request! context id id start!))
   ([{:keys [repl] :as context} id reply-id start!]
    (-> (open! context nil)
@@ -263,8 +238,7 @@
                        false)))))
 
 (defn- trouble
-  "What went wrong, as a reply reports it, one of :interrupted, :closed
-  for a connection that ended, and :failed, or nil."
+  ":interrupted, :closed, :failed, or nil."
   [{:keys [ex status]}]
   (cond
     (some #{"interrupted"} status) :interrupted
@@ -278,8 +252,7 @@
     ["done" "eval-error"]))
 
 (defn- passed-output!
-  "Passes a reply's printed output and errors to the view under
-  `reply-id`, leaving out values and the end."
+  "Without values and the end."
   [context reply-id reply]
   (note-namespace! context reply)
   (let [output (select-keys reply [:out :err :ex])]
@@ -287,16 +260,14 @@
       (post-output! context (assoc output :id reply-id)))))
 
 (defn- probe-able?
-  "True for a namespace name that reads as a symbol, so a probe can name
-  it in code."
+  "Reads as a symbol, so code can name it."
   [namespace-name]
   (boolean (re-matches #"[^\s()\[\]{}\"';@^`~\\]+" (str namespace-name))))
 
 (defn- request-until-done
-  "Makes an nREPL request, which gets many replies, something to `await`.
-  A dropped connection does not reject it: it arrives as a done reply marked
-  connection-closed. For parts of a request the view follows, use
-  `run-part!`."
+  "Resolves to the last reply. A dropped connection arrives as a done reply
+  marked connection-closed, and doesn't reject. For parts of a request the
+  view follows, use `run-part!`."
   [send-with-handler! on-reply]
   (js/Promise.
    (fn [fulfill _reject]
@@ -306,9 +277,7 @@
                              (fulfill nil)))))))
 
 (defn- ^:async namespace-known
-  "Resolves to whether the REPL has namespace `namespace-name`, asking it
-  with find-ns once per connection. A REPL that cannot answer counts as
-  having it, so the code goes as it is."
+  "Asks once per connection. A REPL that can't answer counts as knowing it."
   [{:keys [repl] :as context} namespace-name]
   (if (contains? (:known-namespaces @repl) namespace-name)
     true
@@ -326,9 +295,9 @@
       (catch :default _probe-error true))))
 
 (defn- run-part!
-  "For requests made of several nREPL messages, such as a load of several
-  files. `send-part!` takes the connection and a reply handler. On false, the
-  view has already heard request `request-id` end, so send no more parts."
+  "For requests made of several nREPL messages. `send-part!` takes the
+  connection and a reply handler. On false, the view has already heard
+  request `request-id` end, so send no more parts."
   [{:keys [repl] :as context} part-id request-id send-part!]
   (js/Promise.
    (fn [fulfill _reject]
@@ -336,8 +305,8 @@
            on-reply (fn [reply]
                       (passed-output! context request-id reply)
                       (when-let [reply-trouble (trouble reply)] (reset! part-trouble reply-trouble))
-                      ;; Told as the reply arrives, so a connection closing
-                      ;; ends the request before the view hears it closed.
+                      ;; As the reply arrives, so a connection that closes
+                      ;; ends the request before the view hears of it.
                       (when (nrepl/done? reply)
                         (swap! repl update :pending disj part-id)
                         (when @part-trouble
@@ -347,9 +316,7 @@
                   (fn [sent?] (when-not sent? (fulfill false))))))))
 
 (defn- ^:async load-ns-form-then!
-  "Evaluates the ns form of the file at `path`, then calls `continue!`,
-  ending request `id` when the file names no such namespace or the form
-  fails."
+  "Ends request `id` when the form fails, or the file names another namespace."
   [{:keys [repl read-text root-directory] :as context} {:keys [id path] namespace-name :ns} continue!]
   (let [end-unloaded! #(post-output! context {:id id :status ["done" "namespace-not-found"]})]
     (try
@@ -376,8 +343,7 @@
   (boolean (re-find (if by-ns-form-only? #"^\s*\(ns\s" #"^\s*\((?:ns|in-ns)\s") code)))
 
 (defn- as-ns-form
-  "`code` for a server that switches namespaces only by an ns form, a lone
-  in-ns form becoming the ns form that switches there."
+  "A lone in-ns becomes an ns form, for servers that only follow those."
   [code]
   (let [forms (read-code code)
         [{:keys [kind children]}] forms
@@ -387,9 +353,7 @@
       code)))
 
 (defn- run-in-namespace!
-  "Evaluates `request` on `connection`, moving a server that ignores the
-  namespace asked for into it first by an ns form, where in-ns does
-  nothing."
+  "Sends an ns form first to a server that ignores the namespace asked for."
   [{:keys [repl] :as context} connection {:keys [id] namespace-name :ns :as request} on-reply]
   (let [{:keys [honors-ns? current-ns switches-by-ns-form?]} @repl
         {:keys [code] :as request} (cond-> request switches-by-ns-form? (update :code as-ns-form))]
@@ -403,9 +367,7 @@
       (nrepl/evaluate! connection request on-reply))))
 
 (defn evaluate!
-  "Evaluates code the view sent, loading first the ns form of a namespace
-  the REPL lacks. A server answering from outside the namespace asked for
-  is moved into it before each evaluation."
+  "Loads the ns form first when the REPL lacks the namespace."
   [{:keys [repl root-directory] :as context} {:keys [id code path line column] :as message}]
   (let [namespace-name (when-not (string/blank? (:ns message)) (:ns message))
         note-ignored-namespace! (fn [ran-in]
@@ -435,7 +397,7 @@
       (send-code!))))
 
 (defn load-file!
-  "Loads a file of the cloud with the text the view holds for it."
+  "With the view's text."
   [{:keys [root-directory] :as context} {:keys [id code path]}]
   (send-request! context id
                  (fn [connection]
@@ -443,9 +405,7 @@
                                      #(relay! context %)))))
 
 (defn ^:async load-files!
-  "Loads the files at `paths`, in order, with the texts VS Code holds for
-  them, as request `id`, noting each as it loads and ending at the first
-  that fails or after the last."
+  "With VS Code's texts. Stops at the first that fails."
   [{:keys [read-text root-directory] :as context} {:keys [id paths]}]
   (let [end-failed! (fn [failure-message]
                       (post-output! context {:id id :err (str failure-message "\n") :status ["done" "eval-error"]}))]
@@ -468,10 +428,7 @@
       (catch :default read-error
         (end-failed! (.-message ^js read-error))))))
 
-(defn interrupt!
-  "Asks the server to stop every evaluation of this tab still running,
-  saying once, beside the evaluation, when it cannot."
-  [{:keys [repl] :as context}]
+(defn interrupt! [{:keys [repl] :as context}]
   (when-let [connection (:connection @repl)]
     (let [told? (atom false)]
       (doseq [id (:pending @repl)]

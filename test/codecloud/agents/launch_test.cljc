@@ -1,5 +1,5 @@
 (ns codecloud.agents.launch-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.test :refer [deftest is testing]]
             [codecloud.agents.launch :as launch]))
 
 (deftest commands-that-start-agents
@@ -24,7 +24,7 @@
   (is (nil? (launch/launched-agent nil))))
 
 (defn- typed-lines
-  "The command lines `chunks` of keys end, read one chunk after another."
+  "Reads one chunk after another."
   [& chunks]
   (:lines (reduce (fn [{:keys [typing lines]} output]
                     (let [typed-text (launch/typed typing output)]
@@ -43,3 +43,44 @@
   (is (= [] (typed-lines "claude\u0003" "\r")) "Ctrl+C drops the line")
   (is (= [] (typed-lines "   \r")))
   (is (= "Claude Code" (some launch/launched-agent (typed-lines "claude\r")))))
+
+(deftest the-hub-as-claude-code-reads-it
+  (is (= {"mcpServers" {"codecloud" {"type" "http"
+                                     "url" "http://127.0.0.1:7000/mcp"
+                                     "headers" {"Authorization" "Bearer abc123"}}}}
+         (launch/hub-config "codecloud" "http://127.0.0.1:7000/mcp" "abc123"))))
+
+(defn- start-command [shell-file claude-command hub-config-file]
+  (launch/agent-command {:claude-command claude-command :shell-file shell-file :hub-config-file hub-config-file}))
+
+(deftest claude-code-starts-with-the-hub-in-each-shell
+  (testing "a POSIX shell keeps the path literal in single quotes"
+    (is (= "claude --mcp-config '/home/lor/.config/Code/hub.json'"
+           (start-command "/bin/bash" "claude" "/home/lor/.config/Code/hub.json")))
+    (is (= "claude --mcp-config '/home/it'\\''s/hub.json'"
+           (start-command "/usr/bin/zsh" "claude" "/home/it's/hub.json"))))
+  (testing "PowerShell keeps it literal too, and a quote inside doubles"
+    (is (= "claude --mcp-config 'C:\\Users\\Lor Lyons\\hub.json'"
+           (start-command "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" "claude" "C:\\Users\\Lor Lyons\\hub.json")))
+    (is (= "claude --mcp-config 'C:\\Users\\O''Neil\\hub.json'"
+           (start-command "pwsh" "claude" "C:\\Users\\O'Neil\\hub.json"))))
+  (testing "the command interpreter takes double quotes"
+    (is (= "claude --mcp-config \"C:\\Users\\Lor Lyons\\hub.json\""
+           (start-command "C:\\Windows\\System32\\cmd.exe" "claude" "C:\\Users\\Lor Lyons\\hub.json")))))
+
+(deftest a-claude-command-path-with-spaces-is-quoted-for-its-shell
+  (let [spaced "C:\\Program Files\\nodejs\\claude.cmd"]
+    (is (= "& \"C:\\Program Files\\nodejs\\claude.cmd\" --mcp-config 'C:\\hub.json'"
+           (start-command "powershell.exe" spaced "C:\\hub.json"))
+        "PowerShell needs its call operator before a quoted path")
+    (is (= "\"C:\\Program Files\\nodejs\\claude.cmd\" --mcp-config \"C:\\hub.json\""
+           (start-command "cmd.exe" spaced "C:\\hub.json")))
+    (is (= "\"/opt/my tools/claude\" --mcp-config '/tmp/hub.json'"
+           (start-command "/bin/sh" "/opt/my tools/claude" "/tmp/hub.json")))))
+
+(deftest claude-code-starts-without-the-hub-when-none-serves
+  (is (= "claude" (start-command "/bin/bash" "claude" nil)))
+  (is (= "& \"C:\\Program Files\\claude.exe\"" (start-command "pwsh.exe" "C:\\Program Files\\claude.exe" nil))))
+
+(deftest the-command-that-starts-claude-code-reads-as-claude-code
+  (is (= "Claude Code" (launch/launched-agent (start-command "/bin/bash" "claude" "/tmp/hub.json")))))

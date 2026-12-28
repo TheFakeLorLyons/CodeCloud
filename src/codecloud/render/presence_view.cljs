@@ -1,7 +1,6 @@
 (ns codecloud.render.presence-view
-  "Where agents work, drawn every frame of the working tree: badges at the
-  lines agents work at, fading bands over lines they read, glowing changed
-  lines, change counts per page, and pins that fly to their line."
+  "Where agents work: badges at their lines, fading bands over lines read,
+  glowing changes, and pins."
   (:require [clojure.string :as string]
             [codecloud.presentation.color :as color]
             [codecloud.presentation.page :as page]
@@ -13,51 +12,41 @@
             [codecloud.render.planes :as planes]))
 
 (defn create-layer
-  "The presence's layer, its elements over the labels in `labels-root`
-  sending clicks to `dispatch`, with the meshes it draws on pages."
+  "Clicks go to `dispatch`."
   [^js labels-root dispatch]
   (let [root (dom/element [:div.presence-layer])]
     (.after labels-root root)
     {:root root
      :dispatch dispatch
-     :badges (atom {})
-     :pins (atom {})
      :chips (atom [])
      :meshes (atom [])
-     :index (atom nil)
-     :colors (atom {})}))
+     :shown (atom {:badges {} :pins {} :index nil})}))
 
 ;; What the layer knows of pages
 
 (defn- paths-to-pages
-  "Map from file path to page id for the shown snapshot, worked out once
-  for each snapshot."
-  [{:keys [index]} snapshot]
-  (let [[indexed-snapshot by-path] @index]
+  "Worked out once for each snapshot."
+  [{:keys [shown]} snapshot]
+  (let [[indexed-snapshot by-path] (:index @shown)]
     (if (identical? indexed-snapshot snapshot)
       by-path
       (let [built (presence-state/page-index snapshot)]
-        (reset! index [snapshot built])
+        (swap! shown assoc :index [snapshot built])
         built))))
 
-(defn- showing?
-  "True when a page is in view, in the cloud or in a grid cell."
-  [page-object]
+(defn- showing? [page-object]
   (and page-object (:on-screen? page-object) (not (:leaving? page-object)) (> (:opacity page-object 0) 0.05)))
 
 (def ^:private cell-room
-  "Pixels a mark needs inside a grid cell's edges, [left right], a badge's
-  circle centered on its point, a pin starting just right of its point,
-  and a chip ending just left of its point."
+  "[left right] pixels a mark needs inside a grid cell."
   {:badge [14 14] :pin [2 32] :chip [80 4]})
 
 (defn- file-line-count [page-object path]
   (some #(when (= path (:path %)) (:line-count %)) (:files (:visual page-object))))
 
 (defn- line-point
-  "Screen point of line `line` of `path`, counted from one, at the page's
-  left edge or with `right?` its right edge, or nil when the page does
-  not hold the file. A line past the file's end stands at its last."
+  "On the page's left edge, or its right with `right?`. nil when the page
+  doesn't hold the file."
   [page-object path line right?]
   (when-let [line-count (file-line-count page-object path)]
     (when-let [[_ y] (editing-view/line-screen-point page-object path (dec (min (max 1 (or line 1)) (max 1 line-count))) 0)]
@@ -72,26 +61,16 @@
         (when-not (pages/hidden-at? page-object point)
           point)))))
 
-(defn- color-hex [{:keys [colors]} hue theme-key]
-  (let [color-key [:hex hue theme-key]]
-    (or (get @colors color-key)
-        (let [made (color/oklch->hex (presence-state/agent-color hue theme-key))]
-          (swap! colors assoc color-key made)
-          made))))
+(def ^:private color-hex
+  (memoize (fn [hue theme-key] (color/oklch->hex (presence-state/agent-color hue theme-key)))))
 
-(defn- color-rgb [{:keys [colors]} hue theme-key]
-  (let [color-key [:rgb hue theme-key]]
-    (or (get @colors color-key)
-        (let [made (color/oklch->rgb (presence-state/agent-color hue theme-key))]
-          (swap! colors assoc color-key made)
-          made))))
+(def ^:private color-rgb
+  (memoize (fn [hue theme-key] (color/oklch->rgb (presence-state/agent-color hue theme-key)))))
 
 ;; Bands, glows, and gutter marks
 
 (defn- covered-spans
-  "Page-local rectangles covering lines `start` to `end` of `path`, the
-  whole file when the lines are unknown, clipped to the file, or none on a
-  page showing its committed text."
+  "The whole file when the lines aren't known."
   [page-object path start end]
   (when-let [line-count (when-not (get-in page-object [:visual :committed?]) (file-line-count page-object path))]
     (let [{:keys [geometry files]} (:visual page-object)
@@ -101,9 +80,8 @@
       (page/line-spans geometry files path first-shown last-shown))))
 
 (defn- marks
-  "Every rectangle to draw this frame: {:page-object :x :y :width :height
-  :z :rgb :opacity}."
-  [layer {:keys [agents]} page-of-path page-layer now theme-key]
+  "[{:page-object :x :y :width :height :z :rgb :opacity}]."
+  [{:keys [agents]} page-of-path page-layer now theme-key]
   (let [;; Strengths at their freshest: a read's band stays faint, while a
         ;; change glows and marks its gutter strongly at first.
         band-strength 0.2
@@ -111,7 +89,7 @@
         gutter-strength 0.9
         gutter-width 0.3
         removal-height 0.16
-        ;; A change pulses for its first seconds, so the eye finds it.
+        ;; Pulses for a few seconds, to catch the eye.
         pulse-milliseconds 8000
         pulse-period 1200
         page-for (fn [file-path]
@@ -124,7 +102,7 @@
                  strength (presence-state/fade at now presence-state/read-lifetime)]
            :when (and page-object (pos? strength))
            span (covered-spans page-object path start end)]
-       (assoc span :page-object page-object :z 0.006 :rgb (color-rgb layer hue theme-key)
+       (assoc span :page-object page-object :z 0.006 :rgb (color-rgb hue theme-key)
                    :opacity (* band-strength strength (:opacity page-object))))
      (for [{:keys [hue changes]} agents
            {:keys [path start end added at]} changes
@@ -135,7 +113,7 @@
                          (* (- 1 (/ age pulse-milliseconds))
                             (+ 0.5 (* 0.5 (js/Math.sin (/ (* 2 js/Math.PI age) pulse-period)))))
                          0)
-                 rgb (color-rgb layer hue theme-key)
+                 rgb (color-rgb hue theme-key)
                  removal? (and start (= 0 added))]
            :when (and page-object (pos? strength))
            {:keys [x y width height] :as span} (covered-spans page-object path start end)
@@ -148,10 +126,7 @@
        (assoc mark :page-object page-object :rgb rgb
                    :opacity (* (:opacity mark) (:opacity page-object)))))))
 
-(defn- draw-marks!
-  "Draws each rectangle on its page with a mesh from the pool, hiding the
-  meshes left over."
-  [layer drawn]
+(defn- draw-marks! [layer drawn]
   (let [most-marks 600
         shown (take most-marks drawn)]
     (doseq [[index {:keys [page-object x y z width height opacity] [red green blue] :rgb}] (map-indexed vector shown)]
@@ -165,16 +140,12 @@
 
 ;; Badges
 
-(defn- set-title!
-  "Names `element` `title` on hover and for screen readers."
-  [^js element title]
+(defn- set-title! [^js element title]
   (when (not= title (.getAttribute element "title"))
     (.setAttribute element "title" title)
     (.setAttribute element "aria-label" title)))
 
-(defn- show-on-page!
-  "Shows `element` at the screen point [x y], fading with `page-object`."
-  [^js element [x y] page-object]
+(defn- show-on-page! [^js element [x y] page-object]
   (let [style (.-style element)]
     (set! (.-transform style) (dom/translation x y))
     (set! (.-opacity style) (str (:opacity page-object 1)))
@@ -189,11 +160,11 @@
                 [:span.agent-doing]
                 [:span.agent-initials]]))
 
-(defn- badge-at! [{:keys [^js root badges] :as layer} agent-id]
-  (or (:element (get @badges agent-id))
+(defn- badge-at! [{:keys [^js root shown] :as layer} agent-id]
+  (or (get-in @shown [:badges agent-id :element])
       (let [^js element (badge-element layer agent-id)]
         (.appendChild root element)
-        (swap! badges assoc-in [agent-id :element] element)
+        (swap! shown assoc-in [:badges agent-id :element] element)
         element)))
 
 (defn- badge-title [{agent-name :name :keys [doing intent present? place]}]
@@ -209,16 +180,14 @@
     (- 1 (* (- 1 clipped) (- 1 clipped) (- 1 clipped)))))
 
 (defn- badge-point
-  "Where agent `agent-id`'s badge is drawn this frame, flying for a moment
-  after it moved from its last place to `target`, its new one, each end
-  read from where its page is now."
-  [{:keys [badges]} agent-id target page-of-path page-layer now]
+  "Flies for a moment when the agent moves. Both ends follow their pages."
+  [{:keys [shown]} agent-id target page-of-path page-layer now]
   (let [flight-milliseconds 700
-        known (get @badges agent-id)
+        known (get-in @shown [:badges agent-id])
         {:keys [previous moved-at]} (if (= target (:shown-target known))
                                       known
                                       (let [moved {:shown-target target :previous (:shown-target known) :moved-at now}]
-                                        (swap! badges update agent-id merge moved)
+                                        (swap! shown update-in [:badges agent-id] merge moved)
                                         moved))
         point-of (fn [{:keys [path line]}]
                    (let [page-object (pages/page-of page-layer (get page-of-path path))]
@@ -233,9 +202,8 @@
              (+ (second from-point) (* progress (- (second to-point) (second from-point))))])))
 
 (defn- draw-badges!
-  "Places each agent's badge beside the line it works at, agents at one
-  place stacked, and hides the badges of agents with no place in view."
-  [{:keys [badges] :as layer} {:keys [agents following]} page-of-path page-layer now theme-key]
+  "Agents at one place stack."
+  [{:keys [shown] :as layer} {:keys [agents following]} page-of-path page-layer now theme-key]
   (let [stack-pixels 26
         readable-pixels 4
         placed (for [{:keys [id place] :as agent} agents
@@ -258,20 +226,20 @@
         (dom/set-text! (dom/find-in element ".agent-initials") initials)
         (dom/set-text! (dom/find-in element ".agent-doing") (or doing ""))
         (set-title! element (badge-title agent))
-        (.setProperty (.-style element) "--agent" (color-hex layer hue theme-key))
+        (.setProperty (.-style element) "--agent" (color-hex hue theme-key))
         (dom/toggle-class! element "is-compact" (or (some? (:clip page-object))
                                                      (< (:pixels-per-unit page-object 0) readable-pixels)))
         (dom/toggle-class! element "is-gone" (false? present?))
         (dom/toggle-class! element "is-followed" (= following id))
         (show-on-page! element point page-object)))
-    (doseq [[agent-id {:keys [^js element]}] @badges
+    (doseq [[agent-id {:keys [^js element]}] (:badges @shown)
             :when (and element (not (contains? placed-ids agent-id)))]
       (set! (.. element -style -display) "none"))
     (let [present-ids (into #{} (map :id) agents)]
-      (doseq [[agent-id {:keys [^js element]}] @badges
+      (doseq [[agent-id {:keys [^js element]}] (:badges @shown)
               :when (not (contains? present-ids agent-id))]
         (some-> element .remove)
-        (swap! badges dissoc agent-id)))))
+        (swap! shown update :badges dissoc agent-id)))))
 
 ;; Chips counting the lines changed on a page
 
@@ -286,8 +254,7 @@
        ". CodeCloud credits a change to the agent that last read its file, so the name is a guess."))
 
 (defn- chip-point
-  "Where a page's chip stands, at its top right corner, kept inside the
-  page's grid cell and below the cell's top as the page scrolls."
+  "The page's top right corner, kept inside its grid cell."
   [{:keys [clip] :as page-object}]
   (let [[left-room right-room] (:chip cell-room)
         chip-rise 24
@@ -298,10 +265,7 @@
                                  right-room)]
     [x (if clip (max y (+ (:top clip) chip-rise)) y)]))
 
-(defn- draw-chips!
-  "Puts a chip counting lines added and removed at the top right corner
-  of each page in view with recent changes."
-  [layer presence-state page-of-path page-layer now]
+(defn- draw-chips! [layer presence-state page-of-path page-layer now]
   (let [shown (for [[page-id total] (presence-state/page-changes presence-state page-of-path now)
                     :let [page-object (pages/page-of page-layer page-id)
                           point (when (showing? page-object) (chip-point page-object))]
@@ -327,17 +291,16 @@
                 [:span.agent-pin-note]]))
 
 (defn- draw-pins!
-  "Places each pin at the right edge of its line, its note beside it while
-  the page reads large enough, and lets go of pins dismissed."
-  [{:keys [^js root pins] :as layer} {:keys [agents] pin-list :pins} page-of-path page-layer theme-key]
+  "The note shows once the page is readable."
+  [{:keys [^js root shown] :as layer} {:keys [agents pins]} page-of-path page-layer theme-key]
   (let [readable-pixels 6
         by-id (into {} (map (juxt :id identity)) agents)
-        live-ids (into #{} (map :id) pin-list)]
-    (doseq [{:keys [id agent-id path line note]} pin-list]
-      (let [^js element (or (get @pins id)
+        live-ids (into #{} (map :id) pins)]
+    (doseq [{:keys [id agent-id path line note]} pins]
+      (let [^js element (or (get-in @shown [:pins id])
                             (let [made (pin-element layer id)]
                               (.appendChild root made)
-                              (swap! pins assoc id made)
+                              (swap! shown assoc-in [:pins id] made)
                               made))
             page-object (pages/page-of page-layer (get page-of-path path))
             point (when (showing? page-object) (line-point page-object path line true))
@@ -348,24 +311,23 @@
           (do
             (dom/set-text! (dom/find-in element ".agent-pin-note") note)
             (set-title! element title)
-            (.setProperty (.-style element) "--agent" (color-hex layer (or hue 220) theme-key))
+            (.setProperty (.-style element) "--agent" (color-hex (or hue 220) theme-key))
             (dom/toggle-class! element "is-compact" (or (some? (:clip page-object))
                                                          (< (:pixels-per-unit page-object 0) readable-pixels)))
             (show-on-page! element point page-object)))))
-    (doseq [[pin-id ^js element] @pins
+    (doseq [[pin-id ^js element] (:pins @shown)
             :when (not (contains? live-ids pin-id))]
       (.remove element)
-      (swap! pins dissoc pin-id))))
+      (swap! shown update :pins dissoc pin-id))))
 
 (defn update!
-  "Draws where agents work in the shown working tree, and nothing while a
-  commit shows."
+  "Nothing while a commit shows."
   [layer page-layer {:keys [snapshot] presence-state :presence} theme-key]
   (let [now (js/Date.now)
         working? (= :working-tree (:id snapshot))
         shown (if working? presence-state {:agents [] :pins []})
         page-of-path (if working? (paths-to-pages layer snapshot) {})]
-    (draw-marks! layer (marks layer shown page-of-path page-layer now theme-key))
+    (draw-marks! layer (marks shown page-of-path page-layer now theme-key))
     (draw-badges! layer shown page-of-path page-layer now theme-key)
     (draw-chips! layer shown page-of-path page-layer now)
     (draw-pins! layer shown page-of-path page-layer theme-key)))

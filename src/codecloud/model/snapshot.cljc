@@ -1,6 +1,5 @@
 (ns codecloud.model.snapshot
-  "A snapshot, which is one moment of a codebase, its measured pages with
-  the edges and cycles between them."
+  "One moment of a codebase: its measured pages, edges, and cycles."
   (:require [codecloud.languages :as languages]
             [codecloud.languages.catalog :as catalog]
             [codecloud.model.cycles :as cycles]
@@ -20,8 +19,7 @@
     (vec (take most-listed (sort-by (juxt (comp - :score) :path :line) hotspots)))))
 
 (defn- platform-severity
-  "How loud a cycle on `platform` is. Clojure refuses to load one, and the
-  catalog says for other languages."
+  "Clojure refuses to load a cycle. The catalog says for other languages."
   [platform]
   (if (contains? catalog/clojure-platforms platform) :error (catalog/cycle-severity platform)))
 
@@ -29,12 +27,11 @@
   (assoc found-cycle :severity (if (some #(= :error (platform-severity %)) (:platforms found-cycle)) :error :warning)))
 
 (defn build-snapshot
-  "Snapshot of file facts with :id, :label, :time, and optional :weights and
-  :include-paths. Manifests guide resolution without becoming pages, and a
-  page of only ignored files is marked :ignored?."
+  "Manifests guide resolution without becoming pages."
   [all-facts {:keys [id label weights include-paths] taken-at :time}]
   (let [manifests (filterv :manifest all-facts)
-        file-facts (resolution/resolve-imports (languages/with-companions (filterv (complement :manifest) all-facts))
+        file-facts (resolution/resolve-imports languages/adapters
+                                               (languages/linked (filterv (complement :manifest) all-facts) manifests)
                                                manifests
                                                {:include-paths include-paths})
         {:keys [nodes edges]} (graph/build-graph file-facts)

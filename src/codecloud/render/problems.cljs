@@ -1,6 +1,5 @@
 (ns codecloud.render.problems
-  "Problems VS Code reports in the cloud's files, such as clj-kondo's,
-  underlined on the pages showing them in their severity's color."
+  "Underlines the problems VS Code reports, such as clj-kondo's."
   (:require ["three" :as three]
             [codecloud.presentation.color :as color]
             [codecloud.presentation.page :as page]
@@ -9,17 +8,14 @@
             [codecloud.render.pages :as pages]
             [codecloud.render.planes :as planes]))
 
-(defn create-layer
-  "The meshes marking problems, made as they are needed and kept."
-  []
+(defn create-layer []
   {:marks (atom [])})
 
 (def ^:private severity-colors
   {:error :problem-error :warning :problem-warning :information :problem-information})
 
 (defn- spans
-  "[line from to] for each line `problem` covers, at most three, in screen
-  columns. A problem with no width takes one character."
+  "[[line from to]] in screen columns, for three lines at most."
   [{:keys [line column end-line end-column]} line-length]
   (let [most-lines 3]
     (for [covered (range line (inc (min end-line (+ line most-lines -1))))
@@ -28,10 +24,8 @@
       [covered from (max to (inc from))])))
 
 (defn update-marks!
-  "Marks the problems in `diagnostics`, a map of each file's path to its
-  problems, on every page on screen whose code shows as text, hints left
-  unmarked, and none on a page showing its committed text. Lines being
-  edited are read from their buffers."
+  "`diagnostics` is {path problems}. Hints aren't marked. Edited lines are
+  read from their buffers."
   [layer page-layer {:keys [diagnostics buffers]} theme-name]
   (let [most-marks 400
         text-showing 0.4
@@ -54,8 +48,7 @@
       (let [^js mesh (planes/pooled-mesh! (:marks layer) index)
             {:keys [character-width]} (:geometry visual)
             width (* character-width columns)
-            ;; A third of a pixel short of two pixels thick, and just below
-            ;; the letters.
+            ;; Just below the letters, a little under two pixels thick.
             thickness (max 0.07 (/ 1.66 (max 1 pixels-per-unit)))
             ^js material (.-material mesh)]
         (planes/adopt! group mesh)

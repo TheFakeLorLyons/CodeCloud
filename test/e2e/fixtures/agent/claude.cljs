@@ -1,7 +1,8 @@
 (ns claude
   "A stand-in for Claude Code's command line. `mcp get`, `add`, and `remove`
-  keep the registration in the file CODECLOUD_STANDIN_CONFIG names; with no
-  arguments it connects to the hub."
+  keep the registration in the file CODECLOUD_STANDIN_CONFIG names. As an
+  agent it connects to the hub in `--mcp-config`'s file, else to the
+  registered one."
   (:require ["fs" :as fs]
             [clojure.string :as string]
             [codecloud.e2e.agent :as agent]
@@ -26,9 +27,17 @@
     (do (println "No MCP server found with name: codecloud")
         1)))
 
-(defn- run-as-agent []
-  (if-let [registered (agent/registration config-file)]
-    (p/let [_ (agent/connect! registered)]
+(defn- hub-in-config-file [arguments]
+  (when-let [config-path (option-value arguments "--mcp-config")]
+    (let [{:keys [url headers]} (-> (js/JSON.parse (fs/readFileSync config-path "utf8"))
+                                    (js->clj :keywordize-keys true)
+                                    :mcpServers
+                                    :codecloud)]
+      {:url url :token (some-> (:Authorization headers) (string/replace #"^Bearer\s+" ""))})))
+
+(defn- run-as-agent [arguments]
+  (if-let [hub (or (hub-in-config-file arguments) (agent/registration config-file))]
+    (p/let [_ (agent/connect! hub)]
       (println "Claude Code (stand-in) connected to CodeCloud's hub")
       ;; Stays connected until the terminal or the driver stops it.
       (js/setInterval (fn []) 60000)
@@ -41,6 +50,6 @@
                  (and (= "mcp" command) (= "add" subcommand)) (register! more)
                  (and (= "mcp" command) (= "get" subcommand)) (show-registration)
                  (and (= "mcp" command) (= "remove" subcommand)) (do (fs/rmSync config-file #js {:force true}) 0)
-                 (empty? arguments) (run-as-agent)
+                 (not= "mcp" command) (run-as-agent arguments)
                  :else (do (println (str "The stand-in does not know " (string/join " " arguments))) 1))]
     (when (number? code) (.exit js/process code))))

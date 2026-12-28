@@ -23,7 +23,7 @@
    "(restart)"])
 
 (defn- shown
-  "Each row as [text number marks], the marks only those it has."
+  "[[text number marks]]."
   [view]
   (mapv (fn [row]
           [(line-marks/row-text committed edited row)
@@ -60,6 +60,20 @@
             ["(restart)" nil {:change :added :mark "+"}]]
            (shown :committed-and-new))
         "numbers count the committed file, and a new line shows a plus")))
+
+(deftest both-versions-side-by-side-share-their-rows
+  (is (= [["(ns app.core)" "(ns app.core)"]
+          ["(def unused 1)" ""]
+          ["(def port 8080)" "(def port 8081)"]
+          ["" "(def host \"localhost\")"]
+          ["(start)" "(start)"]
+          ["(stop)" "(stop)"]
+          ["" "(restart)"]]
+         (mapv (fn [pair] (mapv #(line-marks/row-text committed edited %) pair))
+               (line-marks/paired-rows committed edited))))
+  (is (= [[:removed :added] [:missing :added]]
+         (mapv #(mapv :change %) (line-marks/paired-rows ["zzzz"] ["(start 1)" "(stop 2)"])))
+      "new code in place of old begins on the same row"))
 
 (deftest a-file-with-nothing-left-keeps-a-row-for-its-seam
   (is (= [{:gap-before :removed}] (line-marks/rows ["a" "b"] [] :current)))

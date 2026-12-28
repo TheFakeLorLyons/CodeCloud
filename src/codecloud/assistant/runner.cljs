@@ -1,7 +1,6 @@
 (ns codecloud.assistant.runner
-  "CodeCloud's assistant at work, streaming a provider's models and replies
-  over HTTP and running a question through the model and the hub's tools.
-  codecloud.vscode.assistant-host supplies the provider, key, and hub."
+  "Runs a question through a model and the hub's tools, over HTTP.
+  codecloud.vscode.assistant-host gives it the provider, key, and hub."
   (:require [codecloud.assistant.conversation :as conversation]
             [codecloud.assistant.providers :as providers]
             [codecloud.io.task :as task]))
@@ -12,9 +11,7 @@
     (catch :default _error nil)))
 
 (defn- fetch!
-  "Resolves to the response to `request`, {:method :url :headers :body},
-  rejecting with the provider's own words when it answers with an
-  error, or with a plain account when it cannot be reached."
+  "Rejects with the provider's own words."
   [{:keys [method url headers body]} signal]
   (-> (js/fetch url (clj->js (cond-> {:method method :headers headers}
                                body (assoc :body (js/JSON.stringify (clj->js body)))
@@ -32,17 +29,13 @@
                                   (task/rejected (js/Error. (providers/error-message (.-status response) (parsed-json text)))))))))))
 
 (defn list-models!
-  "Resolves to the models `provider` offers for `api-key`, as
-  codecloud.assistant.providers/model-list gives them."
+  "See codecloud.assistant.providers/model-list."
   [provider api-key]
   (-> (fetch! (providers/models-request provider api-key) nil)
       (task/then (fn [^js response] (.text response)))
       (task/then (fn [text] (providers/model-list provider (parsed-json text))))))
 
-(defn- read-body!
-  "Resolves once `response`'s body ends, handing each chunk of its text
-  to `on-text`."
-  [^js response on-text]
+(defn- read-body! [^js response on-text]
   (let [^js reader (.getReader (.-body response))
         decoder (js/TextDecoder. "utf-8")]
     (letfn [(step []
@@ -55,9 +48,8 @@
       (step))))
 
 (defn stream-reply!
-  "Resolves to the reply `provider` streams for `request`, handing
-  `on-progress` the reply so far after each chunk. A server that answers
-  whole is read whole."
+  "`on-progress` takes the reply so far. A server that doesn't stream is
+  read whole."
   [{:keys [kind]} request signal on-progress]
   (task/then (fetch! request signal)
              (fn [^js response]
@@ -89,9 +81,8 @@
     (if (seq texts) (apply str (interpose "\n" texts)) "The tool answered with nothing.")))
 
 (defn answer!
-  "Runs the conversation through the model and the hub's tools until the
-  model answers without a tool call, the person stops it, or most-rounds
-  pass."
+  "Until the model answers without a tool call, the person stops it, or
+  most-rounds pass."
   [{:keys [conversation on-change ask! run-tool! titles stopped?]}]
   (let [revise! (fn [change & arguments]
                   (on-change (apply swap! conversation change arguments)))
@@ -144,10 +135,3 @@
                                                                     "Stopped."
                                                                     (.-message error)))))))))]
       (round! 1))))
-
-(defn run-question!
-  "Asks `question` in the conversation held by the options' :conversation,
-  then runs it as answer! does with the same options."
-  [{:keys [conversation on-change] :as options} question]
-  (on-change (swap! conversation conversation/asked question))
-  (answer! options))

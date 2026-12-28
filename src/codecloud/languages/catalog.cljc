@@ -1,195 +1,111 @@
 (ns codecloud.languages.catalog
-  "The kinds of file CodeCloud knows, shared by host and view: languages,
-  and file types without code, such as Markdown, known by name, extension,
-  or shebang. Languages VS Code declares join at run time."
+  "Every kind of file CodeCloud knows: languages, and file types without
+  code such as Markdown. Languages VS Code declares join at run time."
   (:require [clojure.string :as string]
+            [codecloud.languages.c.look :as c]
+            [codecloud.languages.clojure.look :as clojure]
+            [codecloud.languages.cpp.look :as cpp]
+            [codecloud.languages.csharp.look :as csharp]
+            [codecloud.languages.css.look :as css]
+            [codecloud.languages.go.look :as go]
+            [codecloud.languages.html.look :as html]
+            [codecloud.languages.java.look :as java]
+            [codecloud.languages.javascript.look :as javascript]
+            [codecloud.languages.julia.look :as julia]
+            [codecloud.languages.kotlin.look :as kotlin]
+            [codecloud.languages.lexicons :as lexicons]
+            [codecloud.languages.lua.look :as lua]
+            [codecloud.languages.php.look :as php]
+            [codecloud.languages.python.look :as python]
+            [codecloud.languages.r.look :as r]
+            [codecloud.languages.ruby.look :as ruby]
+            [codecloud.languages.rust.look :as rust]
+            [codecloud.languages.shell.look :as shell]
+            [codecloud.languages.typescript.look :as typescript]
             [codecloud.model.source :as source]))
 
-(def ^:private import-words
-  {:unit ["module" "modules"] :uses "Imports" :used-by "Imported by"})
-
-(def languages
-  "Every known language, those CodeCloud analyzes first. Beside how its
-  files are known, an entry can name the :family whose colors it shows
-  in and the language whose module :loading it shares, and mark
-  :qualified-names? for definitions named with their namespace, as
-  ns/name, and :lisp? for code written as nested lists."
-  [{:id :clojure :label "Clojure" :tag "clj"
-    :extensions #{"clj" "cljs" "cljc" "cljd" "cljr" "bb"}
-    :file-names #{} :shebangs #{"bb" "clojure" "clj"}
-    :line-comment ";;"
-    :project-markers ["deps.edn" "project.clj" "shadow-cljs.edn" "bb.edn" "build.boot"]
-    :words {:unit ["namespace" "namespaces"] :uses "Requires" :used-by "Required by"}
-    :cycles :error
-    :analyzed? true
-    :qualified-names? true
-    :lisp? true}
-   {:id :python :label "Python" :tag "py"
-    :extensions #{"py" "pyi" "pyw"}
-    :file-names #{} :shebangs #{"python" "pypy"}
-    :line-comment "#"
-    :project-markers ["pyproject.toml" "setup.py" "setup.cfg"]
-    :words import-words
-    :cycles :warning
-    :analyzed? true}
-   {:id :javascript :label "JavaScript" :tag "js"
-    :extensions #{"js" "mjs" "cjs" "jsx"}
-    :file-names #{} :shebangs #{"node"}
-    :line-comment "//"
-    :project-markers ["package.json"]
-    :words import-words
-    :cycles :warning
-    :analyzed? true}
-   {:id :typescript :label "TypeScript" :tag "ts"
-    :extensions #{"ts" "mts" "cts" "tsx"}
-    :file-names #{} :shebangs #{"deno" "ts-node" "tsx"}
-    :line-comment "//"
-    :project-markers ["tsconfig.json"]
-    :words import-words
-    :cycles :warning
-    :analyzed? true
-    :family :javascript
-    :loading :javascript}
-   {:id :css :label "CSS" :tag "css"
-    :extensions #{"css" "scss" "sass" "less"}
-    :file-names #{} :shebangs #{}
-    :line-comment "//"
-    :project-markers []
-    :words {:unit ["style sheet" "style sheets"] :uses "Imports" :used-by "Imported by"}
-    :cycles :allowed
-    :analyzed? true}
-   {:id :html :label "HTML" :tag "html"
-    :extensions #{"html" "htm" "xhtml"}
-    :file-names #{} :shebangs #{}
-    :line-comment nil
-    :project-markers []
-    :words {:unit ["page" "pages"] :uses "Loads" :used-by "Loaded by"}
-    :cycles :allowed
-    :analyzed? true}
-   {:id :shell :label "Shell" :tag "sh"
-    :extensions #{"sh" "bash" "zsh" "ksh"}
-    :file-names #{".bashrc" ".bash_profile" ".zshrc" ".profile"}
-    :shebangs #{"sh" "bash" "zsh" "ksh" "dash" "ash"}
-    :line-comment "#"
-    :project-markers []
-    :words {:unit ["script" "scripts"] :uses "Uses" :used-by "Used by"}
-    :cycles :warning
-    :analyzed? true}
-   {:id :c :label "C" :tag "c"
-    :extensions #{"c" "h"}
-    :file-names #{} :shebangs #{}
-    :line-comment "//"
-    :project-markers ["CMakeLists.txt" "Makefile" "meson.build" "compile_commands.json"]
-    :words {:unit ["file" "files"] :uses "Uses" :used-by "Used by"}
-    :cycles :allowed
-    :analyzed? true
-    :syntax-tree? true}
-   {:id :cpp :label "C++" :tag "c++"
-    :extensions #{"cc" "cpp" "cxx" "c++" "hpp" "hh" "hxx" "h++" "inl" "ipp" "tpp" "cppm" "ixx" "mpp" "cxxm" "ccm" "c++m"}
-    :file-names #{} :shebangs #{}
-    :line-comment "//"
-    :project-markers ["CMakeLists.txt" "meson.build" "compile_commands.json"]
-    :words {:unit ["file" "files"] :uses "Uses" :used-by "Used by"}
-    :cycles :allowed
-    :analyzed? true
-    :syntax-tree? true
-    :family :c
-    :loading :c}
-   {:id :java :label "Java" :tag "java"
-    :extensions #{"java"} :file-names #{} :shebangs #{}
-    :line-comment "//"
-    :project-markers ["pom.xml" "build.gradle" "build.gradle.kts"]
-    :words {:unit ["file" "files"] :uses "Imports" :used-by "Imported by"}
-    :cycles :allowed}
-   {:id :kotlin :label "Kotlin" :tag "kt"
-    :extensions #{"kt" "kts"} :file-names #{} :shebangs #{"kotlin"}
-    :line-comment "//"
-    :project-markers ["build.gradle.kts" "build.gradle"]
-    :words {:unit ["file" "files"] :uses "Imports" :used-by "Imported by"}
-    :cycles :allowed}
-   {:id :csharp :label "C#" :tag "c#"
-    :extensions #{"cs"} :file-names #{} :shebangs #{}
-    :line-comment "//"
-    :project-markers []
-    :words {:unit ["file" "files"] :uses "Uses" :used-by "Used by"}
-    :cycles :allowed}
-   {:id :go :label "Go" :tag "go"
-    :extensions #{"go"} :file-names #{} :shebangs #{}
-    :line-comment "//"
-    :project-markers ["go.mod"]
-    :words {:unit ["file" "files"] :uses "Imports" :used-by "Imported by"}
-    :cycles :error}
-   {:id :rust :label "Rust" :tag "rs"
-    :extensions #{"rs"} :file-names #{} :shebangs #{}
-    :line-comment "//"
-    :project-markers ["Cargo.toml"]
-    :words {:unit ["module" "modules"] :uses "Uses" :used-by "Used by"}
-    :cycles :allowed}
-   {:id :ruby :label "Ruby" :tag "rb"
-    :extensions #{"rb" "rake" "gemspec"} :file-names #{"Rakefile" "Gemfile"} :shebangs #{"ruby"}
-    :line-comment "#"
-    :project-markers ["Gemfile"]
-    :words {:unit ["file" "files"] :uses "Requires" :used-by "Required by"}
-    :cycles :warning}
-   {:id :php :label "PHP" :tag "php"
-    :extensions #{"php"} :file-names #{} :shebangs #{"php"}
-    :line-comment "//"
-    :project-markers ["composer.json"]
-    :words {:unit ["file" "files"] :uses "Includes" :used-by "Included by"}
-    :cycles :allowed}
-   {:id :lua :label "Lua" :tag "lua"
-    :extensions #{"lua"} :file-names #{} :shebangs #{"lua" "luajit"}
-    :line-comment "--"
-    :project-markers []
-    :words {:unit ["module" "modules"] :uses "Requires" :used-by "Required by"}
-    :cycles :warning}
-   {:id :r :label "R" :tag "r"
-    :extensions #{"r"} :file-names #{} :shebangs #{"Rscript"}
-    :line-comment "#"
-    :project-markers ["DESCRIPTION"]
-    :words {:unit ["script" "scripts"] :uses "Sources" :used-by "Sourced by"}
-    :cycles :allowed}
-   {:id :julia :label "Julia" :tag "jl"
-    :extensions #{"jl"} :file-names #{} :shebangs #{"julia"}
-    :line-comment "#"
-    :project-markers ["Project.toml"]
-    :words {:unit ["file" "files"] :uses "Includes" :used-by "Included by"}
-    :cycles :allowed}])
-
-(defn- file-type
-  "A file type's entry, read as a page of its text with no edges."
-  [id label tag extensions & {:as details}]
-  (merge {:id id :label label :tag tag
-          :extensions extensions :file-names #{} :shebangs #{}
-          :line-comment nil
+(defn- with-defaults [entry]
+  (merge {:file-names #{}
+          :shebangs #{}
           :project-markers []
           :words {:unit ["file" "files"] :uses "Uses" :used-by "Used by"}
-          :cycles :allowed
-          :file-type? true}
-         details))
+          :cycles :allowed}
+         entry))
 
-(def plain
-  "What a text file reads as, and a file of a type nothing claims once the
-  viewer chooses to see it."
+(def languages
+  "Analyzed ones first, each from the look.cljc in its own folder. A look needs
+  an :id, a :label, a short :tag, and :extensions. It can also have:
+
+  :file-names            files that are its own whatever their extension
+  :shebangs              programs a script's first line names
+  :line-comment          what starts a comment
+  :project-markers       files that mark a project's folder
+  :words                 what its pages are called. See `with-defaults`
+  :cycles                how bad an import loop is: :error, :warning, or
+                         :allowed
+  :cycle-advice          what such a loop does, and how to break it
+  :analyzed?             codecloud.languages has an adapter for it
+  :lexicon               colors its code. See codecloud.languages.lexicons
+  :names                 how it marks names. See codecloud.languages.names
+  :accent                its Oklch color for each sky, at least 0.16 in Oklab
+                         from the others, or 0.13 for C#'s. Reds are for
+                         cycles and errors
+  :family                the language whose colors and layer it shows in
+  :loading               the language whose module loading it shares
+  :indent                one level, two spaces unless given
+  :opens-block           a regex for lines the next is indented under, besides
+                         those ending in an open bracket
+  :theme-scopes          TextMate scopes for kinds its grammar names its own way
+  :editor-ids            VS Code's other ids for it
+  :grammar               its tree-sitter grammar in grammars/
+  :qualified-names?      definitions are named ns/name
+  :explicit-members?     members are only reached through a value, as self.draw
+  :sourced-share-names?  scripts sourced by one script see each other's names
+  :lisp?                 its code is nested lists"
+  (mapv with-defaults
+        [clojure/look
+         python/look
+         javascript/look
+         typescript/look
+         css/look
+         html/look
+         shell/look
+         c/look
+         cpp/look
+         java/look
+         kotlin/look
+         csharp/look
+         go/look
+         rust/look
+         ruby/look
+         php/look
+         lua/look
+         r/look
+         julia/look]))
+
+(defn- file-type [id label tag extensions & {:as details}]
+  (with-defaults
+   (merge {:id id :label label :tag tag :extensions extensions :lexicon lexicons/plain :file-type? true} details)))
+
+(def ^:private plain
+  "Any text file, once the viewer chooses to see it."
   (file-type :plain "Text" "txt" #{"txt" "text"}))
 
-(def file-types
-  "Every known file type. :window names the kind of window that shows one
-  rendered."
+(def ^:private file-types
+  ":window is the kind of window that shows one rendered."
   [(file-type :markdown "Markdown" "md" #{"md" "markdown"} :window :markdown)
-   (file-type :edn "EDN" "edn" #{"edn"} :line-comment ";;")
-   (file-type :json "JSON" "json" #{"json" "jsonc"})
+   (file-type :edn "EDN" "edn" #{"edn"} :line-comment ";;" :lexicon (:lexicon clojure/look))
+   (file-type :json "JSON" "json" #{"json" "jsonc"} :lexicon (:lexicon javascript/look) :editor-ids #{"jsonc"})
    (file-type :yaml "YAML" "yaml" #{"yaml" "yml"} :line-comment "#")
    (file-type :toml "TOML" "toml" #{"toml"} :line-comment "#")
    (file-type :csv "CSV" "csv" #{"csv" "tsv"})
-   (file-type :xml "XML" "xml" #{"xml" "xsd" "xsl" "xslt"})
-   (file-type :svg "SVG" "svg" #{"svg"} :window :image)
+   (file-type :xml "XML" "xml" #{"xml" "xsd" "xsl" "xslt"} :lexicon (:lexicon html/look))
+   (file-type :svg "SVG" "svg" #{"svg"} :window :image :lexicon (:lexicon html/look))
    (file-type :mermaid "Mermaid" "mmd" #{"mmd" "mermaid"} :line-comment "%%")
    plain])
 
 (def generated-file-names
-  "Files of a known type that package managers write, which no one reads
-  as pages."
+  "Package managers write these, and nobody reads them."
   #{"package-lock.json" "npm-shrinkwrap.json" "pnpm-lock.yaml"})
 
 (def kinds (into languages file-types))
@@ -197,7 +113,7 @@
 (def by-id (into {} (map (juxt :id identity)) kinds))
 
 (defn- first-claims
-  "Each name in `field` of `entries`, to the first entry that claims it."
+  "{name entry}."
   [field entries]
   (reduce (fn [claimed entry]
             (reduce #(if (contains? %1 %2) %1 (assoc %1 %2 entry)) claimed (field entry)))
@@ -211,28 +127,21 @@
 (defonce ^:private learned-languages
   (atom {:languages {} :associations [] :by-file-name {} :by-extension {}}))
 
-(defn editor-language
-  "The entry of a language VS Code declares and the catalog lacks, given
-  as {:id :label :extensions :file-names :line-comment}, marked :editor?
-  because VS Code's grammar colors it."
-  [{:keys [id label extensions file-names line-comment]}]
+(defn- editor-language [{:keys [id label extensions file-names line-comment]}]
   (let [language-id (keyword id)]
-    {:id language-id
-     :label (or label (name language-id))
-     :tag (or (first (sort extensions)) (name language-id))
-     :extensions (set extensions)
-     :file-names (set file-names)
-     :shebangs #{}
-     :line-comment line-comment
-     :project-markers []
-     :words {:unit ["file" "files"] :uses "Uses" :used-by "Used by"}
-     :cycles :allowed
-     :editor? true}))
+    (with-defaults
+     {:id language-id
+      :label (or label (name language-id))
+      :tag (or (first (sort extensions)) (name language-id))
+      :extensions (set extensions)
+      :file-names (set file-names)
+      :line-comment line-comment
+      :editor? true})))
 
 (defn learn-editor-languages!
-  "Makes the languages VS Code declares beyond the catalog known by id and
-  file name. File `associations`, each {:regex :language-id}, decide a
-  file's language ahead of any extension, as they do in VS Code."
+  "`declared` are {:id :label :extensions :file-names :line-comment}.
+  `associations`, {:regex :language-id}, come before extensions, as in VS
+  Code."
   ([declared] (learn-editor-languages! declared []))
   ([declared associations]
    (let [entries (map editor-language declared)]
@@ -241,35 +150,29 @@
                                 :by-file-name (first-claims :file-names entries)
                                 :by-extension (first-claims :extensions entries)}))))
 
-(defn editor-languages
-  "The languages VS Code declares that the catalog lacks, as learned."
-  []
+(defn editor-languages []
   (vals (:languages @learned-languages)))
 
-(defn file-associations
-  "The file associations learned with VS Code's languages, each {:regex
-  :language-id}."
-  []
+(defn file-associations []
   (:associations @learned-languages))
 
-(defn known-kinds
-  "The catalog's kinds and the languages learned from VS Code."
-  []
+(defn known-kinds []
   (into kinds (editor-languages)))
 
 (defn language
-  "The entry for `language-id`, the catalog's or a language learned from
-  VS Code, with the plain entry for an id neither knows."
+  "Falls back to plain text."
   [language-id]
   (or (get by-id language-id) (get-in @learned-languages [:languages language-id]) plain))
 
-(def project-markers
-  "Every file name that marks a project's folder, in catalog order."
-  (vec (distinct (mapcat :project-markers languages))))
+(defn lexicon-for
+  "For codecloud.languages.lexer."
+  [language-id]
+  (:lexicon (language language-id) lexicons/plain))
+
+(def project-markers (vec (distinct (mapcat :project-markers languages))))
 
 (defn interpreter-of
-  "The program a shebang names without directory or version, such as
-  \"python\" for #!/usr/bin/python3, or nil."
+  "As python for #!/usr/bin/python3, or nil."
   [first-line]
   (when-let [[_ program argument] (re-find #"^#!\s*(\S+)(?:\s+(\S+))?" (or first-line ""))]
     (let [program-name (source/file-name program)
@@ -281,9 +184,8 @@
       (some-> named (string/replace #"[0-9.]+$" "")))))
 
 (defn language-by-name
-  "The kind of `path`, a language or a file type, judged by its file name
-  and extension alone, or nil. A file association decides first, as in VS
-  Code, then the catalog, then a language learned from VS Code."
+  "File associations first, then the catalog, then VS Code's languages. nil
+  when unknown."
   [path]
   (let [file-name (source/file-name path)
         extension (source/file-extension path)
@@ -298,16 +200,14 @@
         (get by-extension extension))))
 
 (defn language-for
-  "The language of the file at `path` whose first line is `first-line`,
-  judged by its file name, then its extension, then its shebang, or nil."
+  "By file name, then extension, then shebang."
   [path first-line]
   (or (language-by-name path)
       (let [interpreter (interpreter-of first-line)]
         (some #(when (contains? (:shebangs %) interpreter) %) languages))))
 
 (defn extensionless?
-  "True for a path whose file name has no extension and no known name, as
-  scripts run through a shebang often are."
+  "May be a script with a shebang."
   [path]
   (let [file-name (source/file-name path)]
     (and (nil? (source/file-extension path))
@@ -315,20 +215,17 @@
          (nil? (language-by-name path)))))
 
 (defn language-family
-  "The language whose colors `language-id` shows in, itself unless its
-  entry names another."
+  "Whose colors it shows in."
   [language-id]
   (or (:family (get by-id language-id)) language-id))
 
 (defn loading
-  "The language whose module loading `language-id` shares, and so whose
-  import cycles it counts toward, itself unless its entry names another."
+  "Whose module loading it shares, and so whose import cycles it can be in."
   [language-id]
   (or (:loading (get by-id language-id)) language-id))
 
 (defn analyzed?
-  "True for a language an adapter reads for imports and definitions, and
-  false for one CodeCloud shows as highlighted text alone."
+  "An adapter reads it."
   [language-id]
   (boolean (:analyzed? (language language-id))))
 
@@ -336,18 +233,15 @@
   (boolean (:file-type? (language kind-id))))
 
 (defn editable?
-  "True for a kind whose files the cloud edits: a language an adapter
-  reads, or a file type, whose text needs no adapter."
+  "Its files can be edited in the cloud."
   [kind-id]
   (or (analyzed? kind-id) (file-type? kind-id)))
 
 (defn cycle-severity
-  "How loud an import cycle among files of `language-id` is, one of
-  :error, :warning, and :allowed."
+  ":error, :warning, or :allowed."
   [language-id]
   (:cycles (language language-id)))
 
 (def clojure-platforms
-  "The Clojure dialects an edge can load on, each of which refuses a
-  cycle. Edges of other languages load as `loading` names."
+  "Edges of other languages load as `loading` says."
   #{:clj :cljs :cljd :cljr})

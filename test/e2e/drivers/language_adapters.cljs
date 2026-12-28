@@ -1,9 +1,7 @@
 (ns language-adapters
-  "The examples under test/example/language-adapters, one for each language
-  adapter. Each runnable example prints the goldens' levels and escapes and
-  keeps the shared option contract, the page plays the same escapes in
-  Chromium, the preprocessed style sheets compile to the same rules, and the
-  analyzer reads each example as its golden digest says."
+  "The examples under test/example/language-adapters. Those that run print
+  the goldens, the page plays the same escapes, the style sheets compile
+  alike, and the analyzer reads each as its golden digest says."
   (:require ["child_process" :as child-process]
             ["fs" :as fs]
             ["path" :as path]
@@ -18,13 +16,11 @@
             [codecloud.e2e.static-server :as static-server]
             [promesa.core :as p]))
 
-(def ^:private languages
-  "Every example's folder, one for each language adapter."
-  ["c" "clojure" "cpp" "css" "html" "javascript" "python" "shell" "typescript"])
+(def ^:private languages ["c" "clojure" "cpp" "css" "html" "java" "javascript" "python" "r" "rust" "shell" "typescript"])
 
 (def ^:private runs
-  "The runs every runnable example prints alike, each named for its golden
-  under goldens/noclip. The last reads its moves from standard input."
+  "Each named for its golden under goldens/noclip. The last reads its moves
+  from standard input."
   [{:golden "noclip-seed-7" :arguments ["noclip" "--seed" "7"]}
    {:golden "noclip-seed-2026-level-1" :arguments ["noclip" "--seed" "2026" "--width" "12" "--height" "6" "--level" "1"]}
    {:golden "noclip-seed-31337-level-2" :arguments ["noclip" "--seed" "31337" "--width" "5" "--height" "4" "--level" "2"]}
@@ -37,8 +33,7 @@
    {:golden "escape-noclips-out" :arguments ["escape" "--seed" "43"] :input "wx dsasdsddwawwddddds\n"}])
 
 (def ^:private refused
-  "Arguments every runnable example refuses, exiting with status 2 after a
-  message on standard error and nothing on standard output."
+  "Every example exits with status 2 on these, and only writes to standard error."
   [["noclip" "--width" "0"] ["noclip" "--height" "1001"] ["noclip" "--level" "3"] ["noclip" "--seed" "-1"]
    ["noclip" "--seed" "4294967296"] ["noclip" "--seed" "7x"] ["noclip" "--seed"] ["noclip" "--bogus" "1"]
    ["noclip" "--moves" "d"] ["escape" "--moves"]])
@@ -55,7 +50,7 @@
 ;; Programs
 
 (defn- run-program
-  "{:status :output :errors} of `program` run to its end in `folder`."
+  "{:status :output :errors}."
   [program arguments {:keys [folder input env]}]
   (let [outcome (child-process/spawnSync program (clj->js arguments)
                                          #js {:cwd folder
@@ -69,16 +64,14 @@
      :errors (str (.-stderr outcome) (some-> (.-error outcome) .-message))}))
 
 (defn- version-of
-  "[major minor] of the first version `program --version` prints, or nil
-  when the program does not run."
+  "[major minor], or nil when it doesn't run."
   [program]
   (let [{:keys [status output errors]} (run-program program ["--version"] {})]
     (when (= 0 status)
       (some->> (re-find #"(\d+)\.(\d+)" (str output errors)) rest (mapv js/parseInt)))))
 
 (defn- status-text
-  "An exit status as Windows writes the large ones, such as 0xC0000135 for
-  a program missing a DLL it needs."
+  "Windows writes large ones as 0xC0000135, for a missing DLL."
   [status]
   (if (and (number? status) (> status 255))
     (str "0x" (string/upper-case (.toString status 16)))
@@ -90,21 +83,17 @@
 (defn- sources-in [folder extension]
   (sort (filter #(string/ends-with? % extension) (fs/readdirSync folder))))
 
-(defn- built?
-  "Builds with `compiler` in `folder`, checking that it succeeded."
-  [label compiler arguments folder]
+(defn- built? [label compiler arguments folder]
   (let [{:keys [status errors]} (run-program compiler arguments {:folder folder})]
     (check! (str "the " label " example builds") (= 0 status) (string/join "\n" (take 12 (string/split-lines errors))))))
 
 (def ^:private cpp-runtime-flags
-  "On Windows, a C++ program MinGW builds loads its runtime from DLLs, and
-  an older libstdc++-6.dll earlier on the PATH stops it from starting, so
-  the C++ example carries its own runtime there."
+  "On Windows an older libstdc++-6.dll on the PATH would stop the program,
+  so it carries its own runtime."
   (if (= "win32" js/process.platform) ["-static"] []))
 
 (defn- cpp-shortfall
-  "Why the C++ example cannot run here, or nil when a probe using C++20's
-  std::format, as the example does, builds and runs."
+  "Why the C++ example can't run here, or nil. It needs C++20's std::format."
   []
   (let [folder (path/join (job/work-directory) "format-probe")]
     (fs/mkdirSync folder #js {:recursive true})
@@ -144,10 +133,37 @@
         {:invoke (fn [command arguments] [(path/join folder "backrooms") (cons command arguments)])}
         {:skip "it did not build"}))))
 
+(defn- prepare-rust [folder]
+  (cond
+    (not (at-least? (version-of "cargo") [1 66])) {:skip "it needs Rust 1.66 or later, with cargo"}
+    (built? "Rust" "cargo" ["build" "--release" "--offline" "--locked" "--target-dir" "build"] folder)
+    {:invoke (fn [command arguments] [(path/join folder "build" "release" command) arguments])}
+    :else {:skip "it did not build"}))
+
+(def ^:private java-compiler
+  "A Java without its own javac command may still hold the compiler."
+  ["-m" "jdk.compiler/com.sun.tools.javac.Main"])
+
+(defn- prepare-java [folder]
+  (let [sources (->> (fs/readdirSync (path/join folder "src") #js {:recursive true})
+                     (filter #(string/ends-with? % ".java"))
+                     sort
+                     (map #(path/join "src" %)))
+        printed (fn [arguments]
+                  (let [{:keys [status output]} (run-program "java" arguments {})]
+                    (when (= 0 status) output)))
+        ;; A first release writes no minor version, as in openjdk 22.
+        major-version (js/parseInt (re-find #"\d+" (or (printed ["--version"]) "0")))]
+    (cond
+      (< major-version 21) {:skip "it needs Java 21 or later"}
+      (nil? (printed (concat java-compiler ["--version"]))) {:skip "its Java has no compiler, which a JDK holds"}
+      (built? "Java" "java" (concat java-compiler ["-Xlint:all" "-Werror" "-d" "build"] sources) folder)
+      {:invoke (fn [command arguments] ["java" (concat ["-cp" "build" (str "backrooms.cli." (string/capitalize command))] arguments)])}
+      :else {:skip "it did not build"})))
+
 (def ^:private runnable
-  "Each runnable example: its label, its folder's language, and how to ready
-  a copy of it, giving {:invoke :env} or {:skip reason}. :invoke turns a
-  command, noclip or escape, and its arguments into [program arguments]."
+  "Each readies a copy, giving {:invoke :env} or {:skip reason}. :invoke
+  takes a command and its arguments, and gives [program arguments]."
   [{:label "Python" :language "python"
     :prepare (fn [_folder]
                (if-let [python (first (filter #(at-least? (version-of %) [3 12]) ["python3" "python"]))]
@@ -180,12 +196,18 @@
                  {:invoke (fn [command arguments]
                             ["bash" (cons (if (= "noclip" command) "bin/noclip" "bin/escape.sh") arguments)])}
                  {:skip "it needs Bash 4.3 or later"}))}
+   {:label "R" :language "r"
+    :prepare (fn [_folder]
+               (if (at-least? (version-of "Rscript") [4 1])
+                 {:invoke (fn [command arguments] ["Rscript" (cons (str "bin/" command ".R") arguments)])}
+                 {:skip "it needs R 4.1 or later"}))}
+   {:label "Rust" :language "rust" :prepare prepare-rust}
+   {:label "Java" :language "java" :prepare prepare-java}
    {:label "C" :language "c" :prepare prepare-c}
    {:label "C++" :language "cpp" :prepare prepare-cpp}])
 
 (defn- copy-example!
-  "A copy of an example in the job's folder, where builds and caches stay
-  out of the repository."
+  "Builds stay out of the repository."
   [language]
   (let [copy (path/join (job/work-directory) language)]
     (fs/rmSync copy #js {:recursive true :force true})
@@ -237,9 +259,7 @@
 ;; The style sheets
 
 (defn- declarations
-  "The set of [context property value] a compiled style sheet declares, the
-  context being the selectors and at-rules around each declaration, with
-  comments and all whitespace gone."
+  "#{[context property value]}, without comments or space."
   [css]
   (let [text (-> css (string/replace #"(?s)/\*.*?\*/" "") (string/replace #"\s+" ""))]
     (loop [characters (seq text)
@@ -258,8 +278,7 @@
         found))))
 
 (defn- check-style-sheets!
-  "Compiles the SCSS, Sass, and Less sheets when their compilers are on the
-  path, and checks that all three declare the same rules."
+  "Only with the compilers on the path."
   []
   (let [folder (example-folder "css")
         compiled (fn [compiler arguments]
@@ -282,15 +301,16 @@
 ;; The analyzer
 
 (defn- digest
-  "What the analyzer reads in an example: each page's language, files,
-  definitions with the uses other pages make of them, and requires."
+  "Each page's language, files, description, definitions with their uses,
+  and requires."
   [bundle-text]
   (into (sorted-map)
-        (for [[page-id {:keys [language definitions requires external-requires parse-error? files]}]
+        (for [[page-id {:keys [language doc definitions requires external-requires parse-error? files]}]
               (get-in (reader/read-string bundle-text) [:snapshot :namespaces])]
           [page-id {:language language
                     :files (mapv :path files)
                     :parse-error? (boolean parse-error?)
+                    :doc (some-> doc string/split-lines first)
                     :definitions (mapv (juxt :name :kind :inbound-count) definitions)
                     :requires (vec (sort requires))
                     :external (vec (sort external-requires))}])))
@@ -315,9 +335,7 @@
 ;; The page
 
 (defn- page-lines
-  "What the page shows for a run, in the lines a command-line example
-  prints: the banner and map, then the summary, or the turns the moves take
-  and the map after them."
+  "What the page shows, as the lines a command-line example prints."
   [page base-address [command & arguments]]
   (let [options (apply array-map arguments)
         query (string/join "&" (for [[flag value] (dissoc options "--moves")] (str (subs flag 2) "=" value)))
@@ -336,7 +354,7 @@
           (concat [banner first-map] turns [last-map]))))))
 
 (defn- check-page!
-  "Plays the HTML example's page in Chromium, served from 127.0.0.1."
+  "In Chromium, from 127.0.0.1."
   []
   (p/let [{:keys [server port]} (static-server/start! (example-folder "html"))
           _ (check/on-finish! #(.close server))

@@ -613,6 +613,8 @@ body {
   position: absolute;
   top: 60px;
   right: 16px;
+  /* Above the side dock, whose panes open in the same corner. */
+  z-index: 3;
   width: min(320px, calc(100vw - 32px));
   pointer-events: auto;
   opacity: 0;
@@ -697,10 +699,16 @@ body {
 }
 
 .search-summary {
-  margin: 6px 14px 0;
+  width: fit-content;
+  margin: 6px 4px 0;
+  padding: 0 10px;
+  border-radius: 12px;
+  background: var(--glass-strong);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
   font-size: 12.5px;
   font-weight: 550;
-  text-shadow: 0 0 8px var(--halo);
+  line-height: 24px;
 }
 
 /* Find in the file being edited: a bar at the top right of the view,
@@ -1519,12 +1527,8 @@ body {
 /* Called back over the grid, the bars sit on glass, as the timeline
    always does, so cells' headers and code below them do not show
    through their words. The glass reaches past each bar's edges without
-   moving the bar. */
-.hud.is-auto-hiding .hud-title,
-.hud.is-auto-hiding .hud-toolbar {
-  isolation: isolate;
-}
-
+   moving the bar, and lies under the whole HUD. A bar must not isolate it,
+   or the toolbar's menus would open behind the panes. */
 .hud.is-auto-hiding .hud-title::before,
 .hud.is-auto-hiding .hud-toolbar::before {
   content: "";
@@ -1604,6 +1608,7 @@ body {
   position: relative;
   height: 34px;
   margin: 0 10px;
+  cursor: pointer;
 }
 
 .timeline-line {
@@ -1656,6 +1661,18 @@ body {
   height: 12px;
   border-radius: 6px;
   background: var(--accent);
+}
+
+/* A commit still being read. Those that show at once never pulse. */
+.hud-timeline.is-reading .timeline-tick.is-current::before {
+  animation: timeline-reading 700ms ease-in-out 150ms infinite alternate;
+}
+
+@keyframes timeline-reading {
+  to {
+    opacity: 0.25;
+    transform: scale(1.5);
+  }
 }
 
 .timeline-now {
@@ -2124,29 +2141,16 @@ body {
   visibility: visible;
 }
 
-.views-section {
+.view-options {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 12px;
 }
 
 .views-switches {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin-top: 12px;
-}
-
-.views-switches + .views-switches {
-  margin-top: 16px;
-}
-
-.views-switches h3 {
-  margin: 0 0 2px;
-  font-size: 12.5px;
-  font-weight: 700;
-  color: var(--ink-soft);
 }
 
 /* A file or folder under the pointer while the inspect key is held, which
@@ -2219,6 +2223,39 @@ body {
   font-size: 12.5px;
   font-weight: 700;
   color: var(--ink-soft);
+}
+
+.visibility-section.is-closed > :not(h3) {
+  display: none;
+}
+
+/* A section opens and closes from its heading. */
+.section-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: -4px;
+  padding: 0 4px 0 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.section-toggle:hover {
+  background: var(--glass);
+}
+
+.section-toggle svg {
+  width: 14px;
+  height: 14px;
+  transition: transform 150ms ease;
+}
+
+.section-toggle.is-open svg {
+  transform: rotate(90deg);
 }
 
 .visibility-list,
@@ -2325,35 +2362,6 @@ body {
 
 .windows-menu-item.is-off {
   opacity: 0.6;
-}
-
-/* The list of what the cloud leaves out opens from its heading. */
-.ignored-heading {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  margin-left: -4px;
-  padding: 0 4px 0 0;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.ignored-heading:hover {
-  background: var(--glass);
-}
-
-.ignored-heading svg {
-  width: 14px;
-  height: 14px;
-  transition: transform 150ms ease;
-}
-
-.ignored-heading.is-open svg {
-  transform: rotate(90deg);
 }
 
 .ignored-note {
@@ -4285,7 +4293,8 @@ body {
     transition: none !important;
   }
 
-  .hud-assistant * {
+  .hud-assistant *,
+  .timeline-tick::before {
     animation: none !important;
   }
 }
@@ -4299,9 +4308,9 @@ body {
   }
 }
 
-/* The dock on the right side holds the side panes one above another.
+/* The dock at the side holds the side panes one above another.
    Each open pane takes a share of the dock's height, a minimized pane
-   keeps only its header, and the dock's left edge and the borders between
+   keeps only its header, and the dock's inner edge and the borders between
    panes drag to resize them. */
 .hud-dock {
   position: absolute;
@@ -4405,6 +4414,88 @@ body {
 .pane-resize:hover {
   background: color-mix(in srgb, var(--accent) 35%, transparent);
   border-radius: 4px;
+}
+
+/* The UI flipped to the left: what is tied to one side goes to the other,
+   as far from the edge as before. The timeline still runs left to right. */
+
+.hud.is-flipped .hud-toolbar,
+.hud.is-flipped .hud-search,
+.hud.is-flipped .hud-find,
+.hud.is-flipped .hud-dock {
+  right: auto;
+  left: 16px;
+}
+
+.hud.is-flipped .hud-legend,
+.hud.is-flipped .hud-repl {
+  right: 16px;
+  left: auto;
+}
+
+.hud.is-flipped .sky-menu,
+.hud.is-flipped .windows-menu {
+  right: auto;
+  left: 0;
+}
+
+.hud.is-flipped .dock-resize {
+  right: -8px;
+  left: auto;
+}
+
+.hud.is-flipped .hud-title {
+  right: 18px;
+  left: auto;
+  max-width: min(520px, 50vw);
+  text-align: right;
+}
+
+.hud.is-flipped .arrangement-caption,
+.hud.is-flipped .totals-table,
+.hud.is-flipped .following-chip,
+.hud.is-flipped .jump-trail {
+  margin-left: auto;
+}
+
+.hud.is-flipped .following-chip {
+  max-width: 100%;
+}
+
+.hud.is-flipped .totals-toggle {
+  margin: 3px -9px 0 0;
+}
+
+.hud.is-auto-hiding.is-flipped .hud-title::before {
+  inset: -6px -8px -8px -14px;
+}
+
+.hud.is-flipped .hud-inspector:not(.is-open) {
+  transform: translateX(-16px);
+}
+
+/* The small corner points at the side a pane belongs to. */
+.hud.is-flipped .hud-inspector {
+  border-radius: 22px 22px 6px 22px;
+}
+
+.hud.is-flipped .hud-views,
+.hud.is-flipped .hud-arrange,
+.hud.is-flipped .hud-coworkers,
+.hud.is-flipped .hud-assistant {
+  border-radius: 6px 22px 22px 22px;
+}
+
+.hud.is-flipped .hud-legend {
+  border-radius: 20px 6px 20px 20px;
+}
+
+.hud.is-flipped .hud-repl {
+  border-radius: 18px 18px 6px 18px;
+}
+
+.hud.is-flipped .hud-repl .session-view.is-terminal {
+  border-radius: 0 0 5px 17px;
 }
 
 /* The windows menu under the toolbar's windows button */

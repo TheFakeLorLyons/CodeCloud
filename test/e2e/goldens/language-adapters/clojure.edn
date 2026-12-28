@@ -2,6 +2,7 @@
  {:language :markdown,
   :files ["README.md"],
   :parse-error? false,
+  :doc nil,
   :definitions [],
   :requires [],
   :external []},
@@ -9,6 +10,7 @@
  {:language :clojure,
   :files ["src/backrooms/cli.cljc"],
   :parse-error? false,
+  :doc "What both commands take on the command line.",
   :definitions
   [["defaults" :value 0]
    ["bounds" :value 0]
@@ -24,6 +26,7 @@
  {:language :clojure,
   :files ["src/backrooms/escape.cljc"],
   :parse-error? false,
+  :doc "Plays a level: clojure -M:escape --seed 7 --moves ddssa",
   :definitions [["-main" :function 0]],
   :requires
   ["backrooms.cli"
@@ -35,6 +38,8 @@
  {:language :clojure,
   :files ["src/backrooms/game.cljc"],
   :parse-error? false,
+  :doc
+  "Escape: walking a level to its exit before the hum or the smiler catches",
   :definitions
   [["sides-by-letter" :value 0]
    ["water-restores" :value 0]
@@ -53,6 +58,7 @@
  {:language :clojure,
   :files ["src/backrooms/host.clj" "src/backrooms/host.cljs"],
   :parse-error? false,
+  :doc "What reaching outside the program takes on the JVM.",
   :definitions [["read-input" :function 1] ["exit!" :function 1]],
   :requires [],
   :external ["fs"]},
@@ -60,6 +66,8 @@
  {:language :clojure,
   :files ["src/backrooms/level.cljc"],
   :parse-error? false,
+  :doc
+  "A level of the Backrooms: its theme, its exit, the almond water lying",
   :definitions
   [["themes" :value 0]
    ["glyphs" :value 0]
@@ -75,6 +83,8 @@
  {:language :clojure,
   :files ["src/backrooms/maze.cljc"],
   :parse-error? false,
+  :doc
+  "Level 0's corridors: a grid of cells carved into a maze by a walk that",
   :definitions
   [["start" :value 6]
    ["sides" :value 0]
@@ -99,6 +109,8 @@
  {:language :clojure,
   :files ["src/backrooms/noclip.cljc"],
   :parse-error? false,
+  :doc
+  "Prints a level: clojure -M:noclip --seed 7 --width 8 --height 5 --level 0",
   :definitions [["-main" :function 0]],
   :requires ["backrooms.cli" "backrooms.level"],
   :external []},
@@ -106,6 +118,7 @@
  {:language :clojure,
   :files ["src/backrooms/notes.cljc"],
   :parse-error? false,
+  :doc "Field notes left by earlier wanderers, shown under --help.",
   :definitions
   [["shelf" :value 0]
    ["*width*" :value 0]
@@ -121,6 +134,8 @@
  {:language :clojure,
   :files ["src/backrooms/rng.cljc"],
   :parse-error? false,
+  :doc
+  "Xorshift32, the generator every noclip shares, so one seed draws the same",
   :definitions
   [["golden" :value 0]
    ["unsigned32" :function 0]
@@ -137,6 +152,8 @@
  {:language :clojure,
   :files ["src/backrooms/smiler.cljc"],
   :parse-error? false,
+  :doc
+  "The smiler, which closes in one cell at a time along the shortest way.",
   :definitions [["stalk" :function 1]],
   :requires ["backrooms.maze"],
   :external []},
@@ -144,6 +161,7 @@
  {:language :edn,
   :files ["deps.edn"],
   :parse-error? false,
+  :doc nil,
   :definitions [],
   :requires [],
   :external []}}

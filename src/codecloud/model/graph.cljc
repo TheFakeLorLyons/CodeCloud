@@ -1,7 +1,6 @@
 (ns codecloud.model.graph
-  "The page graph: a node for each namespace, script, or file, and an edge
-  for each internal dependency, its :kind :load, :alias, :implicit, or the
-  import's kind, :cross-language? between families."
+  "The page graph: a node for each namespace or file, an edge for each
+  dependency between them."
   (:require [clojure.string :as string]
             [codecloud.collections :as collections]
             [codecloud.languages.catalog :as catalog]
@@ -9,14 +8,12 @@
             [codecloud.model.restriction :as restriction]))
 
 (defn node-id
-  "The node a file belongs to, its unit, which for Clojure is the declared
-  namespace and else the path."
+  "The declared namespace in Clojure, else the path."
   [facts]
   (or (:unit-id facts) (:namespace facts) (:path facts)))
 
 (defn split-qualified-name
-  "[namespace name] from \"ns/name\", split at the first slash, which keeps
-  clojure.core// as the division function."
+  "Splits at the first slash, so clojure.core// is the division function."
   [qualified-name]
   (let [slash-index (string/index-of qualified-name "/")]
     (when (and slash-index (pos? slash-index) (< slash-index (dec (count qualified-name))))
@@ -26,9 +23,7 @@
   (or (apply merge-with + (remove nil? tally-maps)) {}))
 
 (defn- merge-files
-  "One node from every file of the same unit, in path order, the first
-  giving the node its language. A C or C++ file keeps its :file-role and
-  any :companion."
+  "One node from the files of a unit, in path order. The first gives its language."
   [id facts-list]
   (let [ordered-facts (sort-by :path facts-list)
         primary (first ordered-facts)
@@ -46,8 +41,8 @@
              (= :clojure (:language primary)) :script
              :else :module)
      :doc (some :doc ordered-facts)
-     :files (mapv #(select-keys % [:path :language :dialect :line-count :longest-line :wrapped-lines :content-key
-                                   :parse-error :file-role :companion :ignored?])
+     :files (mapv #(select-keys % [:path :language :dialect :line-count :longest-line :wrapped-lines :minimap-rows
+                                   :content-key :parse-error :file-role :companion :ignored?])
                   ordered-facts)
      :line-count (reduce + (map :line-count ordered-facts))
      :method-count (reduce + (map #(:method-count % 0) ordered-facts))
@@ -66,8 +61,7 @@
   (into #{} (map :name) (:definitions node)))
 
 (defn- resolve-references
-  "Target node id to {definition-name use-count} for one node. Names from
-  :refer :all resolve against the referred namespaces."
+  "{target-id {definition-name use-count}}."
   [node nodes-by-id names-by-id]
   (let [source-id (:id node)
         qualified (reduce-kv (fn [resolved qualified-name reference-count]
@@ -102,8 +96,8 @@
     (or (some :kind (remove :alias-only? requirements)) :load)))
 
 (defn- requirement-edges
-  "Edges from a node's requirements. :load-platforms lists where the
-  source waits for its target; :require-macros never forms a cycle."
+  ":load-platforms says where the source waits for its target.
+  :require-macros never makes a cycle."
   [node nodes-by-id]
   (let [by-target (group-by :target
                             (filter #(and (not (:js-module? %))
@@ -124,10 +118,7 @@
                           (and (= from to) (empty? load-platforms)))))
           by-target)))
 
-(defn- graph-edges
-  "Every edge of the graph, sorted by its ends, with its :reference-count
-  and, when it has any, the :uses of each definition it reaches."
-  [nodes-by-id resolved-by-id]
+(defn- graph-edges [nodes-by-id resolved-by-id]
   (let [required-edges (into [] (mapcat #(requirement-edges % nodes-by-id)) (vals nodes-by-id))
         required-pairs (into #{} (map (juxt :from :to)) required-edges)
         implicit-edges (for [[source-id targets] resolved-by-id
@@ -149,10 +140,7 @@
                    (if (zero? by-source) (compare (:to edge) (:to other)) by-source))))
          vec)))
 
-(defn- inbound-by-definition
-  "{target-id {definition-name use-count}} for the uses each node's
-  definitions have from other nodes."
-  [resolved-by-id]
+(defn- inbound-by-definition [resolved-by-id]
   (reduce (fn [tallies [_source-id targets]]
             (reduce-kv (fn [tallies target-id counts]
                          (update tallies target-id #(merge-with + % counts)))
@@ -161,20 +149,30 @@
           {}
           resolved-by-id))
 
-(defn- names-reached
-  "How a Clojure node names other namespaces' definitions, from its
-  requirements: {:aliases {alias namespace} :refers {name qualified-name}
-  :refer-all [namespace]}."
+(defn- names-required
+  "{:aliases {alias namespace} :refers {name qualified-name} :refer-all
+  [namespace]}."
   [requirements]
   {:aliases (ns-form/alias-table requirements)
    :refers (ns-form/refer-table requirements)
    :refer-all (into [] (comp (filter :refer-all?) (map :target) (distinct)) requirements)})
 
-(defn- finish-node
-  "`node` with what only the whole graph can tell, its neighbors, its
-  outside requires, and the uses of it and of each of its definitions. A
-  Clojure node also keeps the names its requirements reach."
-  [{:keys [id] :as node} {:keys [incoming outgoing inbound nodes-by-id]}]
+(defn- names-imported
+  "{:imported-names {local {:page id :name definition}} :imported-pages
+  [id] :outside-names #{local}}. A local without a :name stands for the
+  page. An imported page gives all its names, as #include does."
+  [requirements nodes-by-id]
+  (let [{reached true outside false} (group-by #(and (not (:external? %)) (contains? nodes-by-id (:target %))) requirements)
+        outside-names (into #{} (comp (mapcat :binds) (keep :local)) outside)]
+    {:imported-names (into {}
+                           (for [{:keys [target binds]} reached
+                                 {:keys [local] imported-name :name} binds
+                                 :when (and local (not= "*" imported-name))]
+                             [local {:page target :name imported-name}]))
+     :imported-pages (into [] (comp (filter :brings-all?) (map :target) (distinct)) reached)
+     :outside-names outside-names}))
+
+(defn- finish-node [{:keys [id] :as node} {:keys [incoming outgoing inbound nodes-by-id]}]
   (let [from-elsewhere (remove #(= id (:from %)) incoming)
         own-inbound (get inbound id)
         count-uses (fn [definition]
@@ -188,21 +186,20 @@
                                              (comp (map :target) (remove #(contains? nodes-by-id %)))
                                              (:requirements node)))
                :inbound-references (restriction/inbound-references id incoming))
-        (cond-> (= :clojure (:language node)) (merge (names-reached (:requirements node))))
+        (merge (if (= :clojure (:language node))
+                 (names-required (:requirements node))
+                 (names-imported (:requirements node) nodes-by-id)))
         (update :definitions #(mapv count-uses %))
         (dissoc :references :local-references :unresolved :requirements :resolved-references))))
 
 (defn build-graph
-  "{:nodes {id node} :edges [edge]} for file facts, nodes gaining
-  :requires, :required-by, :external-requires, and reference counts."
+  "{:nodes {id node} :edges [edge]} from every file's facts."
   [file-facts]
   (let [nodes-by-id (into {}
                           (map (fn [[id facts-list]] [id (merge-files id facts-list)]))
                           (group-by node-id file-facts))
-        names-by-id (into {} (map (fn [[id node]] [id (defined-names node)])) nodes-by-id)
-        resolved-by-id (into {}
-                             (map (fn [[id node]] [id (resolve-references node nodes-by-id names-by-id)]))
-                             nodes-by-id)
+        names-by-id (update-vals nodes-by-id defined-names)
+        resolved-by-id (update-vals nodes-by-id #(resolve-references % nodes-by-id names-by-id))
         edges (graph-edges nodes-by-id resolved-by-id)
         incoming-by-id (group-by :to edges)
         outgoing-by-id (group-by :from edges)

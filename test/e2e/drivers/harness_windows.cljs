@@ -37,9 +37,7 @@
     (check! "the window's bar names the file" (some #(string/includes? % "guide.md") title) title)))
 
 (defn- flight-kept
-  "Asks for a refit, as a change of arrangement does, then flies to the
-  Markdown window before the refit comes due, which once pulled the camera
-  back to the whole cloud."
+  "A refit that came due once pulled the camera back from a flight."
   [page]
   (p/let [{window-id :id} (window-of page :markdown)
           body-selector (str ".cloud-window[data-window=\"" window-id "\"] .window-body")
@@ -90,10 +88,8 @@
     (check! "a port alone stands for a page on localhost" (= "http://localhost:1971/status" (:source web)) (:source web))))
 
 (defn- held-page
-  "Shows a long page from another site, then checks that the wheel and a
-  drag reach it once its window holds the pointer, in the cloud and in a
-  grid cell, and that a held window lays its page out at the size it
-  shows."
+  "The wheel and a drag reach the page of a held window, laid out at the
+  size it shows."
   [page]
   (p/let [port (process/free-port)
           {:keys [server]} (static-server/start! (path/join (job/root) "test-resources" "windows") port)

@@ -1,8 +1,5 @@
 (ns codecloud.render.hud.menu
-  "The right-click menu for a page, a folder's cloud, a window, the sky,
-  or a tab of the grid, and the menu of definitions a name could mean. A
-  page or folder right-clicked in the Views pane offers first to go to it
-  in the cloud."
+  "The right-click menu, and the menu of definitions a name could mean."
   (:require [codecloud.model.selection :as selection]
             [codecloud.model.source :as source]
             [codecloud.presentation.page :as page]
@@ -18,11 +15,7 @@
 (defn- working-tree? [{:keys [snapshot]}]
   (= :working-tree (:id snapshot)))
 
-(defn- pin-items
-  "Ways to pin `item` to the grid, or to take it out: in a cell of its own
-  while the grid has room, and beside the tab of the cell last clicked,
-  or the last cell."
-  [state item]
+(defn- pin-items [state item]
   (if (windows-state/pinned? state item)
     [["Unpin from the grid" [:unpin item]]]
     (let [{:keys [cells focused]} (:grid state)
@@ -46,7 +39,8 @@
                             [bring-closer ["Fly to it" [:double-click-namespace namespace-id]]])
                           (pin-items state {:kind :page :id namespace-id}))
               (contains? moved-pages namespace-id) (conj ["Reset its position" [:put-back namespace-id]])
-              true (conj ["Open in the editor" [:dive {:path path :line 1}]])
+              true (conj [(if (working-tree? state) "Open in the editor" "Open this version in the editor")
+                          [:dive {:path path :line 1}]])
               preview-kind (into [["Open its preview" [:open-window {:kind preview-kind :source path}]]
                                   ["Pin next to its preview" [:pin-beside-preview namespace-id {:kind preview-kind :source path}]]])
               (working-tree? state) (into (concat (map-indexed (fn [index {:keys [title]}]
@@ -61,8 +55,7 @@
 (def ^:private open-palette-label "Open the command palette…")
 
 (defn- page-command-items
-  "The commands to run for page `namespace-id`: those featured for its
-  language, then the whole palette, which runs the one picked for it."
+  "Those featured for its language, then the whole palette."
   [{:keys [snapshot] :as state} namespace-id]
   (let [node (get-in snapshot [:namespaces namespace-id])]
     {:heading (scene/label-parts node)
@@ -73,11 +66,7 @@
 (def ^:private palette-item
   [open-palette-label [:run-featured-command {:title "The command palette" :command "workbench.action.showCommands"} nil]])
 
-(defn- sky-command-items
-  "The commands featured for the sky, such as starting a REPL, those with
-  args for a folder run in the cloud's root, then VS Code's own command
-  palette."
-  [state]
+(defn- sky-command-items [state]
   {:heading nil
    :items (conj (mapv (fn [{:keys [title args] :as featured}]
                         (if args
@@ -87,8 +76,7 @@
                 palette-item)})
 
 (defn- folder-command-items
-  "The commands featured for a folder, each run in folder `path`, then VS
-  Code's own command palette."
+  "Each runs in `path`."
   [{:keys [cloud-name] :as state} path]
   {:heading (scene/directory-label path cloud-name)
    :items (conj (mapv (fn [{:keys [title] :as featured}]
@@ -107,9 +95,7 @@
                         ["Show only this folder" [:show-only [(selection/directory-pattern path)]]]
                         ["Hide this folder" [:hide-folder path]]]))})
 
-(defn- page-of-file
-  "The page whose file is `path`, or nil."
-  [{:keys [snapshot]} path]
+(defn- page-of-file [{:keys [snapshot]} path]
   (some (fn [[namespace-id node]] (when (= path (:path (page/primary-file node))) namespace-id))
         (:namespaces snapshot)))
 
@@ -125,11 +111,7 @@
                        [(if (= :web kind) "Open in the browser" "Open in VS Code") [:reveal-window window-id]]
                        ["Close" [:close-window window-id]]]))}))
 
-(defn- grid-tab-items
-  "The menu of the tab at `tab-index` of the cell at `cell-index`: moving
-  it to a cell of its own or beside another cell's tabs, and sending it
-  back where it came from, or closing a session for good."
-  [state cell-index tab-index]
+(defn- grid-tab-items [state cell-index tab-index]
   (let [cells (get-in state [:grid :cells])
         {:keys [tabs]} (get cells cell-index)
         {:keys [kind id] :as item} (get tabs tab-index)
@@ -170,8 +152,7 @@
             [(str (source/file-name path) ", line " line) [:jump-to-choice location]])})
 
 (defn- menu-items
-  "{:heading :items} of the menu for what was right-clicked or which
-  definition a name means, each item a [label event] pair."
+  "{:heading :items}, each item [label event]."
   [{:keys [kind id path cell tab from] :as menu} state]
   (case kind
     :page (page-items state id from)
@@ -185,9 +166,7 @@
     :grid-tab (or (grid-tab-items state cell tab) {:heading nil :items []})
     (sky-items state)))
 
-(defn- place-menu!
-  "Puts the menu at the pointer, kept inside the window."
-  [^js root {:keys [x y]} item-count]
+(defn- place-menu! [^js root {:keys [x y]} item-count]
   (let [menu-width 290
         item-height 34
         heading-height 44
@@ -198,23 +177,20 @@
 
 (def panel
   {:id :menu
-   :mount (fn [dispatch]
-            {:root (dom/element [:div.hud-menu {:role "menu"}])
-             :dispatch dispatch
-             :shown (atom nil)})
+   :mount (fn [_dispatch]
+            {:root (dom/element [:div.hud-menu {:role "menu"}])})
    :update (fn [{:keys [root dispatch shown]} {:keys [menu] :as state}]
-             (when (not= menu @shown)
-               (reset! shown menu)
-               (if menu
-                 (let [{:keys [heading items]} (menu-items menu state)]
-                   (dom/replace-children!
-                    root
-                    (list (when heading [:p.menu-heading (words/name-heading heading)])
-                          (for [[label event shortcut] items]
-                            [:button.menu-item {:role "menuitem" :on-click #(dispatch event)}
-                             label
-                             (when shortcut [:kbd.menu-shortcut shortcut])])))
-                   (place-menu! root menu (count items))
-                   (dom/toggle-class! root "is-open" true)
-                   (js/setTimeout #(some-> (dom/find-in root ".menu-item") .focus) 0))
-                 (dom/toggle-class! root "is-open" false))))})
+             (dom/on-change! shown :menu menu
+                             (fn []
+                               (dom/toggle-class! root "is-open" (some? menu))
+                               (when menu
+                                 (let [{:keys [heading items]} (menu-items menu state)]
+                                   (dom/replace-children!
+                                    root
+                                    (list (when heading [:p.menu-heading (words/name-heading heading)])
+                                          (for [[label event shortcut] items]
+                                            [:button.menu-item {:role "menuitem" :on-click #(dispatch event)}
+                                             label
+                                             (when shortcut [:kbd.menu-shortcut shortcut])])))
+                                   (place-menu! root menu (count items))
+                                   (js/setTimeout #(some-> (dom/find-in root ".menu-item") .focus) 0))))))})

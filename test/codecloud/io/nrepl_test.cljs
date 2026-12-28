@@ -1,6 +1,6 @@
 (ns codecloud.io.nrepl-test
-  "Checks bencode against hand-written bytes, and the nREPL client against
-  a stand-in server answering the way nREPL does."
+  "Bencode against bytes written by hand, and the nREPL client against a
+  stand-in server."
   (:require ["net" :as net]
             [cljs.test :refer [async deftest is]]
             [clojure.string :as string]
@@ -20,8 +20,7 @@
   (is (thrown? js/Error (nrepl/encode {:op 1.5}))))
 
 (defn- decoded
-  "The values `chunks` decode to, one after another, and the decoder
-  left."
+  "The values, then the decoder left."
   [chunks]
   (reduce (fn [[values decoder] received]
             (let [[more next-decoder] (nrepl/decode-chunk decoder received)]
@@ -61,7 +60,7 @@
 ;; A stand-in server
 
 (defn- reply!
-  "Writes `message` in two pieces, as a network may deliver it."
+  "In two pieces, as a network may deliver it."
   [^js socket message]
   (let [encoded (nrepl/encode message)
         middle (quot (.-length encoded) 2)]
@@ -69,8 +68,7 @@
     (.write socket (.subarray encoded middle))))
 
 (defn- answer!
-  "Answers one request the way nREPL would, for the few codes the tests
-  send. An endless loop runs until interrupted."
+  "An endless loop runs until interrupted."
   [^js socket {:keys [op id code interrupt-id] :as request} running]
   (case op
     "clone" (reply! socket {:id id :new-session "session-1" :status ["done"]})
@@ -95,8 +93,7 @@
     (reply! socket {:id id :status ["unknown-op" "done" "error"]})))
 
 (defn- start-server!
-  "Resolves to {:server :port :requests} for a stand-in server on a free
-  port, which answers when `answer?`, recording every request."
+  "Resolves to {:server :port :requests}. Never answers unless `answer?`."
   [answer?]
   (js/Promise.
    (fn [fulfill _reject]
@@ -117,8 +114,7 @@
                 (fn [] (fulfill {:server server :port (.-port (.address server)) :requests requests})))))))
 
 (defn- replies-to
-  "Resolves to every reply to the request `send!` makes with a reply
-  handler, once one says it is done."
+  "Resolves once one says it is done."
   [send!]
   (js/Promise.
    (fn [fulfill _reject]
@@ -127,9 +123,7 @@
                 (swap! replies conj reply)
                 (when (nrepl/done? reply) (fulfill @replies))))))))
 
-(defn- once
-  "Resolves once `ready?` returns true, checking every few milliseconds."
-  [ready?]
+(defn- once [ready?]
   (js/Promise.
    (fn [fulfill _reject]
      (letfn [(check [] (if (ready?) (fulfill true) (js/setTimeout check 5)))]

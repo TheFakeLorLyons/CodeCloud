@@ -1,10 +1,10 @@
 (ns codecloud.model.config
-  "What a cloud file (*.cld) and deps.edn's :codecloud/config may declare,
-  how both are checked, and how they combine, the cloud file winning."
+  "What a cloud file (*.cld) and deps.edn's :codecloud/config may say, and
+  how they combine."
   (:require [clojure.string :as string]
             [codecloud.collections :as collections]
+            [codecloud.languages :as languages]
             [codecloud.languages.catalog :as catalog]
-            [codecloud.languages.manifests :as manifests]
             [codecloud.model.complection :as complection]
             [codecloud.model.importance :as importance]
             [codecloud.model.metrics :as metrics]
@@ -12,8 +12,7 @@
             [edamame.core :as edamame]))
 
 (def default-config
-  "What a cloud reads with nothing configured. Without :extensions or
-  :languages it reads every file of a language the catalog knows."
+  "Without :extensions or :languages, every language the catalog knows is read."
   {:include []
    :ignore []
    :views {}
@@ -23,15 +22,12 @@
    :weights importance/default-weights})
 
 (def always-ignored
-  "Directories that never hold a project's own source."
+  "Folders that never hold a project's own source."
   [".git/" "node_modules/" "__pycache__/" ".venv/" ".tox/"])
 
-(def cloud-file-name
-  "Name of the cloud file CodeCloud creates when a folder has none."
-  "codecloud.cld")
+(def cloud-file-name "codecloud.cld")
 
 (def cloud-file-template
-  "Contents of a newly created cloud file."
   (string/join
    "\n"
    [";; CodeCloud draws the folder holding this file as a cloud of pages, one"
@@ -77,8 +73,7 @@
     ""]))
 
 (defn read-edn
-  "Reads one EDN value as {:value v} or {:error message}. Unknown tags
-  read as their value; maps and vectors carry position metadata."
+  "{:value v} or {:error message}. Unknown tags read as their value."
   [text]
   (try
     {:value (edamame/parse-string text {:readers (fn [_tag] identity)
@@ -92,12 +87,9 @@
       (string/replace #"^\." "")
       string/lower-case))
 
-(defn- normalized-folder
-  "A folder as resolution compares it, with forward slashes, from the
-  cloud's root, and without a leading ./ or a trailing slash."
-  [folder]
+(defn- normalized-folder [folder]
   (-> (string/trim folder)
-      (string/replace "\\" "/")
+      source/forward-slashes
       (string/replace #"^(?:\./)+" "")
       (string/replace #"/+$" "")))
 
@@ -108,9 +100,7 @@
   (and (sequential? value) (every? #(or (keyword? %) (symbol? %) (string? %)) value)))
 
 (defn- language-id-of
-  "The id a cloud file names a language or file type by, such as :cpp
-  for \"C++\" or c++, or nil for a name neither the catalog nor VS Code
-  knows."
+  ":cpp for \"C++\" or c++, nil for an unknown name."
   [language-name]
   (let [spelled (string/lower-case (name language-name))]
     (some (fn [{:keys [id label tag]}]
@@ -121,24 +111,18 @@
   (cond
     (keyword? entry-key) (name entry-key)
     (symbol? entry-key) (name entry-key)
-    (string? entry-key) entry-key
-    :else nil))
+    (string? entry-key) entry-key))
 
 (defn- view-selection
-  "A view value as {:include :ignore}, or nil when it has the wrong shape.
-  A bare vector lists include patterns."
+  "A bare vector lists include patterns."
   [view-value]
   (cond
     (pattern-list? view-value) {:include (vec view-value) :ignore []}
     (and (map? view-value)
          (every? #(or (nil? %) (pattern-list? %)) [(:include view-value) (:ignore view-value)]))
-    {:include (vec (:include view-value)) :ignore (vec (:ignore view-value))}
-    :else nil))
+    {:include (vec (:include view-value)) :ignore (vec (:ignore view-value))}))
 
-(defn- validate-views
-  "Named views keyed by their name as a string, with a problem for each
-  entry that could not be used."
-  [views]
+(defn- validate-views [views]
   (reduce-kv (fn [{:keys [views problems]} view-key view-value]
                (let [view-label (entry-name view-key)
                      selection (view-selection view-value)]
@@ -156,10 +140,7 @@
     {:text (vec (distinct (remove string/blank? (filter string? flag-value))))
      :symbols (vec (distinct (map str (filter symbol? flag-value))))}))
 
-(defn- validate-flags
-  "Flags keyed by their name as a string, with a problem for each entry
-  that could not be used."
-  [flags]
+(defn- validate-flags [flags]
   (reduce-kv (fn [{:keys [flags problems]} flag-key flag-value]
                (let [flag-label (entry-name flag-key)
                      patterns (flag-patterns flag-value)]
@@ -182,13 +163,9 @@
        (number? amount)
        (not (neg? amount))))
 
-(def color-layer-measurements
-  "Measurements a cloud file's heat layer may shade pages by."
-  (conj (set (keys metrics/measurements)) :importance))
+(def ^:private color-layer-measurements (conj (set (keys metrics/measurements)) :importance))
 
-(def color-names
-  "Colors a cloud file's layers may name, besides #rrggbb."
-  #{"red" "orange" "yellow" "green" "teal" "blue" "purple" "pink" "brown" "gray"})
+(def color-names #{"red" "orange" "yellow" "green" "teal" "blue" "purple" "pink" "brown" "gray"})
 
 (defn- color-text? [value]
   (and (string? value)
@@ -196,9 +173,8 @@
            (some? (re-matches #"#[0-9a-fA-F]{6}" value)))))
 
 (defn- color-layer
-  "A validated cloud file layer, shading by a measurement or flag, {:metric
-  :colors [low high]}, or coloring pattern matches, {:patterns :color}, or
-  nil. A flag's metric is [:flag name]."
+  "{:metric :colors [low high]} or {:patterns :color}, or nil when it isn't
+  valid. A flag's metric is [:flag name]."
   [layer-key {:keys [label metric flag colors patterns color] :as entry}]
   (let [layer-name (entry-name layer-key)
         layer-label (or label layer-name)
@@ -213,14 +189,9 @@
         {:key cloud-key :label layer-label :metric [:flag (entry-name flag)] :colors (vec colors)}
 
         (and (pattern-list? patterns) (seq patterns) (color-text? color))
-        {:key cloud-key :label layer-label :patterns (vec patterns) :colors [color]}
+        {:key cloud-key :label layer-label :patterns (vec patterns) :colors [color]}))))
 
-        :else nil))))
-
-(defn- validate-color-layers
-  "Color layers keyed by name, with a problem for each entry that could
-  not be used."
-  [layers]
+(defn- validate-color-layers [layers]
   (reduce-kv (fn [{:keys [layers problems]} layer-key entry]
                (if-let [layer (and (entry-name layer-key) (color-layer layer-key entry))]
                  {:layers (assoc layers (:key layer) layer) :problems problems}
@@ -235,9 +206,8 @@
              layers))
 
 (def ^:private entry-rules
-  "How each configuration entry is checked, in reporting order, each rule
-  giving :valid?, the :problem when not, and :clean, which gives {:value
-  :problems}."
+  "Each entry's :valid?, its :problem when not, and :clean, which gives
+  {:value :problems}."
   [{:key :include
     :valid? pattern-list?
     :problem ":include must be a vector of pattern strings."
@@ -298,8 +268,8 @@
                                   (collections/spoken-list (map (comp str :id) catalog/kinds)) ".")])}))}])
 
 (defn validate
-  "Checks a raw configuration map. Returns {:config cleaned :problems
-  [description]}; each problem names a value that was dropped and why."
+  "{:config cleaned :problems [text]}. Each problem names a value that was
+  dropped, and why."
   [raw-config]
   (if-not (map? raw-config)
     {:config {} :problems ["The configuration is not a map, so CodeCloud used its defaults."]}
@@ -314,10 +284,7 @@
             {:config {} :problems []}
             entry-rules)))
 
-(defn cloud-file-config
-  "Validated configuration from the text of a cloud file. A blank file is
-  an empty configuration."
-  [text]
+(defn cloud-file-config [text]
   (if (string/blank? text)
     {:config {} :problems []}
     (let [{:keys [value error]} (read-edn text)]
@@ -325,10 +292,7 @@
         {:config {} :problems [(str "The cloud file could not be read: " error)]}
         (validate value)))))
 
-(defn deps-edn-config
-  "Validated configuration from the :codecloud/config entry of a deps.edn
-  file, or an empty configuration when the entry is absent."
-  [text]
+(defn deps-edn-config [text]
   (let [{:keys [value error]} (read-edn text)]
     (cond
       error {:config {} :problems [(str "deps.edn could not be read: " error)]}
@@ -338,8 +302,7 @@
       :else {:config {} :problems []})))
 
 (defn combine
-  "Merges validated configurations over the defaults, lowest precedence
-  first. Ignore lists accumulate and maps merge by key."
+  "Lowest precedence first. Ignore lists add up and maps merge."
   [& configs]
   (let [merged-maps #{:weights :views :flags :complection :color-layers}]
     (reduce (fn [combined config]
@@ -353,15 +316,12 @@
             default-config
             configs)))
 
-(defn color-layer-specs
-  "The color layers a configuration declares, in the order of their keys."
-  [config]
+(defn color-layer-specs [config]
   (vec (sort-by (comp name :key) (vals (:color-layers config)))))
 
 (defn source-path-predicate
-  "Predicate for the paths read by name, which match :extensions when
-  given and else the known kinds, narrowed by :languages. Extensionless
-  files and manifests stay candidates, and lock files stay out."
+  "By name only. Files without an extension and manifests pass, since their
+  text decides."
   [config]
   (let [listed-extensions (some-> (:extensions config) set)
         wanted-languages (some-> (:languages config) set)
@@ -371,7 +331,7 @@
     (fn [path]
       (let [language (catalog/language-by-name path)]
         (cond
-          (contains? manifests/file-names (source/file-name path)) true
+          (contains? languages/manifest-readers (source/file-name path)) true
           (contains? catalog/generated-file-names (source/file-name path)) false
           listed-extensions
           (and (contains? listed-extensions (source/file-extension path))
@@ -379,33 +339,20 @@
           language (language-wanted? language)
           :else (catalog/extensionless? path))))))
 
-(defn source-path?
-  "True when the configuration reads the file at `path`, judged by its
-  name."
-  [config path]
-  ((source-path-predicate config) path))
-
-(defn language-wanted?
-  "True when the configuration reads files of `language-id` once their
-  language is known."
-  [config language-id]
+(defn language-wanted? [config language-id]
   (or (nil? (:languages config))
       (= :plain language-id)
       (contains? (set (:languages config)) language-id)))
 
 (defn read-extensions
-  "The extensions a configuration reads, for history and file watching,
-  which are those it lists or else those of every kind it reads."
+  "For history and file watching."
   [config]
   (or (:extensions config)
       (let [wanted (some-> (:languages config) set)]
         (vec (sort (mapcat :extensions (filter #(or (nil? wanted) (contains? wanted (:id %)))
                                                (catalog/known-kinds))))))))
 
-(defn- view-key-text
-  "How a view's name is written as a map key, a keyword when the name
-  allows one and otherwise a string."
-  [view-label]
+(defn- view-key-text [view-label]
   (if (re-matches #"[A-Za-z][A-Za-z0-9_\-.]*" view-label)
     (str ":" view-label)
     (pr-str view-label)))
@@ -418,8 +365,8 @@
        "}"))
 
 (defn view-insertion
-  "Where a new view goes, as one-based {:line :column :text} before the
-  closing brace of :views or the file's map, or as {:error message}."
+  "Where a new view goes in the file's text, as {:line :column :text}, or
+  {:error message}."
   [text view-label selection]
   (let [{:keys [value error]} (read-edn text)
         entry (str (view-key-text view-label) " " (selection-text selection))]

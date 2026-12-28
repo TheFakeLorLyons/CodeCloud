@@ -1,7 +1,7 @@
 (ns codecloud.vscode.extension
-  "Entry point of the VS Code extension, registering the cloud editor for
-  *.cld files and CodeCloud's commands."
+  "The extension's entry point and its commands."
   (:require [clojure.string :as string]
+            [codecloud.io.files :as files]
             [codecloud.io.task :as task]
             [codecloud.model.selection :as selection]
             [codecloud.presentation.visibility :as visibility]
@@ -40,22 +40,22 @@
      :global-state (.-globalState context)
      :workspace-state (.-workspaceState context)
      :secrets (.-secrets context)
+     ;; For files that hold the hub's token. This workspace's own storage, so
+     ;; two windows never overwrite each other's, else the extension's.
+     :storage-directory (some-> (or (.-storageUri context) (.-globalStorageUri context)) api/uri-path)
      :channel channel
      :log! (fn [text] (prompts/append-line! channel (str (.toLocaleTimeString (js/Date.) "en-US") "  " text)))
      :index (clouds/create-index!)
      :sessions (atom {})
      :pending-arrivals (atom {})
-     :analyzers (atom {})
      :active-session (atom nil)
      :zoom-steps (atom 0)
      :git (atom nil)
-     :git-executable (atom "git")
      :agents (agents/create)
      :agent-summary (atom {:serving? false :url nil :agents [] :problem nil})
      :presence-summary (atom {:agents [] :pins []})
      :assistant-settings (assistant-host/create (.-globalState context))
-     ;; Each cloud's conversation with the assistant as its last tab left it,
-     ;; by cloud file, kept while VS Code runs.
+     ;; {cloud-file conversation} as each cloud's last tab left it.
      :conversations (atom {})
      :agent-edits (agent-edits/create)
      :carets (atom {:latest nil :by-file {}})
@@ -72,8 +72,8 @@
   (when (and uri (.-fsPath uri)) (api/uri-path uri)))
 
 (defn- cloud-file-of
-  "The cloud file a command is about, which is the one it was invoked on,
-  the active cloud, or the one covering the active editor."
+  "The one the command was invoked on, the active cloud, or the one
+  covering the active editor."
   [host ^js uri]
   (let [chosen (argument-path uri)]
     (or (when (and chosen (string/ends-with? (string/lower-case chosen) ".cld")) chosen)
@@ -103,23 +103,18 @@
     (doseq [open-session (all-sessions host)] (session/refresh! open-session))))
 
 (defn- selection-patterns
-  "Patterns naming the chosen explorer entries, whole folders or single
-  files, relative to `cloud-file`'s folder."
+  "Relative to the folder of `cloud-file`."
   [cloud-file chosen-paths]
   (let [root (path/dirname cloud-file)]
     (task/all (for [chosen chosen-paths]
                 (task/then (.stat (.-promises fs) chosen)
                            (fn [^js stats]
-                             (let [relative (string/replace (path/relative root chosen) "\\" "/")]
-                               (cond
-                                 (string/starts-with? relative "..") nil
-                                 (.isDirectory stats) (selection/directory-pattern relative)
-                                 :else (selection/file-pattern relative)))))))))
+                             (when-let [relative (files/path-within root chosen)]
+                               (if (.isDirectory stats)
+                                 (selection/directory-pattern relative)
+                                 (selection/file-pattern relative)))))))))
 
-(defn- apply-explorer-filter!
-  "Changes the remembered filter of the cloud covering `chosen-paths`
-  with `change-filter`, then shows that cloud."
-  [host chosen-paths change-filter]
+(defn- apply-explorer-filter! [host chosen-paths change-filter]
   (if-let [cloud-file (some #(clouds/cloud-file-for (:index host) %) chosen-paths)]
     (task/then (selection-patterns cloud-file chosen-paths)
                (fn [patterns]
@@ -133,10 +128,7 @@
                                 (clouds/open-cloud! host cloud-file nil nil))))))
     (prompts/info-message "No cloud covers these files yet. Create one with CodeCloud: Enter Cloud View.")))
 
-(defn- filter-from-explorer!
-  "Applies explorer entries to the cloud covering them, as the only things
-  shown or as hidden ones, then shows the cloud."
-  [host ^js clicked ^js selected change-filter]
+(defn- filter-from-explorer! [host ^js clicked ^js selected change-filter]
   (let [chosen-paths (vec (or (some->> selected array-seq (keep argument-path) seq)
                               (some-> (argument-path clicked) vector)))]
     (clouds/after-first-search (:index host) #(apply-explorer-filter! host chosen-paths change-filter))))
@@ -146,10 +138,7 @@
         active @(:active-session host)]
     (if (contains? candidates active) active (first candidates))))
 
-(defn- evaluate-in-editor!
-  "Evaluates `scope` from the active editor through the REPL of the cloud
-  holding its file, offering to open that cloud when it is closed."
-  [host scope]
+(defn- evaluate-in-editor! [host scope]
   (let [{:keys [notice path] :as request} (editor-evaluation/request scope)
         cloud-file (when path (clouds/cloud-file-for (:index host) path))]
     (cond
@@ -161,10 +150,7 @@
                          (fn [choice]
                            (when choice (clouds/open-cloud! host cloud-file nil nil))))))))
 
-(defn- interrupt-evaluations!
-  "Stops the evaluations of the REPL tabs of the open cloud holding the
-  active editor's file."
-  [host]
+(defn- interrupt-evaluations! [host]
   (some->> (editors/active-editor-view)
            :path
            (clouds/cloud-file-for (:index host))
@@ -172,9 +158,7 @@
            repl-messages/interrupt-evaluations!))
 
 (defn- open-file-in-cloud!
-  "Shows a file in a window of the open cloud holding it, offering to open
-  that cloud when closed. Returns nil without waiting on its notice, which
-  stays open until dismissed and would hold up a page command."
+  "Doesn't wait for its notice, which would hold up a page command."
   [host file-path]
   (let [cloud-file (when file-path (clouds/cloud-file-for (:index host) file-path))
         open-session (or (when cloud-file (session-showing host cloud-file)) @(:active-session host))
@@ -188,9 +172,7 @@
       :else (prompts/info-message "This file lies in no open cloud's workspace folder."))
     nil))
 
-(defn- show-web-page!
-  "Asks for a web address and shows it in a window of the cloud in front."
-  [host]
+(defn- show-web-page! [host]
   (if-let [open-session (or @(:active-session host) (first (all-sessions host)))]
     (task/then (prompts/input-box {:title "Show a Web Page in the Cloud"
                                    :prompt "A port on this computer, such as 1971, or a web address"
@@ -202,9 +184,7 @@
     (prompts/info-message "Open a cloud first, then show a web page in it.")))
 
 (defn- run-command-for-page!
-  "Offers the commands extensions contribute and runs the one picked for
-  the page in hand in the cloud in front, or for the file in the editor
-  when no cloud is in front."
+  "For the file in the editor when no cloud is in front."
   [host]
   (let [open-session @(:active-session host)]
     (if (and open-session (panels/panel-active? (:panel open-session)))
@@ -212,18 +192,14 @@
       (command-messages/pick-for-editor!))))
 
 (defn- follow-an-agent!
-  "Brings the cloud in front into view and has it follow the agent that
-  connected last, or else the next to connect."
+  "The last to connect, or else the next."
   [host]
   (if-let [open-session (or @(:active-session host) (first (all-sessions host)))]
     (do (panels/show-panel! (:panel open-session))
         (common/post! open-session (protocol/message :host/follow-an-agent {})))
     (prompts/info-message "Open a cloud first, then follow an agent in it.")))
 
-(defn- start-claude-code!
-  "Brings the cloud in front into view and starts Claude Code in a new
-  shell tab of it, which the cloud follows once Claude Code connects."
-  [host]
+(defn- start-claude-code! [host]
   (if-let [open-session (or @(:active-session host) (first (all-sessions host)))]
     (do (panels/show-panel! (:panel open-session))
         (common/post! open-session (protocol/message :host/start-agent {})))
@@ -269,10 +245,7 @@
 (defn- with-time-limit [pending milliseconds]
   (js/Promise.race #js [pending (js/Promise. (fn [fulfill _] (js/setTimeout #(fulfill nil) milliseconds)))]))
 
-(defn- relearn-languages!
-  "Learns VS Code's languages again as extensions or file associations
-  change, and reads every open cloud again with them."
-  [host]
+(defn- relearn-languages! [host]
   (task/then (editor-languages/learn! (:grammars host))
              (fn [_languages]
                (doseq [open-session (all-sessions host)]
@@ -280,9 +253,7 @@
                  (session/refresh! open-session)))))
 
 (defn activate
-  "Called when CodeCloud is first needed. Finds the git extension's git
-  and learns VS Code's languages before any cloud opens, so history works
-  when git is off the PATH and files in those languages read as pages."
+  "Finds git and learns VS Code's languages before any cloud opens."
   [^js context]
   (let [host (create-host context)
         push! (fn [item] (.push (.-subscriptions context) item))
@@ -308,9 +279,7 @@
                                                           (task/error-text error)))
                                        nil)))])
         (task/then (fn [[git _languages]]
-                     (when git
-                       (reset! (:git host) git)
-                       (reset! (:git-executable host) (folders/git-path git)))
+                     (reset! (:git host) git)
                      (push! (panels/register-custom-editor! clouds/view-type
                                                             (fn [document panel] (session/start! host document panel))))
                      (doseq [[command-id handler] (commands host)]
@@ -323,12 +292,11 @@
                        (push! item))
                      (doseq [item (editor-evaluation/activate! (:editor-results host))]
                        (push! item))
-                     ((:log! host) (str "CodeCloud is ready; git is " @(:git-executable host) "."))
+                     ((:log! host) (str "CodeCloud is ready; git is " (folders/git-path git) "."))
                      nil)))))
 
 (defn deactivate
-  "Ends every session and stops the agent hub; VS Code waits for the
-  returned promise."
+  "VS Code waits for the promise."
   []
   (when-let [host @running-host]
     (doseq [open-session (all-sessions host)] (session/stop! open-session))

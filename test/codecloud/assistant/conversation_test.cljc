@@ -1,6 +1,4 @@
 (ns codecloud.assistant.conversation-test
-  "Checks a conversation's turns and entries as a question goes through a
-  reply, tool calls, and a final answer."
   (:require [clojure.string :as string]
             [clojure.test :refer [deftest is testing]]
             [codecloud.assistant.conversation :as conversation]))

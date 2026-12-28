@@ -1,7 +1,5 @@
 (ns codecloud.io.analyzer-test
-  "Checks that reading a working tree again reuses what has not changed
-  and sees what has, and that what the cloud leaves out is listed and,
-  when chosen, read gray."
+  "Reading a working tree again reuses what hasn't changed."
   (:require ["child_process" :as child-process]
             ["fs" :as fs]
             ["os" :as os]
@@ -26,12 +24,13 @@
                                      arguments))
                  #js {:cwd folder :stdio "pipe"}))
 
-(defn- changed-lines-by-page
-  "Page id to the size of its diff, for the pages that have one."
-  [snapshot]
+(defn- measured-by-page [snapshot metric]
   (into {}
-        (keep (fn [[page-id page]] (some->> (get-in page [:metrics :changed-lines]) (vector page-id))))
+        (keep (fn [[page-id page]] (some->> (get-in page [:metrics metric]) (vector page-id))))
         (:namespaces snapshot)))
+
+(defn- changed-lines-by-page [snapshot]
+  (measured-by-page snapshot :changed-lines))
 
 (deftest reading-again-reuses-what-has-not-changed
   (async done
@@ -50,7 +49,7 @@
                    (reset! earlier snapshot)
                    (is (= ["app.util"] (requires-of snapshot "app.core")))
                    (is (= {"src/app/core.clj" true "src/app/util.clj" false}
-                          (update-vals @(:stamps reader) :settled?))
+                          (update-vals (:stamps @(:known reader)) :settled?))
                        "a file changed just now is read again next time, in case a coarse clock hides a change")
                    (read! no-unsaved)))
           (.then (fn [{:keys [snapshot]}]
@@ -71,8 +70,8 @@
                    (read! no-unsaved)))
           (.then (fn [{:keys [snapshot]}]
                    (is (= #{"app.core"} (set (keys (:namespaces snapshot)))))
-                   (is (= ["src/app/core.clj"] (keys @(:stamps reader))) "a deleted file's stamp goes with it")
-                   (is (= 1 (count @(:working-facts reader))) "the cache keeps what the last reading used")))
+                   (is (= ["src/app/core.clj"] (keys (:stamps @(:known reader)))) "a deleted file's stamp goes with it")
+                   (is (= 1 (count (:working-facts @(:known reader)))) "the cache keeps what the last reading used")))
           (.catch (fn [error] (is (nil? error) (str "the reading failed: " (.-message error)))))
           (.finally (fn []
                       (fixtures/remove-folder! folder)
@@ -124,6 +123,31 @@
                       (fixtures/remove-folder! folder)
                       (done)))))))
 
+(deftest windows-line-endings-match-what-git-stores
+  (async done
+    (let [folder (.mkdtempSync fs (path/join (.tmpdir os) "codecloud-endings-"))
+          reader (analyzer/create-analyzer {:root-directory folder})
+          configuration (config/combine)
+          key-of #(get-in % [:snapshot :namespaces "app.core" :files 0 :content-key])
+          working-key (atom nil)]
+      (write! folder "src/app/core.clj" "(ns app.core)\r\n(defn start [] 1)\r\n")
+      (git! folder "init" "-q")
+      (git! folder "config" "core.autocrlf" "true")
+      (git! folder "add" ".")
+      (git! folder "commit" "-q" "-m" "first")
+      (-> (analyzer/analyze-working-tree reader configuration {})
+          (.then (fn [read]
+                   (reset! working-key (key-of read))
+                   (analyzer/history reader configuration 1)))
+          (.then (fn [[commit]] (analyzer/analyze-commit reader configuration commit)))
+          (.then (fn [read]
+                   (is (some? @working-key))
+                   (is (= @working-key (key-of read)) "so a step into history reads no unchanged file again")))
+          (.catch (fn [error] (is (nil? error) (str "the reading failed: " (.-message error)))))
+          (.finally (fn []
+                      (fixtures/remove-folder! folder)
+                      (done)))))))
+
 (deftest pages-tell-how-far-they-are-from-the-last-commit
   (async done
     (let [repository (.mkdtempSync fs (path/join (.tmpdir os) "codecloud-changes-"))
@@ -153,6 +177,8 @@
           (.then (fn [{:keys [snapshot]}]
                    (is (= {"app.core" 1 "app.fresh" 3} (changed-lines-by-page snapshot))
                        "an edited line and a new file, while other line endings alone are no change")
+                   (is (= {"app.core" 1 "app.fresh" 1} (measured-by-page snapshot :changes))
+                       "a line replaced is one change, and so is a new file")
                    (is (= core-text (get-in snapshot [:namespaces "app.core" :files 0 :base-text])))
                    (is (= "" (get-in snapshot [:namespaces "app.fresh" :files 0 :base-text])))
                    (is (nil? (get-in snapshot [:namespaces "app.kept" :files 0 :base-text])))

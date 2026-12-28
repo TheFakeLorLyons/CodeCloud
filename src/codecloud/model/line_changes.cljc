@@ -1,26 +1,35 @@
 (ns codecloud.model.line-changes
-  "How a file's lines differ from the last commit, for the Changes layer and
-  the marks on added, changed, and removed lines. Cut both versions with
-  codecloud.model.source/split-lines, so their lines pair up."
-  (:require [clojure.string :as string]))
+  "How a file's lines differ from the last commit. Cut both versions with
+  source/split-lines, or their lines won't pair."
+  (:require [clojure.string :as string]
+            [codecloud.model.source :as source]))
 
 ;; Matching the lines two versions share
 
+(defn- line-numbers
+  "[old-numbers new-numbers], arrays where lines that read the same share a
+  number, since a diff compares them many times over."
+  [old-lines new-lines]
+  (let [numbers (persistent! (reduce (fn [numbers line]
+                                       (if (get numbers line) numbers (assoc! numbers line (count numbers))))
+                                     (transient {})
+                                     (concat old-lines new-lines)))]
+    [(int-array (map numbers old-lines)) (int-array (map numbers new-lines))]))
+
 (defn- shortest-edit-pairs
-  "[old-index new-index] of the most lines the regions share, by Myers' O(ND)
-  diff, or nil when more than `most-edits` lines differ. Cheap for similar
-  regions however long."
-  [old-lines new-lines old-start old-end new-start new-end most-edits]
+  "[[old-index new-index]] by Myers' O(ND) diff, or nil when more than
+  `most-edits` lines differ."
+  [^ints old-numbers ^ints new-numbers old-start old-end new-start new-end most-edits]
   (let [old-count (- old-end old-start)
         new-count (- new-end new-start)
         edit-limit (min most-edits (+ old-count new-count))
         diagonal-zero (inc edit-limit)
         ;; A diagonal is an old offset less a new one. Each slot holds how far
-        ;; along the old region the search has come on one.
+        ;; along the old region the search has come on it.
         furthest (int-array (+ 3 (* 2 edit-limit)))
         furthest-on (fn [^ints search diagonal] (aget search (+ diagonal-zero diagonal)))
-        ;; The diagonal the path to `diagonal` came from with its latest edit,
-        ;; the one above by adding a line, the one below by removing one.
+        ;; The path reached `diagonal` from the one above by adding a line, or
+        ;; from the one below by removing one.
         came-from (fn [search diagonal edits]
                     (if (or (= diagonal (- edits))
                             (and (not= diagonal edits)
@@ -28,8 +37,8 @@
                       (inc diagonal)
                       (dec diagonal)))
         same? (fn [old-offset new-offset]
-                (= (nth old-lines (+ old-start old-offset)) (nth new-lines (+ new-start new-offset))))
-        ;; True once this many edits reach the end of both regions.
+                (== (aget old-numbers (+ old-start old-offset)) (aget new-numbers (+ new-start new-offset))))
+        ;; Whether this many edits reach the end of both regions.
         search! (fn [edits]
                   (loop [diagonal (- edits)]
                     (when (<= diagonal edits)
@@ -44,8 +53,8 @@
                         (aset ^ints furthest (+ diagonal-zero diagonal) (int after-shared))
                         (or (and (>= after-shared old-count) (>= (- after-shared diagonal) new-count))
                             (recur (+ diagonal 2)))))))
-        ;; Walks back from the end, `history` holding the search as it stood
-        ;; before each number of edits.
+        ;; Walks back from the end. `history` holds the search before each
+        ;; number of edits.
         pairs-along (fn [history]
                       (loop [edits (dec (count history))
                              old-offset old-count
@@ -75,25 +84,22 @@
             (pairs-along history)
             (recur (inc edits) history)))))))
 
-(defn- run-length
-  "How many steps `in-run?` holds for, counting from zero."
-  [in-run?]
+(defn- run-length [in-run?]
   (loop [steps 0]
     (if (in-run? steps) (recur (inc steps)) steps)))
 
 (defn- once-only
-  "Line to its index, for the lines found once between `start` and `end`."
-  [lines start end]
+  "A line's number to its index, for lines found once in the range."
+  [^ints numbers start end]
   (into {}
-        (keep (fn [[line indexes]] (when (= 1 (count indexes)) [line (first indexes)])))
-        (group-by #(nth lines %) (range start end))))
+        (keep (fn [[line-number indexes]] (when (= 1 (count indexes)) [line-number (first indexes)])))
+        (group-by #(aget numbers %) (range start end))))
 
 (defn- longest-rising-chain
-  "The most [old-index new-index] pairs, given in old order, whose new
-  indexes rise too."
+  "The most pairs, given in old order, whose new indexes rise too."
   [pairs]
-  ;; The chain at position n of `chain-ends` is the best one of n+1 pairs,
-  ;; newest pair first.
+  ;; Position n of `chain-ends` holds the best chain of n+1 pairs, newest pair
+  ;; first.
   (loop [remaining (seq pairs)
          chain-ends []]
     (if-let [[_ new-index :as pair] (first remaining)]
@@ -111,12 +117,11 @@
       (reverse (peek chain-ends)))))
 
 (defn- matched-pairs
-  "[old-index new-index] of the lines both regions keep, in order. Regions
-  too different for one pass are split at lines found once in each, as
-  patience diff does."
-  [old-lines new-lines old-start old-end new-start new-end]
+  "Regions too different for one pass are split at lines found once in
+  each, as patience diff does."
+  [^ints old-numbers ^ints new-numbers old-start old-end new-start new-end]
   (let [most-edits 500
-        same? (fn [old-index new-index] (= (nth old-lines old-index) (nth new-lines new-index)))
+        same? (fn [old-index new-index] (== (aget old-numbers old-index) (aget new-numbers new-index)))
         leading (run-length (fn [step]
                               (and (< (+ old-start step) old-end)
                                    (< (+ new-start step) new-end)
@@ -131,36 +136,41 @@
         new-to (- new-end trailing)
         anchored-pairs
         (fn []
-          (let [new-positions (once-only new-lines new-from new-to)
+          (let [new-positions (once-only new-numbers new-from new-to)
                 anchors (longest-rising-chain
-                         (sort (keep (fn [[line old-index]]
-                                       (when-let [new-index (get new-positions line)]
+                         (sort (keep (fn [[line-number old-index]]
+                                       (when-let [new-index (get new-positions line-number)]
                                          [old-index new-index]))
-                                     (once-only old-lines old-from old-to))))]
+                                     (once-only old-numbers old-from old-to))))]
             (if (empty? anchors)
               []
               (into []
                     (mapcat (fn [[[old-before new-before] [old-after new-after]]]
-                              (let [segment (matched-pairs old-lines new-lines
+                              (let [segment (matched-pairs old-numbers new-numbers
                                                            (inc old-before) old-after (inc new-before) new-after)]
                                 ;; The last bound is the region's end, not an anchor.
                                 (if (< old-after old-to) (conj segment [old-after new-after]) segment))))
                     (partition 2 1 (concat [[(dec old-from) (dec new-from)]] anchors [[old-to new-to]]))))))
         between (if (or (= old-from old-to) (= new-from new-to))
                   []
-                  (or (shortest-edit-pairs old-lines new-lines old-from old-to new-from new-to most-edits)
+                  (or (shortest-edit-pairs old-numbers new-numbers old-from old-to new-from new-to most-edits)
                       (anchored-pairs)))]
     (-> []
         (into (map (fn [offset] [(+ old-start offset) (+ new-start offset)])) (range leading))
         (into between)
         (into (map (fn [offset] [(+ old-to offset) (+ new-to offset)])) (range trailing)))))
 
+(defn- shared-lines
+  "[[old-index new-index]] over both versions."
+  [old-lines new-lines]
+  (let [[old-numbers new-numbers] (line-numbers old-lines new-lines)]
+    (matched-pairs old-numbers new-numbers 0 (count old-lines) 0 (count new-lines))))
+
 (defn- hunks
-  "The stretches the versions do not share, as {:removed :added} ranges of
-  line indexes."
+  "[{:removed :added}], each a range of line indexes."
   [old-lines new-lines]
   (let [end-of-both [(count old-lines) (count new-lines)]
-        matches (matched-pairs old-lines new-lines 0 (count old-lines) 0 (count new-lines))]
+        matches (shared-lines old-lines new-lines)]
     (loop [remaining (seq (conj matches end-of-both))
            old-next 0
            new-next 0
@@ -176,46 +186,69 @@
 
 ;; Measuring a change
 
-(defn changed-line-count
-  "The size of a file's diff, counting a rewritten line once."
+(defn change-counts
+  "{:changes :changed-lines}. Code replaced by other code is one change."
   [old-lines new-lines]
-  (reduce + 0 (map (fn [{:keys [removed added]}] (max (count removed) (count added)))
-                   (hunks old-lines new-lines))))
+  (let [edited-spots (hunks old-lines new-lines)
+        lines-taken (fn [{:keys [removed added]}] (max (count removed) (count added)))]
+    {:changes (count edited-spots)
+     :changed-lines (reduce + 0 (map lines-taken edited-spots))}))
 
-(defn- character-pairs [text]
-  (frequencies (map #(subs text % (+ % 2)) (range (dec (count text))))))
+(defn- character-pairs
+  "The text's pairs of neighboring characters, as sorted numbers."
+  [text]
+  (let [past-any-character 65536
+        pair-count (max 0 (dec (count text)))
+        pairs (long-array pair-count)]
+    (dotimes [index pair-count]
+      (aset pairs index (long (+ (* past-any-character (source/character-code text index))
+                                 (source/character-code text (inc index))))))
+    #?(:clj (java.util.Arrays/sort pairs)
+       :cljs (.sort pairs (fn [this-pair that-pair] (- this-pair that-pair))))
+    pairs))
+
+(defn- shared-count
+  "How many numbers two sorted arrays share, repeats counting each time."
+  [^longs these ^longs those]
+  (let [these-count (alength these)
+        those-count (alength those)]
+    (loop [this-index 0
+           that-index 0
+           shared 0]
+      (if (and (< this-index these-count) (< that-index those-count))
+        (let [this-number (aget these this-index)
+              that-number (aget those that-index)]
+          (cond
+            (== this-number that-number) (recur (inc this-index) (inc that-index) (inc shared))
+            (< this-number that-number) (recur (inc this-index) that-index shared)
+            :else (recur this-index (inc that-index) shared)))
+        shared))))
 
 (defn- comparable
-  "What `likeness` reads of a line, built once however often it is compared."
+  "What `likeness` reads of a line, worked out once."
   [line]
   (let [text (string/trim line)]
     {:text text :pairs (delay (character-pairs text))}))
 
 (defn- likeness
-  "From 0 to 1, by the pairs of neighboring characters two lines share,
-  indentation aside."
+  "From 0 to 1, by the pairs of neighboring characters two lines share."
   [{old-text :text old-pairs :pairs} {new-text :text new-pairs :pairs}]
   (cond
     (= old-text new-text) 1
     (or (< (count old-text) 2) (< (count new-text) 2)) 0
-    :else (let [shared (reduce (fn [total [pair occurrences]] (+ total (min occurrences (get @old-pairs pair 0))))
-                               0
-                               @new-pairs)]
-            (double (/ (* 2 shared) (+ (count old-text) (count new-text) -2))))))
+    :else (double (/ (* 2 (shared-count @old-pairs @new-pairs))
+                     (+ (count old-text) (count new-text) -2)))))
 
 ;; Telling changed lines from added and removed ones
 
 (defn- paired-in-hunk
-  "[old-index new-index] of the lines a hunk changed rather than removed or
-  added, in order. Of the ways to pair its lines in order, the one keeping
-  the most alike lines together wins, a close pair outweighing two loose
-  ones. Lines sharing little more than a language's syntax never pair, so
-  a line rewritten into something else was removed and its replacement
-  added. A hunk too large to compare line by line pairs its lines in
-  order."
+  "[[old-index new-index]] of the lines that changed. The pairing that
+  keeps the most alike lines together wins. Lines sharing only syntax never
+  pair, so a rewritten line counts as removed and added. Hunks too large to
+  compare pair in order."
   [old-lines new-lines removed added]
   (let [most-comparisons 2500
-        ;; Edits measured 0.59 and up, unrelated lines of code 0.27 and down.
+        ;; Edited lines measured 0.59 and up, unrelated ones 0.27 and down.
         least-likeness 0.35
         removed (vec removed)
         added (vec added)
@@ -254,11 +287,7 @@
                 :else (recur (dec old-taken) (dec new-taken)
                              (cons [(nth removed (dec old-taken)) (nth added (dec new-taken))] pairs))))))))))
 
-(defn- hunk-steps
-  "The steps of the hunk from `old-start` and `new-start` up to `old-end`
-  and `new-end`: its changed lines in order, with the lines removed and
-  then those added before each."
-  [old-lines new-lines old-start old-end new-start new-end]
+(defn- hunk-steps [old-lines new-lines old-start old-end new-start new-end]
   (loop [remaining (seq (conj (paired-in-hunk old-lines new-lines (range old-start old-end) (range new-start new-end))
                               [old-end new-end]))
          old-next old-start
@@ -276,11 +305,10 @@
       steps)))
 
 (defn line-diff
-  "How the new version of a file came from the old, as steps in order,
-  each {:kind :same, :changed, :removed, or :added} with the :old and :new
-  line indexes it takes, for marking lines by how they changed."
+  "Steps in order, each {:kind :same, :changed, :removed, or :added} with
+  its :old and :new line indexes."
   [old-lines new-lines]
-  (let [matches (matched-pairs old-lines new-lines 0 (count old-lines) 0 (count new-lines))]
+  (let [matches (shared-lines old-lines new-lines)]
     (loop [remaining (seq (conj matches [(count old-lines) (count new-lines)]))
            old-next 0
            new-next 0
@@ -298,9 +326,8 @@
         (persistent! steps)))))
 
 (defn changed-spans
-  "[[old-start old-end] [new-start new-end]], the character indexes of
-  what two versions of a line do not share, past the start and the end
-  they do."
+  "[[old-start old-end] [new-start new-end]], what is left past the shared
+  start and end."
   [old-line new-line]
   (let [old-length (count old-line)
         new-length (count new-line)
@@ -315,18 +342,18 @@
 ;; Snapshots
 
 (defn with-uncommitted-changes
-  "Give the working tree's `snapshot` what differs from the last commit,
-  `changes` being {path {:changed-lines :base-key :base-text}}. Changed
-  pages get the metric :changed-lines, and their changed files the committed
-  text to compare lines with."
+  "`changes` is {path {:changes :changed-lines :base-key :base-text}}."
   [snapshot changes]
   (update snapshot :namespaces
           update-vals
           (fn [{:keys [files] :as node}]
-            (if-not (some #(contains? changes (:path %)) files)
-              node
-              (-> node
-                  (assoc-in [:metrics :changed-lines]
-                            (reduce + 0 (keep #(get-in changes [(:path %) :changed-lines]) files)))
-                  (assoc :files (mapv #(merge % (select-keys (get changes (:path %)) [:base-key :base-text]))
-                                      files)))))))
+            (let [counts-by-file (keep (fn [{:keys [path]}]
+                                         (some-> (get changes path) (select-keys [:changes :changed-lines])))
+                                       files)]
+              (if (empty? counts-by-file)
+                node
+                (-> node
+                    (update :metrics merge (apply merge-with + counts-by-file))
+                    (assoc :files (mapv (fn [{:keys [path] :as file}]
+                                          (merge file (select-keys (get changes path) [:base-key :base-text])))
+                                        files))))))))

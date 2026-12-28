@@ -2,6 +2,7 @@
  {:language :markdown,
   :files ["README.md"],
   :parse-error? false,
+  :doc nil,
   :definitions [],
   :requires [],
   :external []},
@@ -9,14 +10,17 @@
  {:language :python,
   :files ["backrooms/__init__.py"],
   :parse-error? false,
+  :doc
+  "Mazes of the Backrooms' yellow rooms, and a game of escaping them.",
   :definitions [["__all__" :value 0] ["__version__" :value 0]],
   :requires
   ["backrooms/game.py" "backrooms/level.py" "backrooms/rng.py"],
-  :external []},
+  :external ["importlib.metadata"]},
  "backrooms/__main__.py"
  {:language :python,
   :files ["backrooms/__main__.py"],
   :parse-error? false,
+  :doc nil,
   :definitions [],
   :requires ["backrooms/cli.py"],
   :external []},
@@ -24,6 +28,7 @@
  {:language :python,
   :files ["backrooms/cli.py"],
   :parse-error? false,
+  :doc "The two commands: noclip prints a level, escape plays one.",
   :definitions
   [["whole_number" :function 0]
    ["parser_for" :function 0]
@@ -37,6 +42,7 @@
  {:language :python,
   :files ["backrooms/entities/__init__.py"],
   :parse-error? false,
+  :doc "What else wanders the levels.",
   :definitions [["__all__" :value 0]],
   :requires ["backrooms/entities/smiler.py"],
   :external []},
@@ -44,6 +50,8 @@
  {:language :python,
   :files ["backrooms/entities/smiler.py"],
   :parse-error? false,
+  :doc
+  "The smiler, which closes in one cell at a time along the shortest way.",
   :definitions [["stalk" :function 0]],
   :requires ["backrooms/maze.py"],
   :external []},
@@ -51,6 +59,8 @@
  {:language :python,
   :files ["backrooms/game.py"],
   :parse-error? false,
+  :doc
+  "Escape: walking a level to its exit before the hum or the smiler",
   :definitions
   [["Escape" :type 1]
    ["Escape.__post_init__" :function 0]
@@ -59,7 +69,13 @@
    ["Escape.ending" :function 0]
    ["MOVES" :value 0]
    ["WAIT" :value 0]
-   ["WATER_RESTORES" :value 0]],
+   ["WATER_RESTORES" :value 0]
+   ["Escape.level" :value 0]
+   ["Escape.player" :value 0]
+   ["Escape.turn" :value 0]
+   ["Escape.sanity" :value 0]
+   ["Escape.water" :value 0]
+   ["Escape.smiler" :value 0]],
   :requires
   ["backrooms/entities/__init__.py"
    "backrooms/level.py"
@@ -69,6 +85,8 @@
  {:language :python,
   :files ["backrooms/level.py"],
   :parse-error? false,
+  :doc
+  "A level of the Backrooms: its theme, its exit, the almond water lying",
   :definitions
   [["Theme" :type 0]
    ["Theme.__init__" :function 0]
@@ -78,13 +96,24 @@
    ["Level.banner" :function 0]
    ["Level.summary" :function 0]
    ["Level.draw" :function 0]
-   ["GLYPHS" :value 0]],
+   ["Theme.LOBBY" :value 0]
+   ["Theme.HABITABLE_ZONE" :value 0]
+   ["Theme.PIPE_DREAMS" :value 0]
+   ["GLYPHS" :value 0]
+   ["Level.theme" :value 0]
+   ["Level.seed" :value 0]
+   ["Level.maze" :value 0]
+   ["Level.exit" :value 0]
+   ["Level.water" :value 0]
+   ["Level.smiler" :value 0]],
   :requires ["backrooms/maze.py" "backrooms/rng.py"],
   :external ["__future__" "dataclasses" "enum"]},
  "backrooms/maze.py"
  {:language :python,
   :files ["backrooms/maze.py"],
   :parse-error? false,
+  :doc
+  "Level 0's corridors: a grid of cells carved into a maze by a walk that",
   :definitions
   [["Side" :type 6]
    ["Side.opposite" :function 0]
@@ -100,8 +129,19 @@
    ["Maze.exits" :function 0]
    ["Maze.distances" :function 0]
    ["carve" :function 1]
+   ["Cell" :type 14]
    ["START" :value 5]
-   ["STEPS" :value 0]],
+   ["Side.NORTH" :value 0]
+   ["Side.EAST" :value 0]
+   ["Side.SOUTH" :value 0]
+   ["Side.WEST" :value 0]
+   ["Step.side" :value 0]
+   ["Step.dx" :value 0]
+   ["Step.dy" :value 0]
+   ["STEPS" :value 0]
+   ["Maze.width" :value 0]
+   ["Maze.height" :value 0]
+   ["Maze.passages" :value 0]],
   :requires ["backrooms/rng.py"],
   :external
   ["__future__" "collections" "dataclasses" "enum" "typing"]},
@@ -109,6 +149,7 @@
  {:language :python,
   :files ["backrooms/notes.py"],
   :parse-error? false,
+  :doc "Field notes left by earlier wanderers, shown under --help.",
   :definitions
   [["note" :function 0]
    ["almond_water" :function 0]
@@ -116,6 +157,7 @@
    ["exits" :function 0]
    ["lamplight" :function 0]
    ["epilog" :function 1]
+   ["Note" :type 0]
    ["_shelf" :value 0]
    ["_read" :value 0]],
   :requires [],
@@ -129,6 +171,8 @@
  {:language :python,
   :files ["backrooms/rng.py"],
   :parse-error? false,
+  :doc
+  "Xorshift32, the generator every noclip shares, so one seed draws the",
   :definitions
   [["Xorshift32" :type 2]
    ["Xorshift32.__init__" :function 0]
@@ -137,13 +181,15 @@
    ["Xorshift32.below" :function 0]
    ["Xorshift32.choice" :function 0]
    ["MASK" :value 0]
-   ["GOLDEN" :value 0]],
+   ["GOLDEN" :value 0]
+   ["Xorshift32.__slots__" :value 0]],
   :requires [],
   :external ["__future__"]},
  "escape.py"
  {:language :python,
   :files ["escape.py"],
   :parse-error? false,
+  :doc "Plays a level: python3 escape.py --seed 7 --moves ddssa",
   :definitions [],
   :requires ["backrooms/cli.py"],
   :external ["sys"]},
@@ -151,6 +197,8 @@
  {:language :python,
   :files ["noclip.py"],
   :parse-error? false,
+  :doc
+  "Prints a level: python3 noclip.py --seed 7 --width 8 --height 5 --level 0",
   :definitions [],
   :requires ["backrooms/cli.py"],
   :external []}}

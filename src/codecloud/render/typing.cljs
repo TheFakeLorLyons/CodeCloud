@@ -1,33 +1,47 @@
 (ns codecloud.render.typing
-  "Typing into the cloud. While a file is edited, a hidden text area at the
-  caret holds the keyboard, turning keys, text, input methods, and the
-  clipboard into edits."
+  "Typing into the cloud, through a hidden text area at the caret."
   (:require [clojure.string :as string]
             [codecloud.presentation.editing-state :as editing-state]
             [codecloud.render.dom :as dom]))
 
-(defn mac?
-  "True on macOS, where Cmd takes the place of Ctrl."
-  []
+(defn mac? []
   (string/includes? (or (.-platform js/navigator) "") "Mac"))
 
 (defn inspect-key?
-  "True when `event` comes with the inspect key held, Ctrl or Cmd without
-  Alt, the keys whose click on a name goes to its definition and on a file
-  or folder of the Views pane goes to it in the cloud."
+  "Ctrl or Cmd, without Alt."
   [^js event]
   (and (or (.-ctrlKey event) (.-metaKey event)) (not (.-altKey event))))
 
 (defn committed-key?
-  "True when `event` comes with the keys held that show a changed page as
-  last committed, the inspect key with Shift."
+  "The inspect key with Shift."
   [^js event]
   (and (inspect-key? event) (.-shiftKey event)))
 
+(defn uses-key?
+  "Whether the field with the keyboard takes this key. A box just checked
+  or a slider just dragged leaves the others to the cloud."
+  [^js event]
+  (let [^js target (.-target event)
+        key-name (.-key event)]
+    (case (.-tagName target)
+      "TEXTAREA" true
+      "INPUT" (case (.-type target)
+                "checkbox" (= " " key-name)
+                "range" (or (= "Home" key-name) (string/starts-with? key-name "Arrow"))
+                true)
+      false)))
+
+(defn keep-used-keys!
+  "Those a pane's own controls use never reach the cloud."
+  [^js pane]
+  (.addEventListener pane "keydown"
+                     (fn [^js event]
+                       (when (or (uses-key? event)
+                                 (and (= " " (.-key event)) (= "BUTTON" (.. event -target -tagName))))
+                         (.stopPropagation event)))))
+
 (defn shortcut
-  "Keys written as Windows and Linux write them, such as Ctrl+Alt+R, as
-  this computer writes them, macOS showing Cmd, Option, and Shift as
-  their symbols."
+  "Keys written as Ctrl+Alt+R, in macOS's symbols there."
   [keys-text]
   (if (mac?)
     (-> keys-text
@@ -37,9 +51,7 @@
     keys-text))
 
 (defn- evaluation-scope
-  "The scope Enter evaluates with `event`'s modifiers, as Calva binds
-  them, or nil for Enter and Shift+Enter, which break the line. Cmd
-  stands for Ctrl on macOS."
+  "By Calva's keys for Enter. nil for Enter and Shift+Enter, which break the line."
   [^js event]
   (let [control? (or (.-ctrlKey event) (.-metaKey event))
         shift? (.-shiftKey event)
@@ -53,9 +65,7 @@
       alt? :top-level)))
 
 (defn- key-edit
-  "The event a key press makes while editing, or nil for keys left to the
-  browser and VS Code. Enter with modifiers evaluates, Tab formats Clojure,
-  and Ctrl+F and Ctrl+H open the find."
+  "An event, or nil for keys left to the browser and VS Code."
   [^js event on-mac?]
   (let [shift? (.-shiftKey event)
         command? (if on-mac? (.-metaKey event) (.-ctrlKey event))
@@ -79,7 +89,7 @@
       "F3" [:find-step (if shift? :previous :next)]
       (cond
         (and shift? (.-altKey event) (not command?) (= "KeyF" (.-code event))) [:format-code :file]
-        ;; Find and replace is Cmd+Option+F on macOS, where Cmd+H hides the app.
+        ;; Cmd+Option+F on macOS, where Cmd+H hides the app.
         (and on-mac? command? (.-altKey event) (= "KeyF" (.-code event))) [:open-find {:replace? true}]
         (and command? (not (.-altKey event)))
         (case typed-key
@@ -94,9 +104,7 @@
           nil)))))
 
 (defn- chord-start?
-  "True for Ctrl+Alt+C, which begins Calva's chords. Where those keys
-  type a character, as AltGr+C does on some keyboards, the character
-  wins."
+  "Ctrl+Alt+C, unless it types a character, as AltGr+C does on some keyboards."
   [^js event on-mac?]
   (and (.-ctrlKey event) (.-altKey event) (not (.-shiftKey event)) (not (.-metaKey event))
        (= "KeyC" (.-code event))
@@ -107,16 +115,11 @@
     (= "Enter" (.-key event)) [:evaluate (if (.-shiftKey event) :file-with-requires :file)]
     (and (.-ctrlKey event) (.-altKey event) (= "KeyD" (.-code event))) [:interrupt-evaluations]))
 
-(defn- modifier-only?
-  "True for a key press of a modifier alone, which leaves a chord
-  waiting."
-  [^js event]
+(defn- modifier-only? [^js event]
   (contains? #{"Control" "Alt" "AltGraph" "Shift" "Meta"} (.-key event)))
 
 (defn- mirror!
-  "Puts the selected text, or the caret's whole line when nothing is
-  selected, into the text area and selects it, so the browser's own copy
-  and cut take it."
+  "Selects what copy and cut should take: the selection, or else the caret's line."
   [^js area buffer]
   (let [held (if (editing-state/selected? buffer)
                (editing-state/selected-text buffer)
@@ -125,44 +128,39 @@
       (set! (.-value area) held))
     (.setSelectionRange area 0 (count held))))
 
-(defn focused?
-  "True while the text area holds the keyboard."
-  [{:keys [^js area]}]
+(defn focused? [{:keys [^js area]}]
   (identical? area (.-activeElement js/document)))
 
-(defn focus!
-  "Gives the keyboard back to the text area, after a click on the page."
-  [{:keys [^js area]}]
+(defn focus! [{:keys [^js area]}]
   (.focus area #js {:preventScroll true}))
 
 (defn- take-key! [^js event]
   (.preventDefault event)
   (.stopPropagation event))
 
-(defn- end-chord! [dispatch chord-waiting?]
-  (when @chord-waiting?
-    (reset! chord-waiting? false)
+(defn- end-chord! [dispatch typing]
+  (when (:chord-waiting? @typing)
+    (swap! typing assoc :chord-waiting? false)
     (dispatch [:chord nil])))
 
-(defn- key-down!
-  "Turns a key pressed in the text area into an edit, the chord's first key
-  into a wait for its second, and that second key into the chord's edit."
-  [dispatch {:keys [composing? chord-waiting? on-mac?]} ^js event]
-  (let [;; What browsers report as the key code while an input method composes.
+(defn- key-down! [dispatch typing ^js event]
+  (let [{:keys [composing? chord-waiting?]} @typing
+        on-mac? (mac?)
+        ;; What browsers report as the key code while an input method composes.
         composition-key-code 229]
     (cond
-      (or @composing? (.-isComposing event) (= composition-key-code (.-keyCode event))) nil
+      (or composing? (.-isComposing event) (= composition-key-code (.-keyCode event))) nil
 
-      ;; The key after the chord's first is the chord's, as in VS Code.
-      @chord-waiting?
+      ;; The second key belongs to the chord, as in VS Code.
+      chord-waiting?
       (when-not (modifier-only? event)
         (take-key! event)
-        (end-chord! dispatch chord-waiting?)
+        (end-chord! dispatch typing)
         (some-> (chord-edit event) dispatch))
 
       (chord-start? event on-mac?)
       (do (take-key! event)
-          (reset! chord-waiting? true)
+          (swap! typing assoc :chord-waiting? true)
           (dispatch [:chord "Ctrl+Alt+C"]))
 
       :else
@@ -171,9 +169,7 @@
         (dispatch edit)))))
 
 (defn create-input
-  "A hidden text area in `container` turning typing into events for
-  `dispatch`. Whatever it held is selected, so its value after typing is
-  exactly the text typed."
+  "Whatever it holds stays selected, so its value after typing is what was typed."
   [^js container dispatch current-buffer]
   (let [^js area (dom/element [:textarea.edit-input {:aria-label "Edit code"
                                                      :spellcheck "false"
@@ -181,23 +177,21 @@
                                                      :autocapitalize "off"
                                                      :wrap "off"
                                                      :tabindex "-1"}])
-        composing? (atom false)
-        chord-waiting? (atom false)
-        key-state {:composing? composing? :chord-waiting? chord-waiting? :on-mac? (mac?)}
+        typing (atom {:composing? false :chord-waiting? false :editing-path nil})
         typed! (fn [text]
                  (when (seq text) (dispatch [:edit :type text]))
                  (when-let [buffer (current-buffer)] (mirror! area buffer)))
         clipboard! (fn [^js event]
                      (.preventDefault event)
                      (.setData (.-clipboardData event) "text/plain" (.-value area)))]
-    (.addEventListener area "keydown" #(key-down! dispatch key-state %))
-    (.addEventListener area "blur" (fn [_] (end-chord! dispatch chord-waiting?)))
+    (.addEventListener area "keydown" #(key-down! dispatch typing %))
+    (.addEventListener area "blur" (fn [_] (end-chord! dispatch typing)))
     (.addEventListener area "input"
-                       (fn [_] (when-not @composing? (typed! (.-value area)))))
-    (.addEventListener area "compositionstart" (fn [_] (reset! composing? true)))
+                       (fn [_] (when-not (:composing? @typing) (typed! (.-value area)))))
+    (.addEventListener area "compositionstart" (fn [_] (swap! typing assoc :composing? true)))
     (.addEventListener area "compositionend"
                        (fn [^js event]
-                         (reset! composing? false)
+                         (swap! typing assoc :composing? false)
                          (typed! (.-data event))))
     (.addEventListener area "copy"
                        (fn [^js event]
@@ -206,7 +200,7 @@
                        (fn [^js event]
                          (when-let [buffer (current-buffer)]
                            (clipboard! event)
-                           ;; Without a selection, cutting takes the caret's line.
+                           ;; Without a selection, cut takes the caret's line.
                            (when-not (editing-state/selected? buffer)
                              (dispatch [:edit :select-line (:caret buffer)]))
                            (dispatch [:edit :cut]))))
@@ -216,29 +210,26 @@
                          (let [text (.getData (.-clipboardData event) "text/plain")]
                            (when (seq text) (dispatch [:edit :paste text])))))
     (.appendChild container area)
-    {:area area :composing? composing? :editing-path (atom nil)}))
+    {:area area :typing typing}))
 
-(defn sync-input!
-  "Takes the keyboard when editing starts, lets it go when editing stops,
-  and keeps the selected text in the text area."
-  [{:keys [^js area composing? editing-path] :as input} {:keys [editing buffers]}]
-  (let [path (:path editing)
+(defn sync-input! [{:keys [^js area typing] :as input} {:keys [editing buffers]}]
+  (let [{:keys [composing? editing-path]} @typing
+        path (:path editing)
         buffer (get buffers path)]
     (cond
       (and path buffer)
-      (do (when-not @composing? (mirror! area buffer))
-          (when (not= path @editing-path)
+      (do (when-not composing? (mirror! area buffer))
+          (when (not= path editing-path)
             (focus! input))
-          (reset! editing-path path))
+          (swap! typing assoc :editing-path path))
 
-      @editing-path
-      (do (reset! editing-path nil)
+      editing-path
+      (do (swap! typing assoc :editing-path nil)
           (set! (.-value area) "")
           (.blur area)))))
 
 (defn place!
-  "Sets the text area at the caret, so input methods open beside it, with
-  its text at the size of the code."
+  "So input methods open beside the caret."
   [{:keys [^js area]} [x y] line-pixels]
   (let [style (.-style area)]
     (set! (.-left style) (str (js/Math.round x) "px"))

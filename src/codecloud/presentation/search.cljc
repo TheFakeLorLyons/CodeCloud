@@ -1,23 +1,16 @@
 (ns codecloud.presentation.search
-  "The search, listing the shown pages whose names match the query and
-  lifting the one picked."
+  "Finding a page by name."
   (:require [codecloud.presentation.handling :refer [changed quietly unchanged]]
             [codecloud.presentation.repl-state :as repl-state]
             [codecloud.presentation.scene :as scene]
             [codecloud.presentation.shown :as shown]))
 
-(def closed
-  "The search while it is closed."
-  {:open? false :query "" :selected 0})
+(def closed {:open? false :query "" :selected 0})
 
-(def search-result-limit
-  "Most namespaces the search lists."
-  8)
+(def search-result-limit 8)
 
-(defn search-results
-  "Ids of the shown pages the search lists, most important first."
-  [{:keys [visible-snapshot search] :as state}]
-  (vec (take search-result-limit (scene/search-results visible-snapshot (:query search) (shown/visible-ids state)))))
+(defn search-results [{:keys [visible-snapshot search] :as state}]
+  (vec (take search-result-limit (scene/search-results visible-snapshot (:query search) (:visible-ids state)))))
 
 (defn- lift-search-result [state namespace-id]
   (let [[state source-effect] (shown/request-sources (repl-state/follow-page (assoc state

@@ -4,6 +4,14 @@
 
 #define GOLDEN UINT32_C(0x9E3779B9)
 
+#if 0
+/* The first draft drew Level 0 the same way every night. */
+Xorshift32 xorshift32_unseeded(void)
+{
+    return (Xorshift32){ .state = 1 };
+}
+#endif
+
 Xorshift32 xorshift32(uint32_t seed)
 {
     uint32_t state = seed ^ GOLDEN;

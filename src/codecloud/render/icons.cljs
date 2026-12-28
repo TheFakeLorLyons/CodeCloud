@@ -1,5 +1,5 @@
 (ns codecloud.render.icons
-  "Line icons for the overlay, as hiccup on a 24 unit grid.")
+  "Line icons as hiccup, on a 24 unit grid.")
 
 (defn- icon [& shapes]
   (into [:svg {:viewBox "0 0 24 24" :width 20 :height 20 :fill "none" :stroke "currentColor"

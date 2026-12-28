@@ -1,14 +1,14 @@
 (ns codecloud.vscode.pty
-  "Shells in pseudoterminals run with VS Code's node-pty, so they behave as
-  in its terminal without native code of CodeCloud's own. Output is batched,
-  held back while the view catches up, and its tail kept for reloads."
+  "Shells in pseudoterminals, run with VS Code's own node-pty, so the
+  extension ships no native code. Output is batched, held back while the
+  view catches up, and its tail kept for reloads."
   (:require [clojure.string :as string]
             [codecloud.agents.launch :as launch]
+            [codecloud.io.task :as task]
             [codecloud.protocol :as protocol]
             [codecloud.vscode.api :as api]
             [codecloud.vscode.api.configuration :as configuration]
             [codecloud.vscode.api.terminals :as terminals]
-            [codecloud.vscode.settings :as settings]
             ["module" :as node-module]
             ["path" :as path]))
 
@@ -17,9 +17,7 @@
 (defonce ^:private loaded (atom nil))
 
 (defn- load-node-pty
-  "VS Code's node-pty, found from the folder VS Code runs from, as its
-  own modules find it, else in the folders VS Code has kept it in, or nil
-  when VS Code names no such folder."
+  "From VS Code's folder, or nil."
   []
   (let [root (api/app-root)
         attempt (fn [load] (try (load) (catch :default _error nil)))]
@@ -31,9 +29,8 @@
                 ["node_modules" "node_modules.asar.unpacked" "node_modules.asar"])))))
 
 (defn available
-  "VS Code's node-pty, loaded once, or nil when this VS Code keeps it where
-  the extension cannot reach it, and shell tabs read lines through VS
-  Code's terminals instead."
+  "node-pty, or nil when this VS Code keeps it out of reach. Shell tabs
+  then use VS Code's terminals."
   []
   (when (nil? @loaded)
     (reset! loaded (or (load-node-pty) false)))
@@ -45,9 +42,8 @@
   (= "win32" (.-platform js/process)))
 
 (defn- shell-launch
-  "The shell VS Code's terminals start and its arguments: those of VS
-  Code's default terminal profile when it names some, a login shell on
-  macOS, as VS Code starts there, and else none."
+  "As VS Code starts it: the default profile's arguments, or a login shell
+  on macOS."
   []
   (let [platform (case (.-platform js/process) "win32" "windows" "darwin" "osx" "linux")
         profile-name (configuration/setting "terminal.integrated" (str "defaultProfile." platform) nil)
@@ -64,13 +60,11 @@
      :environment (when (map? (get profile "env")) (get profile "env"))}))
 
 (defn- shell-environment
-  "The host's environment for a shell, without the variables VS Code sets
-  for its own processes, and with TERM, COLORTERM, and TERM_PROGRAM, as VS
-  Code's terminal sets them."
+  "Without VS Code's own variables."
   [extra]
   (let [internal #"^(ELECTRON_.+|VSCODE_(?!SHELL_LOGIN).+|SNAP|SNAP_.*|GDK_PIXBUF_.+)$"
-        ;; The extension host's environment need not be a plain object,
-        ;; so its variables are read by name.
+        ;; The extension host's environment need not be a plain object, so its
+        ;; variables are read by name.
         ^js environment (.-env js/process)
         inherited (into {}
                         (keep (fn [variable]
@@ -86,47 +80,29 @@
                       {"LANG" "en_US.UTF-8"})
                     extra))))
 
-(defn agent-command
-  "How the shell `shell-file` runs Claude Code: the command the setting
-  names, quoted when its path holds spaces, with PowerShell's call
-  operator before a quoted path."
-  [shell-file]
-  (let [command (settings/agents-claude-command)
-        powershell? (re-find #"(?i)(pwsh|powershell)(\.exe)?$" (str shell-file))]
-    (cond
-      (not (string/includes? command " ")) command
-      powershell? (str "& \"" command "\"")
-      :else (str "\"" command "\""))))
-
 ;; Output
 
 (def ^:private most-unacknowledged
-  "Characters sent and not yet drawn past which the shell waits, as VS
-  Code's terminal waits for its view."
+  "Characters sent and not yet drawn, past which the shell waits."
   100000)
 
 (def ^:private resume-below
-  "Characters not yet drawn below which a waiting shell carries on."
+  "Where a waiting shell goes on."
   5000)
 
 (defn- note!
-  "Writes `text` into tab `tab`'s terminal in a dim color, as a word from
-  CodeCloud rather than the shell."
+  "Dim, as CodeCloud's word and not the shell's."
   [{:keys [post!]} tab text]
   (post! (protocol/message :host/pty-output {:tab tab :data (str "\r\n\u001b[2m" text "\u001b[22m\r\n")})))
 
-(defn- flush-output!
-  "Sends the output gathered for tab `tab` to the view."
-  [{:keys [shells post!]} tab]
+(defn- flush-output! [{:keys [shells post!]} tab]
   (when-let [{:keys [pending]} (get @shells tab)]
     (swap! shells update tab assoc :pending "" :timer nil)
     (when (seq pending)
       (post! (protocol/message :host/pty-output {:tab tab :data pending})))))
 
 (defn- take-output!
-  "Gathers output of tab `tab`'s shell for a few milliseconds, as a program
-  drawing writes in many small pieces, keeps the latest to show after the
-  view reloads, and holds the shell while the view has much to draw."
+  "Gathers for a few milliseconds, since programs draw in many small writes."
   [{:keys [shells] :as context} tab data]
   (let [batch-milliseconds 8
         most-batched 65536
@@ -148,10 +124,7 @@
           (nil? timer) (swap! shells assoc-in [tab :timer]
                               (js/setTimeout #(flush-output! context tab) batch-milliseconds)))))))
 
-(defn acknowledge!
-  "Notes that the view drew `characters` of tab `tab`'s output, letting a
-  waiting shell carry on once little is left to draw."
-  [{:keys [shells]} {:keys [tab characters]}]
+(defn acknowledge! [{:keys [shells]} {:keys [tab characters]}]
   (when-let [{:keys [^js pty paused?]} (get @shells tab)]
     (swap! shells update-in [tab :unacknowledged] #(max 0 (- % (or characters 0))))
     (when (and paused? (< (get-in @shells [tab :unacknowledged]) resume-below))
@@ -160,30 +133,28 @@
 
 ;; Agents started in a shell
 
-(defn- note-launch!
-  "Tells the view when `command-line` starts an agent, so the cloud
-  follows it once it connects."
-  [{:keys [post!]} label command-line]
+(defn- note-launch! [{:keys [post!]} tab label command-line]
   (when-let [agent-name (launch/launched-agent command-line)]
-    (post! (protocol/message :host/agent-launched {:agent agent-name :terminal label :at (js/Date.now)}))))
+    (post! (protocol/message :host/agent-launched {:agent agent-name :tab tab :terminal label :at (js/Date.now)}))))
 
 (defn- start-agent!
-  "Types the command that starts Claude Code into tab `tab`'s shell once,
-  and tells the view it started."
-  [{:keys [shells] :as context} tab]
-  (when-let [{:keys [^js pty label file started-agent?]} (get @shells tab)]
+  "Once for each shell."
+  [{:keys [shells agent-command! post!]} tab]
+  (when-let [{:keys [label file started-agent?]} (get @shells tab)]
     (when-not started-agent?
       (swap! shells assoc-in [tab :started-agent?] true)
-      (let [command (agent-command file)]
-        (.write pty (str command "\r"))
-        (note-launch! context label command)))))
+      (task/then (agent-command! file)
+                 (fn [command]
+                   ;; A path with spaces can hide the program from a reader of
+                   ;; the line, so the launch is reported by name.
+                   (when-let [^js pty (get-in @shells [tab :pty])]
+                     (.write pty (str command "\r"))
+                     (post! (protocol/message :host/agent-launched {:agent "Claude Code" :tab tab :terminal label :at (js/Date.now)}))))))))
 
 ;; Tabs
 
 (defn open!
-  "Starts a shell in a pseudoterminal for tab `tab`, in the cloud's
-  folder, telling the view it is a terminal; with `start-agent?`, it
-  starts Claude Code once the shell shows its prompt."
+  "`start-agent?` starts Claude Code once the prompt shows."
   [{:keys [shells root-directory post!] :as context} {:keys [tab start-agent?]}]
   (let [^js node-pty (available)
         {:keys [file arguments environment]} (shell-launch)
@@ -224,33 +195,26 @@
           (note! context tab message))))))
 
 (defn write!
-  "Types `data`, keys from the view, into tab `tab`'s shell, noting each
-  command line Enter ends that starts an agent."
+  "Notes when a line typed starts an agent."
   [{:keys [shells] :as context} {:keys [tab data]}]
   (when-let [{:keys [^js pty typing label]} (get @shells tab)]
     (.write pty data)
     (let [{:keys [lines] :as read} (launch/typed typing data)]
       (swap! shells assoc-in [tab :typing] (:typing read))
       (doseq [line lines]
-        (note-launch! context label line)))))
+        (note-launch! context tab label line)))))
 
-(defn resize!
-  "Gives tab `tab`'s shell the columns and rows its terminal now has."
-  [{:keys [shells]} {:keys [tab columns rows]}]
+(defn resize! [{:keys [shells]} {:keys [tab columns rows]}]
   (when-let [{:keys [^js pty]} (get @shells tab)]
     (when (and (pos-int? columns) (pos-int? rows))
       (swap! shells update tab assoc :columns columns :rows rows)
       (try (.resize pty columns rows)
            (catch :default _error nil)))))
 
-(defn interrupt!
-  "Presses Ctrl+C in tab `tab`'s shell."
-  [context {:keys [tab]}]
+(defn interrupt! [context {:keys [tab]}]
   (write! context {:tab tab :data "\u0003"}))
 
-(defn close!
-  "Ends tab `tab`'s shell."
-  [{:keys [shells]} tab]
+(defn close! [{:keys [shells]} tab]
   (when-let [{:keys [^js pty timer]} (get @shells tab)]
     (swap! shells dissoc tab)
     (js/clearTimeout timer)
@@ -258,9 +222,7 @@
          (catch :default _error nil))))
 
 (defn announce!
-  "Tells a reloaded view about tab `tab`'s shell again, with the latest of
-  its output, and nudges its size so a full-screen program draws itself
-  afresh."
+  "For a reloaded view. A nudge to the size makes full-screen programs draw again."
   [{:keys [shells post!]} tab]
   (when-let [{:keys [^js pty label cwd replay columns rows]} (get @shells tab)]
     (let [nudge-milliseconds 60]

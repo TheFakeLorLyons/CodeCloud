@@ -40,6 +40,21 @@
   (is (not (arrangement/ranked? :folders)))
   (is (= :folders (:key (arrangement/arrangement :no-such-thing)))))
 
+(deftest ranks-by-uncommitted-changes
+  (let [snapshot {:namespaces {"rewritten" {:name "rewritten" :metrics {:changes 1 :changed-lines 90}}
+                               "retyped" {:name "retyped" :metrics {:changes 1 :changed-lines 1}}
+                               "reworked" {:name "reworked" :metrics {:changes 4 :changed-lines 6}}
+                               "as-committed" {:name "as-committed" :metrics {:lines 500}}}}
+        ranked ["reworked" "rewritten" "retyped" "as-committed"]]
+    (is (arrangement/ranked? :changes))
+    (is (= ranked (arrangement/ranked-ids snapshot (sort ranked) :changes))
+        "changes count first, then the lines they take, and unchanged pages come last")
+    (testing "the wall lays them out in that order"
+      (let [page {:geometry {:width 10 :height 10}}
+            {:keys [kind slots]} (arrangement/layout-request :changes snapshot (zipmap ranked (repeat page)) [] :radius)]
+        (is (= :slots kind))
+        (is (= ranked (sort-by (fn [id] (let [[x y] (get slots id)] [(- y) x])) (keys slots))))))))
+
 (deftest gives-folders-room-of-their-own
   (let [page-geometry (fn [radius] {:radius radius :width radius :height radius})
         visuals (into {}

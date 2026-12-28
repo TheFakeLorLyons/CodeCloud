@@ -1,6 +1,6 @@
 (ns many-files
-  "The command-line analyzer on a generated folder of many files, outside
-  git and as a repository, and the harness drawing what it read."
+  "The command-line analyzer on many files, with and without git, and the
+  harness drawing them."
   (:require ["fs" :as fs]
             ["path" :as path]
             [clojure.string :as string]
@@ -18,8 +18,7 @@
 (def ^:private bundle-name "e2e-many-files")
 
 (defn- run-cli!
-  "Runs the command-line analyzer with `arguments`, resolving to {:code
-  :seconds :output}."
+  "Resolves to {:code :seconds :output}."
   [log-name & arguments]
   (let [log-file (path/join (job/work-directory) log-name)]
     (p/let [{:keys [code seconds]} (process/run js/process.execPath

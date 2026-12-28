@@ -1,7 +1,6 @@
 (ns codecloud.agents.cloud-tools
-  "The cloud's own tools for agents, answered from CodeCloud's analysis and
-  the person's view. Each tool's namespace under this one gives {:spec
-  :answer :paths-to-read :touched}."
+  "The cloud's tools for agents. Each has a namespace under this one,
+  giving {:spec :answer :paths-to-read :touched}."
   (:require [clojure.string :as string]
             [codecloud.agents.cloud-tools.cloud-overview :as cloud-overview]
             [codecloud.agents.cloud-tools.cloud-view :as cloud-view]
@@ -10,24 +9,20 @@
             [codecloud.agents.cloud-tools.path-between :as path-between]
             [codecloud.agents.cloud-tools.reports :as reports]
             [codecloud.agents.cloud-tools.uses-of :as uses-of]
-            [codecloud.agents.cloud-tools.viewer-focus :as viewer-focus]))
+            [codecloud.agents.cloud-tools.viewer-focus :as viewer-focus]
+            [codecloud.model.source :as source]))
 
 (def ^:private registry
-  "Each tool, in the order the hub lists them. Its :answer, and its
-  :paths-to-read and :touched when it has them, take the context and the
-  call's arguments."
+  "In the order the hub lists them. Only :spec and :answer are required."
   [cloud-overview/tool page-details/tool uses-of/tool path-between/tool cloud-view/tool viewer-focus/tool reports/announce-work reports/point-out reports/coworkers])
 
-(def tools
-  "The cloud's tools as the hub lists them."
-  (mapv :spec registry))
+(def tools (mapv :spec registry))
 
 (def ^:private tools-by-name
   (into {} (map (juxt #(get-in % [:spec "name"]) identity)) registry))
 
 (defn- announce-tool
-  "announce_work as listed below :full, without a subagent's name, and at
-  :brief without the line either."
+  "Asks for less at quieter levels."
   [reporting tool]
   (let [description (if (= :brief reporting)
                       (str "Shows the person the task the agent works on, as a badge on the page where it starts. "
@@ -41,9 +36,7 @@
         (update-in ["inputSchema" "properties"] #(apply dissoc % (if (= :brief reporting) ["name" "line"] ["name"]))))))
 
 (defn listed-tools
-  "The cloud's tools as the hub lists them while agents report at level
-  `reporting`. Quieter levels change announce_work, then withdraw
-  point_out and coworkers, and at :off announce_work as well."
+  "Quieter `reporting` levels leave out the tools agents report with."
   [reporting]
   (let [reporting-tools #{"announce_work" "point_out" "coworkers"}]
     (into []
@@ -60,14 +53,8 @@
 (defn tool? [tool-name]
   (contains? tools-by-name tool-name))
 
-(def presence-request
-  "What a call of announce_work or point_out asks of the presence, as
-  codecloud.agents.cloud-tools.reports/presence-request says."
-  reports/presence-request)
-
 (defn touched-places
-  "What a call of tool `tool-name` read, as [{:path :start :end :doing}]
-  with one-based lines; a page read whole has no lines."
+  "[{:path :start :end :doing}], one-based. A page read whole has no lines."
   [{:keys [snapshot] :as context} tool-name arguments]
   (when snapshot
     (if-let [touched (:touched (tools-by-name tool-name))]
@@ -75,12 +62,11 @@
       [])))
 
 (defn- folder-note
-  "Where the snapshot's paths start, when that is not the first workspace
-  folder, or nil."
+  "Says where paths start, when that isn't the first workspace folder."
   [{:keys [root workspace-roots]}]
   (when root
-    (let [root (string/replace (common/forward-slashes root) #"/+$" "")
-          workspace-root (some-> (first workspace-roots) common/forward-slashes (string/replace #"/+$" ""))
+    (let [root (string/replace (source/forward-slashes root) #"/+$" "")
+          workspace-root (some-> (first workspace-roots) source/forward-slashes (string/replace #"/+$" ""))
           inside (when workspace-root (common/within-folder workspace-root root))]
       (cond
         (= "" inside) nil
@@ -88,16 +74,14 @@
         :else (str "Paths are relative to " root ", the cloud's folder.")))))
 
 (defn paths-to-read
-  "The files, relative to the cloud's folder, whose text the answer to
-  `tool-name` with `arguments` reads."
+  "Relative paths whose text the answer needs."
   [{:keys [snapshot] :as context} tool-name arguments]
   (if-let [paths (when snapshot (:paths-to-read (tools-by-name tool-name)))]
     (paths context (or arguments {}))
     []))
 
 (defn answer
-  "The answer to a call of tool `tool-name`, as {:text} or {:error};
-  announce_work and point_out also give an :effect."
+  "{:text} or {:error}. announce_work and point_out also give an :effect."
   [{:keys [snapshot] :as context} tool-name arguments]
   (let [arguments (or arguments {})
         answered (cond

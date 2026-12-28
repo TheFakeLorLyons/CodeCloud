@@ -1,7 +1,5 @@
 (ns codecloud.io.mcp-stdio
-  "An MCP client for a server run as a child process, speaking
-  newline-delimited JSON-RPC over the child's standard input and output,
-  as wavescope-mcp does."
+  "An MCP client for a server run as a child process, such as wavescope-mcp."
   (:require ["child_process" :as child-process]
             [clojure.string :as string]
             [codecloud.agents.mcp :as mcp]
@@ -13,9 +11,7 @@
       (.write input (str (js/JSON.stringify (clj->js message)) "\n")))))
 
 (defn request!
-  "Sends `method` with `params` and resolves to the server's result, or
-  rejects with the server's error, when no answer comes within
-  `milliseconds`, or when the server exits first."
+  "Rejects on the server's error, after `milliseconds`, or when the server exits."
   [{:keys [state] :as client} method params milliseconds]
   (js/Promise.
    (fn [fulfill reject]
@@ -33,9 +29,7 @@
                                                :timer (js/setTimeout give-up! milliseconds)})
          (send! client (mcp/request id method params)))))))
 
-(defn- settle!
-  "Hands a response to the request awaiting it."
-  [{:keys [state]} {id "id" result "result" error "error"}]
+(defn- settle! [{:keys [state]} {id "id" result "result" error "error"}]
   (when-let [{:keys [reject timer] fulfill :resolve} (get-in @state [:awaiting id])]
     (js/clearTimeout timer)
     (swap! state update :awaiting dissoc id)
@@ -44,9 +38,7 @@
       (fulfill result))))
 
 (defn- answer-server-request!
-  "Answers what the server asks of the client, a ping or the roots, of
-  which the client offers none. Anything else is a method the client
-  lacks."
+  "Answers a ping, or a request for roots, of which there are none."
   [client {id "id" method "method"}]
   (send! client (case method
                   "ping" (mcp/result-response id {})
@@ -60,10 +52,7 @@
       :request (answer-server-request! client message)
       nil)))
 
-(defn- take-output!
-  "Handles every whole line of output so far, keeping a line still
-  arriving for the next chunk."
-  [{:keys [state] :as client} received]
+(defn- take-output! [{:keys [state] :as client} received]
   (let [lines (string/split (str (:partial @state) received) #"\n" -1)]
     (swap! state assoc :partial (peek lines))
     (doseq [line (pop lines)
@@ -71,8 +60,7 @@
       (take-line! client line))))
 
 (defn- take-error-output!
-  "Passes each line the server writes to standard error to `on-log`,
-  keeping the last of them to explain a failure."
+  "Keeps the last lines to explain a failure."
   [{:keys [state]} received on-log]
   (let [kept-characters 2000
         tail (str (:error-tail @state) received)]
@@ -82,9 +70,7 @@
               :when (not (string/blank? line))]
         (on-log line)))))
 
-(defn- exited!
-  "Fails every request still awaiting an answer, once the server is gone."
-  [{:keys [state] :as client} how on-exit]
+(defn- exited! [{:keys [state] :as client} how on-exit]
   (when-not (:exited? @state)
     (let [error-tail (string/trim (:error-tail @state))
           reason (cond-> (str "the server exited " how)
@@ -98,9 +84,7 @@
         (on-exit client reason)))))
 
 (defn start!
-  "Runs `command` and opens an MCP session with it, resolving to the
-  client once it answers initialize, or rejecting when it cannot start,
-  exits first, or stays silent past `answer-milliseconds`."
+  "Promise of the client once the server answers initialize."
   [{:keys [command arguments environment working-directory client-info on-exit on-log answer-milliseconds]
     :or {answer-milliseconds 15000}}]
   (let [^js child (.spawn child-process command (into-array arguments)
@@ -109,7 +93,7 @@
                                :windowsHide true
                                :stdio #js ["pipe" "pipe" "pipe"]})
         state (atom {:sent 0 :awaiting {} :partial "" :error-tail "" :exited? false})
-        client {:child child :state state :answer-milliseconds answer-milliseconds}]
+        client {:child child :state state}]
     (.setEncoding (.-stdout child) "utf8")
     (.setEncoding (.-stderr child) "utf8")
     (.on (.-stdout child) "data" #(take-output! client %))
@@ -122,29 +106,19 @@
                                        "capabilities" {}
                                        "clientInfo" client-info}
                   answer-milliseconds)
-        (task/then (fn [result]
+        (task/then (fn [_result]
                      (send! client (mcp/notification "notifications/initialized" nil))
-                     (assoc client :server-info (get result "serverInfo"))))
+                     client))
         (task/recover (fn [error]
                         (.kill child)
                         (task/rejected error))))))
 
-(defn list-tools! [{:keys [answer-milliseconds] :as client}]
-  (task/then (request! client "tools/list" {} answer-milliseconds)
-             #(get % "tools")))
-
-(defn call-tool!
-  "Resolves to the server's result for tool `tool-name` with `arguments`."
-  [client tool-name arguments]
+(defn call-tool! [client tool-name arguments]
   (let [tool-call-milliseconds 120000] ; a project-wide scan of a large codebase takes a while
     (request! client "tools/call" {"name" tool-name "arguments" arguments} tool-call-milliseconds)))
 
-(defn running? [{:keys [state]}]
-  (not (:exited? @state)))
-
 (defn stop!
-  "Closes the server's input, which ends a well-behaved server, and kills
-  it if it lingers two seconds after."
+  "Closes the server's input, and kills it if it lingers two seconds."
   [{:keys [^js child state]}]
   (let [linger-milliseconds 2000]
     (when-not (:exited? @state)

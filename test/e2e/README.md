@@ -8,7 +8,7 @@
 | `goldens` | The analyzer's summaries of the fixture projects, held against `goldens/` |
 | `language-adapters` | The examples in [../example](../example/README.md), run through their own toolchains and in Chromium, and read by the analyzer, held against `goldens/noclip` and `goldens/language-adapters` |
 | `many-files` | The analyzer on a generated folder of 20,000 files, outside git and as a repository, and the harness drawing the 6,000 source files it reads |
-| `harness-*` | Thirteen drivers of the browser harness, `dev/index.html`, where the cloud runs beside a stand-in host |
+| `harness-*` | Fifteen drivers of the browser harness, `dev/index.html`, where the cloud runs beside a stand-in host |
 | `vscode-*` | Nine drivers of VSCodium, the MIT-licensed build of VS Code, with CodeCloud installed, `vscode-many-files` opening the generated folder |
 
 | Path | Holds |
@@ -18,7 +18,7 @@
 | `drivers/` | One driver per area, each a script of checks |
 | `fixtures/demo` | The small Clojure project the VS Code drivers open |
 | `fixtures/agent` | A stand-in for Claude Code's command line, so no driver runs the real `claude` |
-| `fixtures/provider` | An extension standing in for language and Markdown preview extensions, with Java's features and Nimbus, a language of its own with a grammar, which `vscode-features` loads beside CodeCloud |
+| `fixtures/provider` | An extension standing in for language and Markdown preview extensions, with Kotlin's features and Nimbus, a language of its own with a grammar, which `vscode-features` loads beside CodeCloud |
 | `goldens/` | The analyzer's expected summaries of the fixtures and digests of the examples, and the runs every example prints alike |
 
 ## Running

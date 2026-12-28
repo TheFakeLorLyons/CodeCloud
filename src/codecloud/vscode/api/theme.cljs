@@ -1,11 +1,10 @@
 (ns codecloud.vscode.api.theme
-  "The color theme, and the fonts and editor settings code shows in."
+  "The color theme, and the editor's and terminal's fonts."
   (:require [clojure.string :as string]
             [codecloud.vscode.api :as api]))
 
 (defn theme-kind-name
-  "The kind of the editor theme, one of :light, :dark, :high-contrast, and
-  :high-contrast-light."
+  ":light, :dark, :high-contrast, or :high-contrast-light."
   []
   (let [kind (.. api/vscode -window -activeColorTheme -kind)
         ^js kinds (.-ColorThemeKind api/vscode)]
@@ -16,8 +15,7 @@
       :dark)))
 
 (defn theme-kind
-  "The editor theme as :light or :dark; high contrast themes count by
-  their background."
+  ":light or :dark."
   []
   (if (contains? #{:light :high-contrast-light} (theme-kind-name)) :light :dark))
 
@@ -25,15 +23,13 @@
   (.onDidChangeActiveColorTheme (.-window api/vscode) (fn [_] (handler (theme-kind)))))
 
 (defn editor-setting
-  "Value of the editor setting `setting-key` as code in `language-id`
-  sees it, that language's own settings included, or `fallback`."
+  "As code in `language-id` has it."
   [language-id setting-key fallback]
   (let [value (.get (.getConfiguration (.-workspace api/vscode) "editor" #js {:languageId language-id}) setting-key)]
     (if (nil? value) fallback value)))
 
 (defn terminal-font
-  "The font VS Code's terminal draws in, as {:family :size}: the
-  terminal's own family and size, or else the editor's."
+  "{:family :size}, the editor's where the terminal has none."
   []
   (let [^js terminal-settings (.getConfiguration (.-workspace api/vscode) "terminal.integrated")
         ^js editor-settings (.getConfiguration (.-workspace api/vscode) "editor")
@@ -42,10 +38,7 @@
     {:family (if (string/blank? family) (.get editor-settings "fontFamily") family)
      :size (if (and (number? size) (pos? size)) size (.get editor-settings "fontSize"))}))
 
-(defn editor-font
-  "The editor's font family, size, and line height as code in
-  `language-id` shows them, including that language's own settings."
-  [language-id]
+(defn editor-font [language-id]
   {:family (editor-setting language-id "fontFamily" nil)
    :size (editor-setting language-id "fontSize" nil)
    :line-height (editor-setting language-id "lineHeight" nil)})

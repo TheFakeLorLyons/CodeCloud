@@ -1,8 +1,8 @@
 (ns codecloud.languages.scanner
-  "Token streams for adapters, as {:kind :text :line :column} with
-  one-based positions, lexed as highlighting is, so both agree."
+  "Token streams for adapters, {:kind :text :line :column} from one, lexed
+  as highlighting is."
   (:require [codecloud.languages.lexer :as lexer]
-            [codecloud.languages.lexicons :as lexicons]))
+            [codecloud.languages.catalog :as catalog]))
 
 (defn- marked-continuation [placed]
   (if-let [index (first (keep-indexed (fn [index token] (when-not (= :space (:kind token)) index)) placed))]
@@ -10,8 +10,8 @@
     placed))
 
 (defn token-stream
-  "Every token of `text-lines`, spaces and comments included, with
-  :continues? on a line's first token inside an earlier span or region."
+  "Space and comments included. :continues? marks a line that starts inside
+  a string or comment."
   [language-id text-lines]
   (into []
         cat
@@ -23,16 +23,14 @@
                                            tokens))]
                  (if continued? (marked-continuation placed) placed)))
              (iterate inc 1)
-             (lexer/tokenize-lines-marked (lexicons/lexicon-for language-id) text-lines))))
+             (lexer/tokenize-lines-marked (catalog/lexicon-for language-id) text-lines))))
 
 (defn significant
-  "The tokens that are neither space nor comment."
+  "Without space and comments."
   [tokens]
   (filterv #(not (contains? #{:space :comment} (:kind %))) tokens))
 
-(defn unquoted
-  "The text of a string token without the quotes around it."
-  [text]
+(defn unquoted [text]
   (let [quote-characters #{"\"" "'" "`"}
         first-character (subs text 0 (min 1 (count text)))]
     (if (and (>= (count text) 2)
@@ -44,10 +42,6 @@
 (defn token-at [tokens index]
   (when (< -1 index (count tokens)) (nth tokens index)))
 
-(defn token-is?
-  "True when the token at `index` has `kind` and, when given, `text`."
-  ([tokens index kind]
-   (= kind (:kind (token-at tokens index))))
-  ([tokens index kind text]
-   (let [token (token-at tokens index)]
-     (and (= kind (:kind token)) (= text (:text token))))))
+(defn token-is? [tokens index kind text]
+  (let [token (token-at tokens index)]
+    (and (= kind (:kind token)) (= text (:text token)))))

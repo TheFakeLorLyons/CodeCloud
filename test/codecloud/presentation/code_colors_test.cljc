@@ -104,8 +104,7 @@
     (is (nil? (code-colors/bracket-color code-colors/own :day 0)))))
 
 (def ^:private every-glass
-  "Glass of pages of every blend on each sky, and of cycles and parse
-  errors."
+  "Of every blend on each sky, and of cycles and parse errors."
   (into {}
         (map (fn [sky]
                [sky (map color/oklch->rgb

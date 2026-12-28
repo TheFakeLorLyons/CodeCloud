@@ -1,13 +1,12 @@
 (ns codecloud.agents.cloud-tools.page-details
-  "The page_details tool, one page's definitions, dependencies, and
-  tangles."
+  "The page_details tool: one page's definitions, dependencies, and tangles."
   (:require [clojure.string :as string]
             [codecloud.agents.cloud-tools.common :as common]
             [codecloud.counting :refer [counted]]
             [codecloud.presentation.page :as page]))
 
 (def ^:private excess-words
-  "How each of complection's measurements reads past its threshold."
+  "How a measurement reads past its threshold."
   {:lines #(counted % "line")
    :branches #(counted % "branch" "branches")
    :nesting #(str "nesting " % " deep")
@@ -30,14 +29,9 @@
                                          "no uses from other pages")
                                        (when (pos? (or local-count 0)) (str (counted local-count "use") " within"))]))))
 
-(def ^:private most-neighbors
-  "How many required or requiring pages, or outside requires, a page's
-  details list before saying how many more there are."
-  40)
+(def ^:private most-neighbors 40)
 
-(defn- summary-lines
-  "The page's heading, docstring, measurements, cycle, and parse errors."
-  [snapshot id node several-files?]
+(defn- summary-lines [snapshot id node several-files?]
   (let [longest-doc 400
         files (:files node)
         {:keys [functions definitions references complection]} (:metrics node)
@@ -50,7 +44,7 @@
              (page/named-by-path? node) (str ", " (counted (common/page-lines node) "line") ".")
              :else (str " in " (:path (first files)) ", " (counted (common/page-lines node) "line") ".")))]
      (when-let [doc (some-> (:doc node) (string/replace #"\s+" " ") string/trim not-empty)]
-       [(str "Its docstring: " (common/clipped doc longest-doc))])
+       [(str "Its description: " (common/clipped doc longest-doc))])
      [(str "Importance " (common/hundredths (:importance node 0)) ", " (counted (or functions 0) "function") ", "
            (counted (or definitions 0) "definition") ", " (counted (or references 0) "use") " from other pages"
            (when (pos? (or complection 0)) (str ", complection " (common/hundredths complection)))

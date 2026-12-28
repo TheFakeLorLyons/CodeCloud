@@ -1,7 +1,5 @@
 (ns codecloud.render.text
-  "Text drawn into canvases for three.js textures, the tiles of code in
-  the editor's font, the name bands, and the large names of the
-  names-only view."
+  "Text drawn to canvases for textures: tiles of code, name bands, and large names."
   (:require ["three" :as three]
             [clojure.string :as string]
             [codecloud.model.source :as source]
@@ -10,21 +8,16 @@
             [codecloud.presentation.line-marks :as line-marks]
             [codecloud.presentation.palette :as palette]))
 
-(def label-font-family
-  "Typeface of the overlay's labels, bundled with the extension, with
-  system fallbacks."
-  "\"Recursive\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif")
+(def label-font-family "\"Recursive\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif")
 
-(def default-code-font-family
+(def ^:private default-code-font-family
   "\"Cascadia Code\", \"Cascadia Mono\", Consolas, \"DejaVu Sans Mono\", \"Courier New\", monospace")
 
 (def tile-lines
-  "Code lines in one tile texture."
+  "Lines of code in one tile."
   32)
 
-(defn code-font-family
-  "The editor's font family as CSS, with monospace fallbacks."
-  [font-family]
+(defn code-font-family [font-family]
   (if (string/blank? font-family)
     default-code-font-family
     (str font-family ", " default-code-font-family)))
@@ -52,8 +45,7 @@
 (defonce ^:private advances (atom {}))
 
 (defn- measured-advance
-  "Width of one character of `font` in canvas pixels, kept once the font
-  has loaded."
+  "Kept once the font has loaded."
   [font]
   (or (get @advances font)
       (let [sample-length 40
@@ -63,7 +55,7 @@
         advance)))
 
 (defn character-width
-  "Advance of one character of the editor font, in editor lines."
+  "In editor lines."
   [{:keys [family size line-pixels]}]
   (let [reference-size 64
         advance (measured-advance (str reference-size "px " (code-font-family family)))]
@@ -73,10 +65,7 @@
   (str weight " " (* level (/ size line-pixels)) "px " (code-font-family family)))
 
 (defn- visible-runs
-  "[kind text column depth] for each token of a row, tabs expanded to
-  their stops, the depth counting brackets open from `depth`. A row wider
-  than `code-characters` columns, which only a file read without its
-  wrapping keeps, ends in an ellipsis."
+  "[[kind text column depth]], tabs expanded, ending in an ellipsis when too wide."
   [tokens code-characters depth]
   (loop [remaining tokens
          column 0
@@ -94,9 +83,7 @@
       kept)))
 
 (defn- draw-marks!
-  "Draws a row's change marks from line-marks behind its text: its box
-  from `code-left` to `right`, its changed characters' deeper box, and its
-  seams along its top and bottom."
+  "The boxes and seams behind changed lines."
   [^js context {:keys [change change-span gap-before gap-after]} theme-name {:keys [code-left right top level advance]}]
   (let [{:keys [box characters seam]} (get line-marks/strengths theme-name)
         seam-height (max 1 (* 0.14 level))
@@ -116,10 +103,7 @@
     (set! (.-globalAlpha context) 1)))
 
 (defn tile-texture
-  "{:texture} of the rows' lines `first-line` up to `end-line`, drawn at
-  `level` canvas pixels per line on a clear background, in the colors and
-  font styles `code-colors` gives on sky `theme-name`, over the change
-  marks of changed lines."
+  "`level` is canvas pixels per line."
   [editor-font {:keys [gutter-characters code-characters]} lines first-line end-line level code-colors theme-name]
   (let [font (code-font editor-font level "500")
         advance (measured-advance font)
@@ -131,8 +115,7 @@
         code-left (* advance gutter-characters)
         styled-font (fn [{:keys [italic? bold?]}]
                       (str (when italic? "italic ") (code-font editor-font level (if bold? "700" "500"))))
-        ;; The canvas may write back a font in its own form, so the font
-        ;; last set is kept here to set it again only when it changes.
+        ;; The canvas may rewrite a font, so the last one set is kept here.
         current-font (volatile! font)
         use-font! (fn [wanted]
                     (when (not= wanted @current-font)
@@ -161,9 +144,8 @@
     {:texture (texture-from-canvas tile-canvas)}))
 
 (defn glow-texture
-  "{:texture} of `runs` on one line at `level` pixels per line, `columns`
-  characters wide with `margin` at each side and `margin-lines` above and
-  below for the glow. Runs are maps with :column, :text, and glow settings."
+  "`runs` are maps of :column, :text, and glow settings. `margin` and
+  `margin-lines` leave room for the glow."
   [editor-font level {:keys [columns margin margin-lines]} runs]
   (let [font (code-font editor-font level "500")
         advance (measured-advance font)
@@ -182,9 +164,7 @@
     {:texture (texture-from-canvas glow-canvas)}))
 
 (defn title-texture
-  "{:texture :aspect} of a page's name band, holding its place on a ranked
-  wall, its language tag, a light prefix, and its own name, with a dot
-  when a file of the page has unsaved changes."
+  "{:texture :aspect}. A dot marks unsaved changes."
   [editor-font {:keys [rank tag prefix dirty?] page-leaf :leaf} level theme-name]
   (let [leaf (if dirty? (str page-leaf " ●") page-leaf)
         prefix-font (code-font editor-font level "400")
@@ -213,14 +193,10 @@
      :aspect (/ (.-width title-canvas) height)}))
 
 (defn name-texture
-  "{:texture :aspect} of a page's name for the names-only view."
+  "{:texture :aspect}, for the names-only view."
   [editor-font label-parts theme-name]
   (let [level 72]
     (title-texture editor-font label-parts level theme-name)))
 
-(defn tokenize-source
-  "Highlighted lines of a source text, capped so a huge file cannot stall
-  the view."
-  [language-id text]
-  (let [line-cap 20000]
-    (highlight/tokenize-lines language-id (vec (take line-cap (source/split-lines text))))))
+(defn tokenize-source [language-id text]
+  (highlight/tokenize-capped language-id (source/split-lines text)))

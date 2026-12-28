@@ -1,13 +1,9 @@
 (ns codecloud.languages.plain
-  "Facts every text file has, its lines, longest line, and text flags,
-  which other adapters build on."
+  "Facts every text file has, which adapters build on."
   (:require [codecloud.model.complection :as complection]
             [codecloud.model.source :as source]))
 
-(defn base-facts
-  "Facts of the file at `path` in `language-id`, with no requirements or
-  definitions yet. The file is its own unit."
-  [language-id path normalized-text text-lines {:keys [flags]}]
+(defn base-facts [language-id path normalized-text text-lines {:keys [flags]}]
   (merge {:path path
           :language language-id
           :unit-id path

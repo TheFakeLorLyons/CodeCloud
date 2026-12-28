@@ -1,8 +1,5 @@
 (ns codecloud.presentation.ui-state
-  "The cloud view's state and its changes. `handle` routes an event to its
-  handler, which maps the state and the event's arguments to {:state
-  :effects}, effects being data for the renderer. Each feature's handlers
-  live in its own namespace, and the host's messages arrive here."
+  "The cloud view's state. `handle` takes an event and returns {:state :effects}."
   (:require [codecloud.model.ignored :as ignored]
             [codecloud.model.snapshot-difference :as snapshot-difference]
             [codecloud.presentation.agents :as agents]
@@ -33,107 +30,104 @@
             [codecloud.presentation.repl-state :as repl-state]
             [codecloud.presentation.search :as search]
             [codecloud.presentation.shown :as shown]
+            [codecloud.presentation.switches :as switches]
             [codecloud.presentation.view-filters :as view-filters]
             [codecloud.presentation.visibility :as visibility]
             [codecloud.presentation.windows-state :as windows-state]))
 
 (def initial-state
-  {:snapshot nil
-   :visible-ids #{}
-   :visible-snapshot nil
-   :working-snapshot nil
-   :requested-snapshot-id :working-tree
-   :commits []
-   :history-status :loading
-   :playing? false
-   :focused-id nil
-   :lifted-folder nil
-   :hovered-id nil
-   :sky-mode environments/default-id
-   :simple-color nil
-   :spaces []
-   :theme-kind :dark
-   :display-mode :code
-   :arrangement :folders
-   :header-mode :beside
-   :color-layers nil
-   :custom-layers []
-   :layer-registry layers/built-in
-   :layer-contexts {}
-   :active-layers #{}
-   :default-layers #{}
-   :page-colors {}
-   :folder-hues {}
-   :tint-clouds? true
-   :committed-view nil
-   :committed-hides-new? true
-   :color-overrides {}
-   :color-chooser nil
-   :spread 1.0
-   :moved-pages {}
-   :arrange-open? false
-   :totals-open? false
-   :title-summary-hidden? false
-   :auto-hide-bars? false
-   :inspector-minimized? false
-   :dock panes/dock-defaults
-   :named-views {}
-   :view-filter visibility/no-filter
-   :views-open? false
-   :open-folders #{""}
-   :menu nil
-   :preview preview-state/initial
-   :jump-trail jump-trail/initial
-   :find find-state/initial
-   :inspector-hidden? false
-   :search search/closed
-   :legend-open? false
-   :status nil
-   :notices []
-   :sources {}
-   :source-order []
-   :requested-sources #{}
-   :arrival nil
-   :editing nil
-   :chord nil
-   :buffers {}
-   :document-epochs {}
-   :dirty-paths #{}
-   :settings {}
-   :editor-font nil
-   :editor-colors nil
-   :editor-colors-read? false
-   :cloud-name nil
-   :repl repl-state/initial
-   :inline-results {}
-   :agents {:serving? false :url nil :agents [] :problem nil}
-   :presence presence-state/initial
-   :assistant assistant-state/initial
-   :windows []
-   :window-contents {}
-   :windows-menu-open? false
-   :grid {:cells [] :shown? false :splits windows-state/even-splits}
-   :ignored-open? false
-   :ignored-listing {}
-   :open-ignored-folders #{}
-   :shown-ignored []})
+  (merge
+   switches/starting
+   {:snapshot nil
+    :visible-ids #{}
+    :visible-snapshot nil
+    :working-snapshot nil
+    :held-snapshots {}
+    :requested-snapshot-id :working-tree
+    :commits []
+    :history-status :loading
+    :playing? false
+    :focused-id nil
+    :lifted-folder nil
+    :hovered-id nil
+    :sky-mode environments/default-id
+    :simple-color nil
+    :spaces []
+    :theme-kind :dark
+    :display-mode :code
+    :arrangement :folders
+    :header-mode :beside
+    :color-layers nil
+    :custom-layers []
+    :layer-registry layers/built-in
+    :layer-contexts {}
+    :active-layers #{}
+    :default-layers #{}
+    :page-colors {}
+    :folder-hues {}
+    :committed-view nil
+    :side-by-side #{}
+    :color-overrides {}
+    :color-chooser nil
+    :spread 1.0
+    :moved-pages {}
+    :arrange-open? false
+    :dock panes/dock-defaults
+    :left-dock panes/dock-defaults
+    :named-views {}
+    :view-filter visibility/no-filter
+    :views-open? false
+    :open-folders #{""}
+    :menu nil
+    :preview preview-state/initial
+    :jump-trail jump-trail/initial
+    :find find-state/initial
+    :search search/closed
+    :legend-open? false
+    :status nil
+    :notices []
+    :sources {}
+    :source-order []
+    :requested-sources #{}
+    :arrival nil
+    :awaited-place nil
+    :editing nil
+    :chord nil
+    :buffers {}
+    :document-epochs {}
+    :dirty-paths #{}
+    :settings {}
+    :editor-font nil
+    :editor-colors nil
+    :editor-colors-read? false
+    :cloud-name nil
+    :repl repl-state/initial
+    :inline-results {}
+    :agents {:serving? false :url nil :agents [] :problem nil}
+    :presence presence-state/initial
+    :assistant assistant-state/initial
+    :windows []
+    :window-contents {}
+    :windows-menu-open? false
+    :grid {:cells [] :shown? false :splits windows-state/even-splits}
+    :ignored-open? false
+    :ignored-listing {}
+    :open-ignored-folders #{}
+    :shown-ignored []}))
 
 ;; Messages from the host
 
 (defn- take-init
-  "The state with the settings and preferences the host sends first, and
-  a new session in place of each the grid held that ended with VS Code,
-  `sessions` naming those the host still has."
+  "`sessions` are those the host still has. The grid's others start afresh."
   [state {:keys [settings theme-kind sky-mode simple-color spaces cloud-name editor-font display-mode view-filter
-                 arrangement header-mode color-layers color-overrides totals-open? tint-clouds? committed-hides-new?
-                 inspector-minimized? inspector-hidden? repl-geometry dock title-summary-hidden? auto-hide-bars? windows grid
-                 shown-ignored sessions intents] cloud-spread :spread}]
-  (let [chosen-layers (when (sequential? color-layers) (vec (filter keyword? color-layers)))
+                 arrangement header-mode color-layers color-overrides repl-geometry left-repl-geometry dock left-dock windows grid
+                 shown-ignored sessions intents] cloud-spread :spread :as message}]
+  (let [chosen-layers (when (sequential? color-layers) (filterv keyword? color-layers))
         described-spaces (if (sequential? spaces) (vec spaces) [])
         chosen-colors (if (map? color-overrides) color-overrides {})
         shown-filter (if view-filter (merge visibility/no-filter view-filter) (:view-filter state))
         shown-headers (if header-mode (pairing/header-mode header-mode) (:header-mode state))
-        updated (cond-> (assoc state
+        updated (cond-> (assoc (merge state (switches/chosen message))
                                :settings (or settings {})
                                :host-intents (set (filter keyword? intents))
                                :theme-kind (or theme-kind :dark)
@@ -142,14 +136,8 @@
                                :simple-color (environments/chosen-color simple-color)
                                :cloud-name cloud-name
                                :editor-font editor-font
-                               :totals-open? (true? totals-open?)
-                               :title-summary-hidden? (true? title-summary-hidden?)
-                               :auto-hide-bars? (true? auto-hide-bars?)
-                               :inspector-minimized? (true? inspector-minimized?)
-                               :inspector-hidden? (true? inspector-hidden?)
                                :dock (panes/dock-layout dock)
-                               :tint-clouds? (not (false? tint-clouds?))
-                               :committed-hides-new? (not (false? committed-hides-new?))
+                               :left-dock (panes/dock-layout left-dock)
                                :color-layers chosen-layers
                                :color-overrides chosen-colors
                                :view-filter shown-filter
@@ -158,7 +146,9 @@
                   display-mode (assoc :display-mode display-mode)
                   arrangement (assoc :arrangement (:key (arrangement/arrangement arrangement)))
                   cloud-spread (assoc :spread (arranging/bounded-spread cloud-spread))
-                  (repl-state/valid-geometry repl-geometry) (assoc-in [:repl :geometry] (repl-state/valid-geometry repl-geometry)))
+                  (repl-state/valid-geometry repl-geometry) (assoc-in [:repl :geometry] (repl-state/valid-geometry repl-geometry))
+                  (repl-state/valid-geometry left-repl-geometry) (assoc-in [:repl :left-geometry]
+                                                                           (repl-state/valid-geometry left-repl-geometry)))
         {restored :state restore-effects :effects}
         (windows-state/restored (cond
                                   (or (not= shown-filter (:view-filter state)) (not= shown-headers (:header-mode state)))
@@ -170,9 +160,7 @@
         {revived :state revive-effects :effects} (repl-state/revived restored sessions)]
     {:state revived :effects (into restore-effects revive-effects)}))
 
-(defn- take-views
-  "The state with the cloud file's named views and color layers."
-  [state {:keys [views color-layers]}]
+(defn- take-views [state {:keys [views color-layers]}]
   (let [custom-layers (vec color-layers)
         named-views (or views {})
         layers-changed? (not= custom-layers (:custom-layers state))
@@ -184,18 +172,16 @@
                  layers-changed? (layer-coloring/recolored updated true)
                  :else updated))))
 
-(defn- take-snapshot [state message]
-  (let [snapshot (editor-features/with-editor-definitions (:snapshot message) (:editor-answers state))
-        state (cond-> state
+(defn- take-snapshot [state {received :snapshot}]
+  (let [snapshot (editor-features/with-editor-definitions received (:editor-answers state))
+        state (cond-> (update state :held-snapshots snapshot-difference/holding received)
                 (= :working-tree (:id snapshot)) (-> (assoc :working-snapshot snapshot) shown/settle-buffers))]
     (if (= (:id snapshot) (:requested-snapshot-id state))
-      (shown/show-snapshot state snapshot)
+      (navigation/reach-awaited (shown/show-snapshot state snapshot))
       (unchanged state))))
 
 (defn- take-sources
-  "The state holding arrived source texts, keeping the most recent, and
-  keeping inline results only on working-tree lines that still read as
-  they did."
+  "Keeps the most recent. Inline results stay on lines that still read the same."
   [state {:keys [snapshot-id entries]}]
   (let [kept-sources 160
         arrived-keys (mapv :source-key entries)
@@ -222,9 +208,7 @@
                                       evicted)))
            (concat (map (fn [arrived-key] [:source-arrived arrived-key]) arrived-keys) ask-effects))))
 
-(defn- arrive
-  "Starts the view at the line the viewer zoomed out of in the editor."
-  [state message]
+(defn- arrive [state message]
   (let [[state lift-effects] (shown/set-down-everything (shown/stop-editing state))
         state (assoc state
                      :arrival (select-keys message [:path :line :text-scale])
@@ -236,28 +220,25 @@
     {:state state :effects (into lift-effects effects)}))
 
 (defn- take-snapshot-difference
-  "The state taking the working tree's snapshot that `difference` makes
-  of the one it holds, as a whole snapshot arriving would, or, when it
-  holds another, asking the host for the snapshot whole."
-  [state difference]
-  (let [held (:working-snapshot state)]
-    (if (snapshot-difference/applies-to? difference held)
-      ((new-files/carrying-pending-edit take-snapshot true) state {:snapshot (snapshot-difference/patched held difference)})
-      (changed state (send-effect :view/select-snapshot {:snapshot-id :working-tree})))))
+  "Asks for a snapshot still wanted whole when its base isn't held."
+  [state {:keys [base parts] :as difference}]
+  (let [snapshot-id (:id parts (:id base))]
+    (if-let [snapshot (snapshot-difference/rebuilt (:held-snapshots state) difference)]
+      (take-snapshot state {:snapshot snapshot})
+      (if (or (= :working-tree snapshot-id) (= snapshot-id (:requested-snapshot-id state)))
+        (changed state (send-effect :view/select-snapshot {:snapshot-id snapshot-id :whole? true}))
+        (unchanged state)))))
 
 ;; Routing
 
 (declare handle)
 
-(defn- take-answer
-  "Finishes the event waiting on the host's answer."
-  [state message]
+(defn- take-answer [state message]
   (let [[state event] (asking/answered state message)]
     (if event (handle state event) (unchanged state))))
 
 (def feature-message-handlers
-  "Each feature's handlers of the host's messages, by the message's
-  :type. No two features handle the same message."
+  "No two features take the same message."
   [commit-history/message-handlers
    edit-session/message-handlers
    agents/message-handlers
@@ -269,14 +250,12 @@
    assistant-state/message-handlers])
 
 (def ^:private message-handlers
-  "Each host message's handler, by its :type. A handler takes the state
-  and the message."
   (apply merge
          {:host/init take-init
           :host/answer take-answer
           :host/views take-views
           :host/snapshot (new-files/carrying-pending-edit take-snapshot true)
-          :host/snapshot-patch take-snapshot-difference
+          :host/snapshot-patch (new-files/carrying-pending-edit take-snapshot-difference true)
           :host/sources (new-files/carrying-pending-edit take-sources false)
           :host/status (quietly (fn [state {:keys [message progress]}]
                                   (assoc state :status (when message {:message message :progress progress}))))
@@ -291,10 +270,10 @@
          feature-message-handlers))
 
 (def feature-handlers
-  "Each feature's event handlers, by the event's first element. No two
-  features handle the same event."
+  "No two features take the same event."
   [navigation/handlers
    display-settings/handlers
+   switches/handlers
    panes/handlers
    arranging/handlers
    view-filters/handlers
@@ -311,8 +290,6 @@
    ignored-state/handlers])
 
 (def ^:private event-handlers
-  "Each event's handler, by the event's first element. A host message
-  arrives as [:host message] and routes again on its :type."
   (apply merge
          {:host (fn [state message]
                   (if-let [handler (get message-handlers (:type message))]
@@ -328,18 +305,8 @@
          feature-handlers))
 
 (defn handle
-  "Applies one event, a vector led by its type, to the state. An event
-  without a handler changes nothing."
+  "`event` is [type & arguments]. An unknown one changes nothing."
   [state [event-type & arguments]]
   (if-let [handler (get event-handlers event-type)]
     (apply handler state arguments)
     (unchanged state)))
-
-(defn handle-all
-  "Applies events in order, collecting every effect."
-  [state events]
-  (reduce (fn [{:keys [state effects]} event]
-            (let [outcome (handle state event)]
-              {:state (:state outcome) :effects (into effects (:effects outcome))}))
-          {:state state :effects []}
-          events))

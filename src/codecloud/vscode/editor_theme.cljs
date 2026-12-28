@@ -1,6 +1,6 @@
 (ns codecloud.vscode.editor-theme
-  "Code colors of the theme the editor shows, read from the files of the
-  extension contributing it, with the editor's customizations over them."
+  "The code colors of the editor's theme, read from its extension's files,
+  with the person's customizations."
   (:require [codecloud.io.task :as task]
             [codecloud.io.theme-files :as theme-files]
             [codecloud.presentation.code-colors :as code-colors]
@@ -8,22 +8,17 @@
             [codecloud.vscode.api.extensions :as vscode-extensions]
             [codecloud.vscode.api.theme :as theme]))
 
-(def ^:private ui-theme-kinds
-  "The kind of theme each base of a theme contribution makes."
-  {"vs" :light "vs-dark" :dark "hc-black" :high-contrast "hc-light" :high-contrast-light})
+(def ^:private ui-theme-kinds {"vs" :light "vs-dark" :dark "hc-black" :high-contrast "hc-light" :high-contrast-light})
 
 (def ^:private preferred-theme-settings
-  "The workbench setting naming the theme the editor takes for each kind
-  when it follows the system's look."
+  "For when the editor follows the system's look."
   {:light "preferredLightColorTheme"
    :dark "preferredDarkColorTheme"
    :high-contrast "preferredHighContrastColorTheme"
    :high-contrast-light "preferredHighContrastLightColorTheme"})
 
 (defn- active-theme
-  "The contribution of the theme the editor shows, the chosen theme when
-  it is of the kind shown, else the preferred theme of that kind, or nil
-  when no installed extension contributes either."
+  "Its contribution, or nil when no extension has it."
   []
   (let [themes (vscode-extensions/theme-contributions)
         named (fn [theme-id]
@@ -38,9 +33,8 @@
           chosen))))
 
 (defn read-code-colors
-  "Resolves to the code colors of the theme the editor shows, with bracket
-  pair colors as code in `language-id` has them, or to nil when the
-  theme's files cannot be read or hold no token colors."
+  "Resolves to nil when the theme can't be read. Bracket colors are those
+  of `language-id`."
   [language-id]
   (-> (task/resolved nil)
       (task/then (fn [_]

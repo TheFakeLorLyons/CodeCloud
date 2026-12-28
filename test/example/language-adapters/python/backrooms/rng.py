@@ -3,8 +3,7 @@ same level in every language."""
 
 from __future__ import annotations
 
-MASK = 0xFFFF_FFFF
-GOLDEN = 0x9E37_79B9
+MASK, GOLDEN = 0xFFFF_FFFF, 0x9E37_79B9
 
 
 class Xorshift32:

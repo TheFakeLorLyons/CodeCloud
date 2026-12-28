@@ -12,7 +12,7 @@ build/escape --seed 7 --moves ssdddwdsssdwddwwwaaaaas
 | --- | --- |
 | `Makefile` | Two programs from one library of sources |
 | `include/backrooms/*.h` | Include guards and a `#pragma once`, an X-macro table, a flexible array member, and `static inline` functions |
-| `src/rng.c` | A compound literal and `assert` |
+| `src/rng.c` | A compound literal, `assert`, and a draft of a function that `#if 0` leaves out |
 | `src/maze.c` | Designated initializers, and a `goto` that frees on failure |
 | `src/level.c` | The X-macro expanded into a table, and `_Static_assert` |
 | `src/game.c` | A table of function pointers, a variadic function, and a `switch` over an enum |

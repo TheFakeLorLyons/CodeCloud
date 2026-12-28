@@ -1,5 +1,5 @@
 (ns codecloud.agents.cloud-tools.uses-of
-  "The uses_of tool, every line using a definition."
+  "The uses_of tool: every line using a definition."
   (:require [clojure.string :as string]
             [codecloud.agents.cloud-tools.common :as common]
             [codecloud.counting :refer [counted]]
@@ -9,16 +9,14 @@
 ;; uses_of
 
 (defn- uses-files
-  "The files that may use a definition of the page `id`, which are its own
-  and those of every page requiring it."
+  "Its own, and those of every page requiring it."
   [snapshot id]
   (let [nodes (:namespaces snapshot)]
     (into [] (comp (mapcat #(get-in nodes [% :files])) (map :path) (distinct))
           (cons id (get-in nodes [id :required-by])))))
 
 (defn- through-requires?
-  "True when uses of the page's definitions are read through requires
-  rather than found by name: for a Clojure namespace."
+  "A Clojure page's uses are read through its requires. Others are found by name."
   [node]
   (and (= :namespace (:kind node)) (= :clojure (page/language-of node))))
 
@@ -34,7 +32,7 @@
             definition-name (:name definition)
             places (for [file-path (uses-files snapshot id)
                          :let [text (get texts file-path)]
-                         :when (and text (string/includes? text definition-name))
+                         :when (and text (string/includes? text (uses/last-word definition-name)))
                          place (uses/places {:path file-path :language (get-in files [file-path :language]) :text text}
                                             node definition)]
                      (assoc place :path file-path))

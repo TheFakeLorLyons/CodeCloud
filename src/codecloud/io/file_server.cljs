@@ -1,7 +1,6 @@
 (ns codecloud.io.file-server
-  "A read-only web server for one folder, so a window loads an HTML file
-  with its neighbors. It listens on loopback only, under a random secret
-  path, and serves published documents with ?preview=."
+  "Serves one folder read-only, so a window can load an HTML file with its
+  neighbors. Loopback only, under a random secret path."
   (:require ["crypto" :as crypto]
             ["fs" :as fs]
             ["http" :as http]
@@ -23,9 +22,7 @@
   (get content-types (string/lower-case (string/replace (path/extname file-path) #"^\." "")) "application/octet-stream"))
 
 (defn requested-file
-  "The file under `root` that request path `request-path` names, or nil
-  when the path does not start with `secret` or leaves the folder. A
-  folder stands for its index.html."
+  "nil when the path lacks `secret` or leaves the folder."
   [root secret request-path]
   (let [prefix (str "/" secret "/")
         without-query (first (string/split (or request-path "") #"[?#]"))]
@@ -45,8 +42,7 @@
   (.end response body))
 
 (defn published-name
-  "The name of the published document request path `request-path` asks
-  for, or nil."
+  "The document a ?preview= request names."
   [request-path]
   (some->> (second (re-find #"[?&]preview=([^&#]+)" (or request-path ""))) js/decodeURIComponent))
 
@@ -74,9 +70,8 @@
                                             (.pipe (fs/createReadStream file-path) response))))))))))))
 
 (defn start!
-  "Starts serving `root`, resolving to {:url :close! :documents}, :url
-  ending in a slash, under which each file's path relative to `root` names
-  it, and :documents an atom of published documents by name."
+  "Promise of {:url :close! :documents}. :documents is an atom of published
+  documents by name."
   [root]
   (js/Promise.
    (fn [fulfill reject]

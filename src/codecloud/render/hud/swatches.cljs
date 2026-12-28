@@ -1,12 +1,10 @@
 (ns codecloud.render.hud.swatches
-  "Small marks in the colors of color layers, which follow the sky, for
-  the panels that show and explain those layers."
+  "Small marks in a color layer's colors."
   (:require [clojure.string :as string]
             [codecloud.presentation.color :as color]))
 
 (defn dot
-  "A dot in a {:day :night} color, or an empty ring for nil, which stands
-  for a layer that leaves the page alone."
+  "`colors` are {:day :night}. nil draws an empty ring."
   [colors]
   (if colors
     [:span.layer-dot {:style {"--day-color" (color/oklch->hex (:day colors))
@@ -14,8 +12,7 @@
     [:span.layer-dot.is-empty]))
 
 (defn choosable
-  "A dot that opens the color chooser for `target`, [layer-key entry],
-  under itself."
+  "Opens the color chooser for `target`, [layer-key entry]."
   [dispatch colors target label]
   [:button.swatch-button {:type "button"
                           :aria-label (str "Color of " label)
@@ -29,15 +26,14 @@
                                                                         :y (.-bottom bounds)}])))}
    (dot colors)])
 
-(defn strip
-  "The first few colors of a category layer's legend, side by side."
+(defn- strip
+  "The first few of a legend's colors."
   [entries]
   (let [shown 6]
     [:span.layer-strip (map dot (take shown entries))]))
 
 (defn ramp
-  "A bar from a heat layer's low color to its high one through the colors
-  between, turning the shorter way round the hue wheel."
+  "Turns the shorter way round the hue wheel."
   [{:keys [low high]}]
   (let [stop-count 5
         gradient (fn [theme-name]
@@ -49,10 +45,7 @@
                         ")"))]
     [:span.layer-ramp {:style {"--day-ramp" (gradient :day) "--night-ramp" (gradient :night)}}]))
 
-(defn preview
-  "A layer's colors in brief, its ramp for a heat layer and a strip of its
-  first colors otherwise."
-  [{:keys [kind legend]} context]
+(defn preview [{:keys [kind legend]} context]
   (when context
     (if (= :heat kind)
       (ramp (legend context))

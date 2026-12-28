@@ -1,6 +1,6 @@
 (ns codecloud.e2e.prepare
-  "What a run sets up once before its jobs: the builds, the package, and
-  VSCodium with CodeCloud installed, cached between runs."
+  "What a run sets up once: builds, the package, and VSCodium with
+  CodeCloud installed. Cached between runs."
   (:require ["fs" :as fs]
             ["os" :as os]
             ["path" :as path]
@@ -10,7 +10,7 @@
             [promesa.core :as p]))
 
 (def vscodium-version
-  "Pinned, so a run never changes under the drivers."
+  "Pinned, so a run never changes by itself."
   "1.143.17232")
 
 (defn cache-directory []
@@ -27,7 +27,7 @@
       (throw (js/Error. (str (string/join " " (cons command arguments)) " failed; see " log-file))))))
 
 (defn- clojure!
-  "The Clojure CLI installs as a PowerShell command on Windows."
+  "A PowerShell command on Windows."
   [log-file root arguments]
   (if process/windows?
     (step! log-file "powershell" ["-NoProfile" "-Command" (string/join " " (cons "clojure" arguments))] {:cwd root})
@@ -39,8 +39,7 @@
     (p/resolved nil)))
 
 (defn package!
-  "Packages the extension, whose prepublish step builds the release, and
-  resolves to the .vsix."
+  "Resolves to the .vsix. Its prepublish step builds the release."
   [log-file root run-directory]
   (let [vsix (path/join run-directory "codecloud-e2e.vsix")]
     (p/let [_ (step! log-file "npx" ["vsce" "package" "--out" vsix] {:cwd root})]
@@ -65,14 +64,14 @@
     (apply path/join directory program)))
 
 (defn- download!
-  "curl ships on every platform the suite runs on and honors proxies."
+  "curl is on every platform here and honors proxies."
   [log-file url target]
   (p/let [partial-file (str target ".part")
           _ (step! log-file "curl" ["-fsSL" "--retry" "3" "-o" partial-file url] {})]
     (fs/renameSync partial-file target)))
 
 (defn vscodium!
-  "VSCodium unpacked in the cache, fetched once, resolving to {:program :cli}."
+  "Resolves to {:program :cli}."
   [log-file]
   (let [{:keys [archive program cli]} (vscodium-layout)
         directory (path/join (cache-directory) (str "vscodium-" vscodium-version))
@@ -94,8 +93,7 @@
         (update layout :program #(%))))))
 
 (defn browsers!
-  "Installs the Chromium Playwright drives; a failure leaves the run to the
-  browsers already there."
+  "Goes on with the browsers there are when this fails."
   [log-file root]
   (.catch (step! log-file js/process.execPath [(path/join root "node_modules" "playwright" "cli.js") "install" "chromium"]
                  {:cwd root})
@@ -103,16 +101,14 @@
             (println (str "Playwright could not install Chromium; see " log-file)))))
 
 (def ^:private gpu-switch-sets
-  "Chromium's switches for drawing with a GPU, tried in order. Linux's
-  drivers answer through different graphics backends."
+  "Tried in order. Linux's drivers answer through different backends."
   (let [enabled ["--ignore-gpu-blocklist" "--enable-gpu"]]
     (if (= "linux" js/process.platform)
       [enabled (conj enabled "--use-angle=gl-egl") (conj enabled "--use-angle=vulkan" "--enable-features=Vulkan")]
       [enabled])))
 
 (defn- renderer
-  "What WebGL names as its renderer in a Chromium started with `switches`,
-  or nil when that Chromium would not start or draw."
+  "nil when that Chromium won't start or draw."
   [switches]
   (let [renderer-expression "(() => {
     const gl = document.createElement('canvas').getContext('webgl');
@@ -127,9 +123,7 @@
       named)))
 
 (defn gpu
-  "The first of the platform's GPU switch sets whose Chromium draws with
-  hardware, as {:switches :renderer}, or nil when each draws in software,
-  as on a machine without a GPU."
+  "{:switches :renderer} for the first that draws with hardware, or nil."
   []
   (let [software? #(or (nil? %) (re-find #"(?i)swiftshader|llvmpipe|softpipe|software|basic render" %))]
     (p/loop [untried gpu-switch-sets]
@@ -140,14 +134,13 @@
             {:switches switches :renderer named}))))))
 
 (defn stand-in-runnable!
-  "A copy made by hand may lose the stand-in's executable mark."
+  "A copy made by hand may lose the executable mark."
   [root]
   (when-not process/windows?
     (fs/chmodSync (path/join root "test" "e2e" "fixtures" "agent" "claude") "755")))
 
 (defn install-extension!
-  "Installs `vsix` into a fresh extensions folder, which every VS Code job
-  copies, and resolves to the folder."
+  "Into a fresh folder, which every VS Code job copies."
   [log-file cli vsix extensions-directory]
   (let [user-directory (str extensions-directory "-user")]
     (fs/rmSync extensions-directory #js {:recursive true :force true})

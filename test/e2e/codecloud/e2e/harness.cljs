@@ -1,6 +1,6 @@
 (ns codecloud.e2e.harness
-  "The browser harness, dev/index.html: the cloud beside a stand-in host,
-  driven through the window hooks codecloud.render.harness-main sets."
+  "Drives the browser harness, dev/index.html, through the hooks
+  codecloud.render.harness-main sets."
   (:require [clojure.edn :as edn]
             [clojure.string :as string]
             [codecloud.e2e.browser :as browser]
@@ -27,7 +27,7 @@
                         options)))
 
 (defn- read-value
-  "A value the cloud printed, its unknown tags read as their forms."
+  "Unknown tags read as their forms."
   [printed]
   (try
     (edn/read-string {:default (fn [_tag form] form)} printed)
@@ -43,34 +43,44 @@
   (p/let [found (dom/evaluate page "() => window.codecloudDrawing()")]
     (js->clj found)))
 
+(defn highlighted
+  "[sources times]."
+  [page]
+  (p/let [found (dom/evaluate page "() => window.codecloudHighlighted()")]
+    (js->clj found)))
+
+(defn minimaps [page]
+  (p/let [found (dom/evaluate page "() => window.codecloudMinimaps()")]
+    (js->clj found)))
+
 (defn dispatch! [page event]
   (dom/evaluate page "event => window.codecloudDispatch(event)" (pr-str event)))
 
 (defn deliver!
-  "Hands the view a message as if the host sent it."
+  "As if the host sent it."
   [page message]
   (dom/evaluate page "message => window.codecloudDeliver(message)" (pr-str message)))
 
 (defn sent
-  "The types of the latest messages the view sent its host."
+  "Types of the view's latest messages."
   [page]
   (p/let [printed (dom/evaluate page "() => window.codecloudSent()")]
     (read-value printed)))
 
 (defn asked
-  "The intents the view asked the harness about, in order."
+  "Intents, in order."
   [page]
   (p/let [printed (dom/evaluate page "() => window.codecloudAsked()")]
     (read-value printed)))
 
 (defn screen-of
-  "[x y half-width half-height] of a page on screen, or nil."
+  "[x y half-width half-height], or nil."
   [page namespace-id]
   (p/let [found (dom/evaluate page "id => window.codecloudScreenOf(id)" namespace-id)]
     (some-> found js->clj)))
 
 (defn point-of
-  "[x y] of a line and column of a file on its page, or nil."
+  "[x y], or nil."
   [page namespace-id file-path line column]
   (p/let [found (dom/evaluate page "([id, file, line, column]) => window.codecloudPointOf(id, file, line, column)"
                            [namespace-id file-path line column])]
@@ -82,20 +92,18 @@
 (defn- settled? [page]
   (dom/evaluate page "() => window.codecloudSettled()"))
 
-(defn lit
-  "The tokens lit while the inspect key holds a name."
-  [page]
+(defn lit [page]
   (p/let [printed (dom/evaluate page "() => window.codecloudLit()")]
     (read-value printed)))
 
 (defn find-boxes
-  "[shown current] counts of find's match boxes."
+  "[shown current]."
   [page]
   (p/let [found (dom/evaluate page "() => window.codecloudFindBoxes()")]
     (js->clj found)))
 
 (defn still!
-  "Waits until the layout settles and no flight is under way."
+  "Waits for the layout and any flight."
   ([page] (still! page 20000))
   ([page patience]
    (wait/until #(p/let [layout-settled (settled? page)
@@ -104,16 +112,18 @@
                patience)))
 
 (defn state-becomes!
-  "Waits until the state at `state-path` passes `wanted?`, resolving to the
-  last value read."
+  "Resolves to the last value read."
   ([page state-path wanted?] (state-becomes! page state-path wanted? 10000))
   ([page state-path wanted? patience]
    (p/let [_ (wait/until #(p/let [value (state-at page state-path)] (wanted? value)) patience)]
      (state-at page state-path))))
 
-(defn fly-to!
-  "Flies to a page through the search, near enough that a click into its
-  code edits."
+(defn- ready-to-point-into? [page namespace-id]
+  (dom/evaluate page "id => window.codecloudReadyToPointInto(id)" namespace-id))
+
+(defn lift-page!
+  "Resolves once a click into its code would edit, which takes a slow
+  machine seconds."
   [page namespace-id query]
   (p/let [_ (.press (.-keyboard page) "/")
           _ (state-becomes! page [:search :open?] true?)
@@ -122,15 +132,16 @@
                            (some #{namespace-id} (vec names)))
                         5000)
           _ (.press (.-keyboard page) "Enter")
-          _ (wait/until #(flying? page) 3000 50)]
-    (still! page)))
+          _ (still! page)
+          ready (wait/until #(ready-to-point-into? page namespace-id) 60000 50)]
+    (when-not ready
+      (check/check! (str "the search lifts " namespace-id " until its code is readable") false))))
 
 (defn errors [page]
   (get @page-errors page []))
 
 (defn open!
-  "A harness page with `options` as its query string, once the working
-  tree's snapshot arrived."
+  "Resolves once the snapshot arrived. `options` are the query string."
   [chromium options]
   (p/let [url (harness-url)
           page (.newPage chromium (clj->js {:viewport {:width 1280 :height 800}
@@ -143,14 +154,13 @@
           page)))
 
 (defn close!
-  "Closes `page` to spare its drawing, unless a check failed, whose
-  screenshot the driver takes as it ends."
+  "Stays open when a check failed, for the screenshot."
   [page]
   (when-not (check/failed?)
     (.close page)))
 
 (defn click-holding!
-  "Clicks at `point` with the keys `held` down, such as [\"Control\"]."
+  "`held` is such as [\"Control\"]."
   [page [x y] held]
   (let [^js keyboard (.-keyboard page)]
     (p/let [_ (reduce (fn [pressed held-key] (p/then pressed #(.down keyboard held-key))) (p/resolved nil) held)

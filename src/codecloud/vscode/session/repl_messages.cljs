@@ -1,9 +1,10 @@
 (ns codecloud.vscode.session.repl-messages
-  "A session's handlers for REPL tabs, Calva's tab, and shell tabs, and
-  evaluation from VS Code's editor."
-  (:require [clojure.string :as string]
+  "Messages for REPL tabs, Calva's tab, and shell tabs, and evaluation from
+  VS Code's editors."
+  (:require [codecloud.io.files :as files]
             [codecloud.io.task :as task]
             [codecloud.protocol :as protocol]
+            [codecloud.vscode.agents :as agents]
             [codecloud.vscode.api :as api]
             [codecloud.vscode.api.extensions :as vscode-extensions]
             [codecloud.vscode.calva :as calva]
@@ -11,13 +12,10 @@
             [codecloud.vscode.pty :as pty]
             [codecloud.vscode.repl-host :as repl-host]
             [codecloud.vscode.session.common :as common]
-            [codecloud.vscode.shells :as shells]
-            ["path" :as path]))
+            [codecloud.vscode.shells :as shells]))
 
 (defn repl-context
-  "What REPL tab `tab`'s functions need from a session, its REPL made when
-  the tab is new. Replies to evaluations from VS Code's editors show
-  there as well as in the tab."
+  "Makes the REPL when the tab is new."
   [{:keys [host repls root-directory] :as session} tab]
   {:repl (get (swap! repls #(if (contains? % tab) % (assoc % tab (repl-host/create)))) tab)
    :root-directory root-directory
@@ -27,9 +25,8 @@
    :read-text (common/text-reader session)})
 
 (defn with-calva-tab
-  "Calls `act` with the context of tab `tab` once Calva's API resolves,
-  when the tab is one for Calva's REPL, and returns true; nil for any
-  other tab."
+  "Returns nil when `tab` isn't Calva's, else calls `act` with its context
+  and returns true."
   [{:keys [host calva-tabs root-directory] :as session} tab act]
   (when-let [calva-state (get @calva-tabs tab)]
     (task/then (vscode-extensions/calva-api)
@@ -44,10 +41,11 @@
                        :interrupt-all! #(api/execute-command "calva.interruptAllEvaluations")})))
     true))
 
-(defn shell-context
-  "What the shell tabs' functions need from a session."
-  [{:keys [shells root-directory] :as session}]
-  {:shells shells :root-directory root-directory :post! #(common/post! session %)})
+(defn shell-context [{:keys [host shells root-directory] :as session}]
+  {:shells shells
+   :root-directory root-directory
+   :post! #(common/post! session %)
+   :agent-command! #(agents/claude-code-command! host %)})
 
 (defmethod common/handle-message :view/repl-connect [{:keys [calva-tabs] :as session} {:keys [tab via] :as message}]
   (if (= :calva via)
@@ -105,8 +103,7 @@
   (pty/acknowledge! (shell-context session) message))
 
 (defn session-tabs
-  "The REPL, Calva, and shell tabs the host keeps for a session's view,
-  which a reloaded view takes back."
+  "A reloaded view takes these back."
   [{:keys [repls calva-tabs shells]}]
   (vec (concat (keys @repls) (keys @calva-tabs) (keys @shells))))
 
@@ -115,11 +112,9 @@
                                                    :calva? (vscode-extensions/calva-installed?)})))
 
 (defn evaluate-from-editor!
-  "Passes an evaluation from a VS Code editor, `request` as
-  codecloud.vscode.editor-evaluation/remember! returns it, to the
-  cloud's view, which sends it to the REPL tab that evaluates."
+  "The request goes to the view, which sends it to the REPL tab that evaluates."
   [{:keys [root-directory state] :as session} {:keys [id scope code path start namespace-name]}]
-  (let [relative (string/replace (path/relative root-directory path) "\\" "/")
+  (let [relative (files/relative-path root-directory path)
         [start-line start-column] start
         page-id (some (fn [[candidate node]] (when (some #(= relative (:path %)) (:files node)) candidate))
                       (:namespaces (:working-snapshot @state)))]
@@ -132,11 +127,9 @@
                                                      :line (inc start-line)
                                                      :column (inc start-column)}))))
 
-(defn interrupt-evaluations!
-  "Stops the evaluations of every REPL tab of the cloud."
-  [{:keys [repls calva-tabs] :as session}]
+(defn interrupt-evaluations! [{:keys [repls calva-tabs] :as session}]
   (doseq [tab (keys @repls)]
     (repl-host/interrupt! (repl-context session tab)))
-  ;; Calva stops all of its evaluations at once, so one running tab asks.
+  ;; Calva stops all its evaluations at once, so one running tab asks.
   (when-let [tab (some (fn [[tab calva-state]] (when (calva/running? calva-state) tab)) @calva-tabs)]
     (with-calva-tab session tab calva/interrupt!)))

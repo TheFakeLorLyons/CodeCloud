@@ -1,7 +1,6 @@
 (ns codecloud.vscode.assistant-host
-  "CodeCloud's assistant inside VS Code: providers with keys in secret
-  storage, pickers for them and the model, and each cloud's conversation run
-  through the hub's tools as one more agent, streamed to the view."
+  "The assistant inside VS Code: its providers and keys, the model picker,
+  and each cloud's conversation."
   (:require [clojure.string :as string]
             [codecloud.agents.hub :as hub]
             [codecloud.agents.tools :as tools]
@@ -23,14 +22,13 @@
 (def ^:private choice-key "codecloud.assistant.model")
 
 (defn- key-name
-  "Where VS Code's secret storage keeps provider `provider-id`'s key."
+  "In the secret storage."
   [provider-id]
   (str "codecloud.assistant.key:" provider-id))
 
 (defn create
-  "The assistant's part of the host's state, holding the providers added,
-  each {:id :kind :label :base-url}, and the model chosen, {:provider-id
-  :model}, as `global-state` remembers them for every workspace."
+  "Providers are {:id :kind :label :base-url}, and the model {:provider-id
+  :model}. Both are remembered for every workspace."
   [global-state]
   (atom {:providers (vec (or (configuration/remembered global-state providers-key) []))
          :choice (configuration/remembered global-state choice-key)}))
@@ -46,10 +44,7 @@
     (when (and provider (seq (:model choice)))
       {:provider provider :model (:model choice)})))
 
-(defn model-label
-  "The model chosen and its provider, as the assistant pane names them,
-  or nil."
-  [host]
+(defn- model-label [host]
   (when-let [{:keys [provider model]} (chosen host)]
     (str model " from " (:label provider))))
 
@@ -71,9 +66,7 @@
     "The address starts with http:// or https://, as http://localhost:8080/v1."))
 
 (defn- provider-label
-  "What to call a provider added from `preset` at `base-url`, the preset's
-  name, or for another server the host its address names, numbered when
-  the same name is taken."
+  "The preset's name or the server's host, numbered when taken."
   [preset base-url taken]
   (let [named (if (= :custom (:preset preset))
                 (or (second (re-find #"^https?://([^/]+)" base-url)) base-url)
@@ -82,8 +75,7 @@
     (if (zero? twins) named (str named " " (inc twins)))))
 
 (defn- key-for!
-  "Resolves to the key typed for `preset`, \"\" for a provider that needs
-  none or one left blank, or nil when the person gave up."
+  "Resolves to \"\" when none is needed or given, and nil when the person gives up."
   [preset]
   (if (= :none (:key preset))
     (task/resolved "")
@@ -92,11 +84,7 @@
                         :password? true
                         :validate (when (= :required (:key preset)) #(when (string/blank? %) "This provider needs a key."))})))
 
-(defn- add-provider!
-  "Adds a provider picked from the presets, asking for an address where
-  the preset has none and for a key where the provider takes one, then
-  offers the models."
-  [{:keys [secrets assistant-settings] :as host}]
+(defn- add-provider! [{:keys [secrets assistant-settings] :as host}]
   (task/then
    (prompts/choose "Add a provider for the assistant" "Choose a provider"
                    (for [{key-need :key :keys [label base-url] :as preset} providers/presets]
@@ -145,11 +133,7 @@
                                       (cond-> (update settings :providers (fn [kept] (filterv #(not= (:id provider) (:id %)) kept)))
                                         (= (:id provider) (get-in settings [:choice :provider-id])) (assoc :choice nil)))))))))))
 
-(defn- model-items
-  "Resolves to the picker's items, each provider's models under its name
-  with the model chosen marked, a way to type a model's name where none
-  could be listed, and the ways to add and remove providers."
-  [{:keys [secrets assistant-settings]}]
+(defn- model-items [{:keys [secrets assistant-settings]}]
   (let [{:keys [providers choice]} @assistant-settings]
     (task/then
      (task/all (for [provider providers]
@@ -178,9 +162,7 @@
           [{:label "$(trash) Remove a provider" :value [:remove]}]))))))
 
 (defn choose-model!
-  "Offers the models of every provider added, with the ways to add and
-  remove providers, and carries out the choice. With no provider yet,
-  adding one comes first."
+  "Also adds and removes providers."
   [{:keys [assistant-settings] :as host}]
   (if (empty? (:providers @assistant-settings))
     (add-provider! host)
@@ -196,10 +178,7 @@
 ;; A cloud's conversation
 
 (defn create-chat
-  "A cloud's conversation with the assistant, holding the conversation
-  itself, replaced whole when the person starts over, and what runs it.
-  The conversation goes on in `kept`, the one the cloud's last tab left,
-  when there is one."
+  "`kept` is the conversation the cloud's last tab left, or nil."
   [kept]
   (atom {:conversation (or kept (atom conversation/empty-conversation))
          :run nil
@@ -212,17 +191,14 @@
          :post-timer nil}))
 
 (defn conversation-of
-  "The atom holding `chat`'s conversation, which the cloud's next tab takes
-  over, so a question stopped as the tab closed still ends in it."
+  "An atom. The cloud's next tab takes it over."
   [chat]
   (:conversation @chat))
 
 (defn- hub-serving? [{:keys [agents]}]
   (= :serving (:status @agents)))
 
-(defn- state-message
-  "The conversation as the cloud's view shows it."
-  [host chat]
+(defn- state-message [host chat]
   (let [{:keys [conversation run]} @chat]
     (protocol/message :host/assistant {:entries (conversation/shown @conversation)
                                        :running? (some? run)
@@ -230,14 +206,11 @@
                                        :ready? (some? (chosen host))
                                        :hub? (hub-serving? host)})))
 
-(defn announce!
-  "Sends the cloud's view the conversation."
-  [{:keys [host chat post!]}]
+(defn announce! [{:keys [host chat post!]}]
   (post! (state-message host chat)))
 
 (defn- announce-soon!
-  "Sends the conversation now, or once a moment passed since the last
-  time, so a streaming reply reaches the view a few times a second."
+  "A few times a second at most, while a reply streams."
   [{:keys [chat] :as context}]
   (let [spacing-milliseconds 80
         now (js/Date.now)
@@ -252,9 +225,8 @@
                                                        (- spacing-milliseconds since))))))
 
 (defn- hub-client!
-  "Resolves to {:client :tools} for the agent hub, connected as `title`,
-  the session held kept while it answers and has that title, or to nil
-  while the hub does not serve."
+  "Resolves to {:client :tools}, or nil while the hub doesn't serve. Keeps
+  its session while that answers."
   [{:keys [host chat]} title]
   (let [{:keys [status token] running :hub} @(:agents host)
         {:keys [client client-title]} @chat
@@ -280,9 +252,7 @@
       :else (connect!))))
 
 (defn ask!
-  "Runs the person's question through the assistant and the hub's tools,
-  posting the conversation as it changes. One question runs at a time,
-  and with no model chosen the picker opens."
+  "One question at a time. Without a model, opens the picker."
   [{:keys [host chat cloud-name] :as context} text]
   (let [question (string/trim (str text))
         choice (chosen host)]
@@ -342,22 +312,19 @@
             (task/then (fn [_] (ended!))))))))
 
 (defn stop!
-  "Stops the question running, keeping what it said so far."
+  "Keeps what it said so far."
   [{:keys [chat]}]
   (when-let [^js controller (:controller @chat)]
     (swap! chat assoc :stopped? true)
     (.abort controller)))
 
-(defn start-over!
-  "Stops any question running and begins a new conversation."
-  [{:keys [chat] :as context}]
+(defn start-over! [{:keys [chat] :as context}]
   (stop! context)
   (swap! chat assoc :conversation (atom conversation/empty-conversation) :run nil :controller nil)
   (announce! context))
 
 (defn close!
-  "Stops the conversation's question and ends its session with the hub,
-  as its cloud closes."
+  "Also ends its session with the hub."
   [{:keys [chat] :as context}]
   (stop! context)
   (some-> (:post-timer @chat) js/clearTimeout)

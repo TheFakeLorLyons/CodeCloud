@@ -1,7 +1,4 @@
 (ns codecloud.presentation.markdown-test
-  "Checks the reading of the assistant's Markdown, its blocks, its inline
-  marks, links to places in the codebase and to the web, and text that
-  stays text."
   (:require [clojure.test :refer [deftest is testing]]
             [codecloud.presentation.markdown :as markdown]))
 

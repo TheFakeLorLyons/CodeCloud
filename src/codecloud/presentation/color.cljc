@@ -1,7 +1,7 @@
 (ns codecloud.presentation.color
   "Color math in Oklab and Oklch, where equal steps look equal. Colors are
-  [red green blue], gamma-encoded from 0 to 1, or [lightness chroma hue],
-  hue in degrees.")
+  gamma-encoded [red green blue] from 0 to 1, or [lightness chroma hue]
+  with the hue in degrees.")
 
 (defn- linear-from-encoded [component]
   (if (<= component 0.04045)
@@ -13,15 +13,14 @@
     (* 12.92 component)
     (- (* 1.055 (Math/pow component (/ 1 2.4))) 0.055)))
 
-(defn rgb->oklab
-  "Björn Ottosson's Oklab from gamma-encoded sRGB."
+(defn- rgb->oklab
+  "Björn Ottosson's Oklab."
   [[red green blue]]
   (let [linear-red (linear-from-encoded red)
         linear-green (linear-from-encoded green)
         linear-blue (linear-from-encoded blue)
-        ;; Each row of Ottosson's matrix from linear sRGB to cone responses
-        ;; sums to one, so white stirs every cone alike, and a row's weight
-        ;; for red follows from its other two.
+        ;; Rows of Ottosson's matrix from linear sRGB to cone responses sum to
+        ;; one, so red's weight follows from the other two.
         cone-response (fn [green-weight blue-weight]
                         (Math/cbrt (+ (* (- 1 green-weight blue-weight) linear-red)
                                       (* green-weight linear-green)
@@ -37,9 +36,8 @@
   (let [long-cone (Math/pow (+ lightness (* 0.3963377774 green-red) (* 0.2158037573 blue-yellow)) 3)
         medium-cone (Math/pow (+ lightness (* -0.1055613458 green-red) (* -0.0638541728 blue-yellow)) 3)
         short-cone (Math/pow (+ lightness (* -0.0894841775 green-red) (* -1.2914855480 blue-yellow)) 3)
-        ;; Each row of the matrix back to linear sRGB sums to one, so cones
-        ;; stirred alike give white, and a row's weight for the medium cone
-        ;; follows from its other two.
+        ;; Rows of the matrix back also sum to one, so the medium cone's
+        ;; weight follows from the other two.
         channel (fn [long-weight short-weight]
                   (+ (* long-weight long-cone)
                      (* (- 1 long-weight short-weight) medium-cone)
@@ -67,8 +65,7 @@
     (every? #(<= (- tolerance) % (+ 1 tolerance)) linear-components)))
 
 (defn oklch->rgb
-  "Gamma-encoded sRGB for an Oklch color. Colors outside sRGB lose chroma
-  and keep their lightness and hue."
+  "Colors outside sRGB lose chroma and keep lightness and hue."
   [[lightness chroma hue]]
   (let [search-steps 24
         fitted-chroma (if (in-gamut? (oklab->linear-rgb (oklch->oklab [lightness chroma hue])))
@@ -98,14 +95,14 @@
 (defn rgb->hex [[red green blue]]
   (str "#" (byte->hex (* 255 red)) (byte->hex (* 255 green)) (byte->hex (* 255 blue))))
 
-(defn hex->rgb
-  "[red green blue] from \"#rrggbb\"."
-  [hex]
+(defn hex-share
+  "Two hex digits as 0 to 1."
+  [two-digits]
+  (/ #?(:clj (Integer/parseInt two-digits 16) :cljs (js/parseInt two-digits 16)) 255.0))
+
+(defn hex->rgb [hex]
   (let [digits (if (= \# (first hex)) (subs hex 1) hex)
-        channel (fn [start]
-                  (/ #?(:clj (Integer/parseInt (subs digits start (+ start 2)) 16)
-                        :cljs (js/parseInt (subs digits start (+ start 2)) 16))
-                     255))]
+        channel (fn [start] (hex-share (subs digits start (+ start 2))))]
     [(channel 0) (channel 2) (channel 4)]))
 
 (defn oklch->hex [oklch]
@@ -115,8 +112,7 @@
   (+ from (* (- to from) fraction)))
 
 (defn mix-oklch
-  "Color `fraction` of the way from `from` to `to`, turning the hue along
-  the shorter arc."
+  "Turns the hue along the shorter arc."
   [[from-lightness from-chroma from-hue] [to-lightness to-chroma to-hue] fraction]
   (let [hue-difference (let [raw (- to-hue from-hue)]
                          (cond (> raw 180) (- raw 360)
@@ -127,13 +123,13 @@
      (interpolate from-chroma to-chroma fraction)
      (cond (neg? hue) (+ hue 360) (>= hue 360) (- hue 360) :else hue)]))
 (defn relative-luminance
-  "WCAG relative luminance of gamma-encoded sRGB."
+  "As WCAG defines it."
   [rgb]
   (let [[red green blue] (map linear-from-encoded rgb)]
     (+ (* 0.2126 red) (* 0.7152 green) (* 0.0722 blue))))
 
 (defn contrast-ratio
-  "WCAG contrast ratio between two gamma-encoded sRGB colors."
+  "As WCAG defines it."
   [first-rgb second-rgb]
   (let [[lighter darker] (sort > [(relative-luminance first-rgb) (relative-luminance second-rgb)])]
     (/ (+ lighter 0.05) (+ darker 0.05))))

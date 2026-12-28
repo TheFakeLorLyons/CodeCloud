@@ -1,14 +1,12 @@
 (ns codecloud.io.mcp-client
-  "An MCP client over Streamable HTTP, as the assistant reaches the agent
-  hub: it opens a session, lists and calls tools, and ends the session."
+  "An MCP client over Streamable HTTP. The assistant reaches the agent hub
+  through it."
   (:require [clojure.string :as string]
             [codecloud.agents.mcp :as mcp]
             [codecloud.assistant.providers :as providers]
             [codecloud.io.task :as task]))
 
-(def ^:private protocol-version
-  "The protocol revision the client asks for."
-  (first mcp/supported-versions))
+(def ^:private protocol-version (first mcp/supported-versions))
 
 (defn- headers-for [{:keys [token session]}]
   (clj->js (cond-> {"content-type" "application/json"
@@ -17,18 +15,14 @@
              session (assoc "mcp-session-id" session "mcp-protocol-version" protocol-version))))
 
 (defn- answer-of
-  "The JSON-RPC message in an answer's text, which is the body itself or
-  the first event of an event stream."
+  "The body itself, or the first event of an event stream."
   [^js response text]
   (let [streamed? (string/includes? (or (.get (.-headers response) "content-type") "") "event-stream")
         payload (if streamed? (some-> (first (first (providers/sse-events (str text "\n\n")))) :data) text)]
     (when (seq payload)
       (js->clj (js/JSON.parse payload)))))
 
-(defn- post!
-  "Resolves to [response answer] for `message` posted in the client's
-  session, rejecting when the server refuses it."
-  [{:keys [url] :as client} message]
+(defn- post! [{:keys [url] :as client} message]
   (-> (js/fetch url #js {:method "POST" :headers (headers-for client) :body (js/JSON.stringify (clj->js message))})
       (task/then (fn [^js response]
                    (task/then (.text response)
@@ -44,9 +38,8 @@
     (task/resolved (get answer "result"))))
 
 (defn connect!
-  "Resolves to a client in a new session with the server at `url`,
-  holding `token`, introduced as `client-info`, {\"name\" \"title\"
-  \"version\"}."
+  "Promise of a client in a new session. `client-info` is {\"name\"
+  \"title\" \"version\"}."
   [{:keys [url token client-info]}]
   (let [opening {:url url :token token :session nil :next-id (atom 1)}]
     (-> (post! opening (mcp/request 0 "initialize" {"protocolVersion" protocol-version
@@ -64,20 +57,15 @@
     (task/then (post! client (mcp/request id method params))
                (fn [[_response answer]] (result-of answer)))))
 
-(defn list-tools!
-  "Resolves to the tools the server lists, each a map as MCP gives it."
-  [client]
+(defn list-tools! [client]
   (task/then (ask! client "tools/list" {}) #(vec (get % "tools"))))
 
 (defn call-tool!
-  "Resolves to the result of calling tool `tool-name` with `arguments`,
-  a map as MCP gives it, \"isError\" true for a failed call."
+  "Promise of the result as MCP gives it. \"isError\" is true for a failed call."
   [client tool-name arguments]
   (ask! client "tools/call" {"name" tool-name "arguments" (or arguments {})}))
 
-(defn close!
-  "Ends the client's session, resolving whatever the server says."
-  [{:keys [url session] :as client}]
+(defn close! [{:keys [url session] :as client}]
   (if session
     (-> (js/fetch url #js {:method "DELETE" :headers (headers-for client)})
         (task/recover (fn [_error] nil)))

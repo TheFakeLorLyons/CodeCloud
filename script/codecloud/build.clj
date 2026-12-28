@@ -1,7 +1,6 @@
 (ns codecloud.build
-  "Command-line builds, run from the project root with `clojure -M:build
-  <task>` after `npm install`. The tasks are release, harness, cli, test,
-  and watch."
+  "Builds, run as clojure -M:build <task> after npm install. The tasks are
+  release, harness, cli, test, and watch."
   (:require [cljs.build.api :as cljs-build]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
@@ -33,8 +32,13 @@
              :closure-defines browser-defines
              :output-dir "out/harness"
              :output-to "out/harness/main.js"}
+   ;; Nearly all pure code, which :advanced runs in about a fifth less time
+   ;; and less memory. It renames what a library is called by unless the
+   ;; call is hinted ^js.
    :analysis-worker {:main 'codecloud.io.analysis-worker
                      :target :nodejs
+                     :optimizations :advanced
+                     :infer-externs true
                      :output-dir "out/analysis-worker"
                      :output-to "out/analysis-worker/main.js"}
    :cli {:main 'codecloud.cli
@@ -47,20 +51,18 @@
           :output-to "out/test/main.js"}})
 
 (def ^:private three-module
-  "ClojureScript requires three.js with require(), which three's package
-  map sends to a CommonJS shim that calls Node's process object; pointing
-  the bundler at the ES module build avoids it."
+  "The package map of three sends require() to a CommonJS shim that calls
+  Node's process, so the bundler is pointed at the ES module."
   "--alias:three=./node_modules/three/build/three.module.js")
 
 (def ^:private three-examples
-  "The alias for three.js also catches paths under three, so its examples,
-  such as the CSS3D renderer, take an alias of their own."
+  "The alias for three also catches paths under it, so its examples need
+  one of their own."
   "--alias:three/examples=./node_modules/three/examples")
 
 (def ^:private bundle-arguments
-  "esbuild arguments bundling each compiled build into one file, and
-  wavescope-mcp into one ES module. The wavescope bundle records its inputs,
-  so its license notices name every package inside."
+  "For esbuild. The wavescope bundle records its inputs, so its notices can
+  name every package inside."
   {:extension ["out/extension/main.js" "--platform=node" "--format=cjs" "--target=node18"
                "--external:vscode" "--outfile=dist/extension.js"]
    :wavescope ["node_modules/wavescope-mcp/dist/index.js" "--platform=node" "--format=esm" "--target=node18"
@@ -75,12 +77,8 @@
          "--outfile=dist/cli.js"]})
 
 (def ^:private parser-files
-  "The WebAssembly for reading C and C++ and running VS Code's grammars,
-  copied beside the bundles with its licenses and those of the grammar
-  libraries."
+  "WebAssembly for tree-sitter's grammars and VS Code's, with their licenses."
   {"node_modules/web-tree-sitter/web-tree-sitter.wasm" "dist/web-tree-sitter.wasm"
-   "grammars/tree-sitter-c.wasm" "dist/tree-sitter-c.wasm"
-   "grammars/tree-sitter-cpp.wasm" "dist/tree-sitter-cpp.wasm"
    "grammars/LICENSE.txt" "dist/tree-sitter-LICENSE.txt"
    "node_modules/vscode-oniguruma/release/onig.wasm" "dist/onig.wasm"
    "node_modules/vscode-oniguruma/LICENSE.txt" "dist/vscode-oniguruma-LICENSE.txt"
@@ -94,14 +92,13 @@
 ;; Files another process holds for a moment
 
 (defn- error-text
-  "The messages of `error` and of each error under it, joined."
+  "With those of its causes."
   [^Throwable error]
   (string/join " " (keep #(.getMessage ^Throwable %) (take-while some? (iterate #(.getCause ^Throwable %) error)))))
 
 (defn- locked?
-  "True when `error` reads as a file another process holds, as a virus
-  scanner, a sync client, or an editor's file watcher can for a moment
-  just after the file is written, on Windows above all."
+  "Another process holds the file, as a virus scanner or sync client can
+  for a moment, above all on Windows."
   [error]
   (let [text (string/lower-case (error-text error))]
     (boolean (some #(string/includes? text %)
@@ -109,8 +106,7 @@
                     "locked a portion of the file"]))))
 
 (defn- retrying
-  "Runs `step`, running it again a moment later while it fails on a file
-  another process holds, up to a few tries."
+  "Tries `step` a few times while a file is locked."
   [description step]
   (let [tries 5
         pause-milliseconds 800]
@@ -137,8 +133,7 @@
     exit))
 
 (defn- esbuild-command
-  "npm installs esbuild as a .cmd launcher on Windows and as a native
-  executable elsewhere."
+  "npm installs a .cmd launcher on Windows and an executable elsewhere."
   []
   (if (string/starts-with? (string/lower-case (System/getProperty "os.name")) "windows")
     ["cmd" "/c" "node_modules\\.bin\\esbuild.cmd"]
@@ -162,12 +157,14 @@
 
 (defn- copy-parsers! []
   (doseq [[from to] parser-files]
-    (copy-file! from to)))
+    (copy-file! from to))
+  (doseq [^java.io.File file (.listFiles (io/file "grammars"))
+          :when (string/ends-with? (.getName file) ".wasm")]
+    (copy-file! (.getPath file) (str "dist/" (.getName file)))))
 
 (def ^:private view-files
-  "Files the view loads beside its bundle, with their licenses: pdf.js and
-  its worker, whose module is copied with a .js ending so webviews serve it
-  as JavaScript, and xterm.js's stylesheet."
+  "Loaded beside the bundle: pdf.js and xterm.js's styles, with their
+  licenses. The worker ends in .js so webviews serve it as JavaScript."
   {"node_modules/pdfjs-dist/build/pdf.min.mjs" "dist/pdfjs.js"
    "node_modules/pdfjs-dist/build/pdf.worker.min.mjs" "dist/pdf.worker.mjs"
    "node_modules/pdfjs-dist/LICENSE" "dist/pdfjs-LICENSE.txt"
@@ -180,16 +177,13 @@
     (copy-file! from to)))
 
 (defn- file-state
-  "A file's length and modification time with the count of bytes it reads
-  to, or nil while another process holds it."
+  "Its length, time, and readable bytes, or nil while another process holds it."
   [^java.io.File file]
   (try [(.length file) (.lastModified file) (alength (java.nio.file.Files/readAllBytes (.toPath file)))]
        (catch java.io.IOException _error nil)))
 
 (defn- settle-outputs!
-  "Waits until every file in dist/ stops changing, so packaging right after
-  the build zips no file a sync client or scanner still holds. Gives up with
-  a warning after a while."
+  "Waits until dist/ stops changing, so the package holds no half-written file."
   []
   (let [pause-milliseconds 300
         most-milliseconds 20000
@@ -208,8 +202,7 @@
 ;; wavescope's license notices
 
 (def ^:private isc-terms
-  "The ISC license's terms, for a bundled package whose package.json
-  declares ISC but which ships no license file."
+  "For a package that declares ISC and ships no license file."
   (str "Permission to use, copy, modify, and/or distribute this software for any purpose with or "
        "without fee is hereby granted, provided that the above copyright notice and this permission "
        "notice appear in all copies.\n\n"
@@ -221,23 +214,17 @@
        "OF THIS SOFTWARE."))
 
 (defn- bundled-packages
-  "Names of the npm packages in esbuild's record of a bundle's inputs,
-  sorted."
+  "From esbuild's record."
   [inputs-record]
   (->> (re-seq #"node_modules/((?:@[^/\"]+/)?[^/\"]+)/" inputs-record)
        (map second)
        distinct
        sort))
 
-(defn- package-field
-  "A string field of a package.json's text."
-  [package-json field]
+(defn- package-field [package-json field]
   (second (re-find (re-pattern (str "\"" field "\"\\s*:\\s*\"([^\"]*)\"")) package-json)))
 
-(defn- package-notice
-  "One bundled package's name, version, and license, with its license
-  file's text."
-  [package-name]
+(defn- package-notice [package-name]
   (let [directory (io/file "node_modules" package-name)
         package-json (slurp (io/file directory "package.json"))
         license (package-field package-json "license")
@@ -251,10 +238,7 @@
            :else "The package ships no license file.")
          "\n")))
 
-(defn- write-wavescope-notices!
-  "Writes the license notices of every package in dist/wavescope.mjs
-  beside it."
-  []
+(defn- write-wavescope-notices! []
   (let [rule-width 72
         separator (str "\n" (apply str (repeat rule-width "-")) "\n\n")]
     (spit "dist/wavescope-LICENSES.txt"

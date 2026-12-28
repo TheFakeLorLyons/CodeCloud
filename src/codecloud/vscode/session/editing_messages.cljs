@@ -1,7 +1,6 @@
 (ns codecloud.vscode.session.editing-messages
-  "A session's handlers for editing from the cloud, which are edits,
-  formatting, new files, and saving, and its following of documents edited
-  elsewhere."
+  "Edits from the cloud, formatting, new files, saving, and following
+  documents edited elsewhere."
   (:require [clojure.string :as string]
             [codecloud.io.analyzer :as analyzer]
             [codecloud.io.files :as files]
@@ -23,7 +22,7 @@
             ["path" :as path]))
 
 (defn- document-message
-  "Edits from the view build on the text this sends, under a new epoch."
+  "Under a new epoch. The view's later edits build on this text."
   [{:keys [state]} path document]
   (let [epoch (get-in (swap! state update-in [:edits path] #(-> % (update :epoch (fnil inc 0)) (assoc :sent-at (js/Date.now))))
                       [:edits path :epoch])
@@ -39,9 +38,8 @@
              #(common/post! session (document-message session path %))))
 
 (defn- apply-edit!
-  "An edit built on an older epoch was in flight as the view took the
-  newer text, so it is dropped, unless the view seems never to have taken
-  that text, which then goes to the view again."
+  "Drops an edit built on an older epoch. If the view seems never to have
+  taken the newer text, sends it again."
   [{:keys [root-directory state] :as session} {edit-range :range :keys [path epoch revision text replaced]}]
   (if (not= epoch (get-in @state [:edits path :epoch] 0))
     (let [in-flight-milliseconds 2000
@@ -55,9 +53,8 @@
        (if (not= replaced (source/normalize-text (documents/text-in-range document edit-range)))
          (common/post! session (document-message session path document))
          (let [;; The cloud reads the code again after twice as long as the
-               ;; last reading took, kept within these bounds, so typing
-               ;; redraws dependencies at its pauses without a large
-               ;; codebase's readings crowding the editor.
+               ;; last reading took, within these bounds, so a large
+               ;; codebase's readings never crowd the editor.
                shortest-settle 700
                longest-settle 10000
                edit-settle-milliseconds (min longest-settle (max shortest-settle (* 2 (:analysis-milliseconds @state 0))))]
@@ -80,8 +77,7 @@
   (common/in-turn! session #(apply-edit! session message)))
 
 (defn- clojure-formatter?
-  "True when Calva, whose formatter follows the project's cljfmt
-  settings, formats Clojure in this VS Code."
+  "Calva's follows the project's cljfmt settings."
   []
   (vscode-extensions/calva-active?))
 
@@ -94,8 +90,8 @@
         post-formatted! (fn [formatted-text]
                           (common/post! session (protocol/message :host/formatted {:path path :revision revision :epoch epoch
                                                                             :text formatted-text})))]
-    ;; In turn, so the document holds every edit sent before; a document
-    ;; holding other text leaves the formatter out.
+    ;; In turn, so the document holds every edit sent before. If it holds
+    ;; other text, it isn't formatted.
     (common/in-turn! session
                      (fn []
                 (-> (documents/open-document (path/join root-directory path))
@@ -129,11 +125,11 @@
                                               "A file of that name is there already.")))})
         (task/then (fn [typed]
                      (when typed
-                       (let [relative (string/replace (path/normalize (string/trim typed)) "\\" "/")
+                       (let [relative (source/forward-slashes (path/normalize (string/trim typed)))
                              [text line column] (new-file/starting-text (:working-snapshot @state) relative)
                              absolute (files/absolute-path root-directory relative)]
-                         ;; Known before the watcher hears of it, the file's text
-                         ;; shows no change for the hub to credit to an agent.
+                         ;; Known before the watcher hears of it, so the hub
+                         ;; credits no agent.
                          (agent-edits/remember-texts! host [[absolute text]])
                          (task/then (files/write-text absolute text)
                                     (fn [_]
@@ -142,8 +138,8 @@
                                                ((analyzer/wanted-path-predicate (:configuration @state)) relative))
                                         (do (common/post! session (protocol/message :host/created {:path relative :line line :column column}))
                                             (snapshots/analyze! session))
-                                        ;; A file the cloud leaves out, or shows read-only,
-                                        ;; opens in an editor instead.
+                                        ;; A file the cloud leaves out, or shows
+                                        ;; read-only, opens in an editor instead.
                                         (editors/show-text-document! absolute (inc line) (inc column) (panels/panel-view-column panel)))))))))
         (task/recover (fn [error] (common/post-notice! session (str "CodeCloud could not make the file: " (task/error-text error))))))))
 
@@ -158,21 +154,15 @@
                                                                           "meanwhile, VS Code's notice offers to compare the two or overwrite it.")))))
                          (task/recover (fn [error] (common/post-notice! session (str "Saving " path " failed: " (task/error-text error)))))))))
 
-(defn applying-edit?
-  "True while this session applies an edit from its view to the file at
-  `file-path`."
-  [{:keys [root-directory state]} file-path]
-  (let [relative (string/replace (path/relative root-directory file-path) "\\" "/")]
-    (pos? (get-in @state [:edits relative :applying] 0))))
+(defn applying-edit? [{:keys [root-directory state]} file-path]
+  (pos? (get-in @state [:edits (files/relative-path root-directory file-path) :applying] 0)))
 
 (defn- edited-path [{:keys [root-directory state]} document]
-  (let [relative (string/replace (path/relative root-directory (documents/document-path document)) "\\" "/")]
+  (let [relative (files/relative-path root-directory (documents/document-path document))]
     (when (contains? (:edits @state) relative) relative)))
 
 (defn follow-edited-document!
-  "Keeps the view in step with a document it edits, sending the new text
-  after a change from elsewhere, and whether it is unsaved after a save
-  or a return to the saved text. The view's own edits report themselves."
+  "Only for changes from elsewhere. The view's own edits report themselves."
   [{:keys [state] :as session} document text-changed?]
   (when-let [path (edited-path session document)]
     (cond

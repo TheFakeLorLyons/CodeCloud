@@ -2,6 +2,7 @@
  {:language :markdown,
   :files ["README.md"],
   :parse-error? false,
+  :doc nil,
   :definitions [],
   :requires [],
   :external []},
@@ -9,6 +10,7 @@
  {:language :javascript,
   :files ["bin/escape.mjs"],
   :parse-error? false,
+  :doc "Plays a level: node bin/escape.mjs --seed 7 --moves ddssa",
   :definitions [],
   :requires ["src/cli.js"],
   :external []},
@@ -16,6 +18,8 @@
  {:language :javascript,
   :files ["bin/noclip.mjs"],
   :parse-error? false,
+  :doc
+  "Prints a level: node bin/noclip.mjs --seed 7 --width 8 --height 5 --level 0",
   :definitions [],
   :requires ["src/cli.js"],
   :external []},
@@ -23,6 +27,7 @@
  {:language :javascript,
   :files ["src/cli.js"],
   :parse-error? false,
+  :doc "The two commands: noclip prints a level, escape plays one.",
   :definitions
   [["OPTIONS" :value 0]
    ["BOUNDS" :value 0]
@@ -35,14 +40,21 @@
    ["noclipMain" :function 1]
    ["readAll" :function 0]
    ["escapeMain" :function 0]],
-  :requires ["src/game.js" "src/level.js" "src/notes.js"],
+  :requires
+  ["src/game.js" "src/level.js" "src/notes.js" "src/usage.js"],
   :external ["node:process" "node:util"]},
  "src/game.js"
  {:language :javascript,
   :files ["src/game.js"],
   :parse-error? false,
+  :doc
+  "Escape: walking a level to its exit before the hum or the smiler",
   :definitions
-  [["MOVES" :value 0]
+  [["NORTH" :value 0]
+   ["EAST" :value 0]
+   ["SOUTH" :value 0]
+   ["WEST" :value 0]
+   ["MOVES" :value 0]
    ["WAIT" :value 0]
    ["WATER_RESTORES" :value 0]
    ["Escape" :type 1]
@@ -56,6 +68,7 @@
  {:language :javascript,
   :files ["src/index.js"],
   :parse-error? false,
+  :doc "Everything a Backrooms tool might want, from one place.",
   :definitions [],
   :requires
   ["src/game.js"
@@ -68,9 +81,11 @@
  {:language :javascript,
   :files ["src/level.js"],
   :parse-error? false,
+  :doc
+  "A level of the Backrooms: its theme, its exit, the almond water lying",
   :definitions
   [["require" :value 0]
-   ["Level" :type 0]
+   ["Level" :type 1]
    ["Level.constructor" :function 0]
    ["Level.generate" :function 0]
    ["Level.banner" :function 0]
@@ -82,8 +97,10 @@
  {:language :javascript,
   :files ["src/maze.js"],
   :parse-error? false,
+  :doc
+  "Level 0's corridors: a grid of cells carved into a maze by a walk that",
   :definitions
-  [["Side" :value 6]
+  [["Side" :value 3]
    ["STEPS" :value 0]
    ["START" :value 5]
    ["Maze" :type 0]
@@ -104,6 +121,7 @@
  {:language :javascript,
   :files ["src/notes.js"],
   :parse-error? false,
+  :doc "Field notes left by earlier wanderers, shown under --help.",
   :definitions
   [["shelf" :value 0]
    ["read" :value 0]
@@ -118,10 +136,13 @@
  {:language :javascript,
   :files ["src/rng.js"],
   :parse-error? false,
+  :doc
+  "Xorshift32, the generator every noclip shares, so one seed draws the",
   :definitions
   [["GOLDEN" :value 0]
    ["Xorshift32" :type 1]
    ["Xorshift32.constructor" :function 0]
+   ["Xorshift32.#shifted" :function 0]
    ["Xorshift32.next" :function 0]
    ["Xorshift32.below" :function 0]
    ["Xorshift32.choice" :function 0]],
@@ -131,6 +152,8 @@
  {:language :javascript,
   :files ["src/smiler.js"],
   :parse-error? false,
+  :doc
+  "The smiler, which closes in one cell at a time along the shortest way.",
   :definitions [["stalk" :function 1]],
   :requires [],
   :external []},
@@ -138,6 +161,17 @@
  {:language :javascript,
   :files ["src/themes.cjs"],
   :parse-error? false,
-  :definitions [["themes" :value 0] ["numbered" :function 0]],
+  :doc
+  "The levels' looks, in CommonJS, as older Backrooms tools still keep them.",
+  :definitions
+  [["glyphs" :value 0] ["numbered" :function 0] ["themes" :value 0]],
+  :requires [],
+  :external []},
+ "src/usage.js"
+ {:language :javascript,
+  :files ["src/usage.js"],
+  :parse-error? false,
+  :doc "The first line of --help.",
+  :definitions [["default" :function 1]],
   :requires [],
   :external []}}

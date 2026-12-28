@@ -2,6 +2,7 @@
  {:language :markdown,
   :files ["README.md"],
   :parse-error? false,
+  :doc nil,
   :definitions [],
   :requires [],
   :external []},
@@ -9,7 +10,8 @@
  {:language :shell,
   :files ["bin/escape.sh"],
   :parse-error? false,
-  :definitions [],
+  :doc "Plays a level: bin/escape.sh --seed 7 --moves ddssa",
+  :definitions [["here" :value 0] ["OPTION_MOVES" :value 0]],
   :requires
   ["lib/game.sh"
    "lib/level.sh"
@@ -22,7 +24,9 @@
  {:language :shell,
   :files ["bin/noclip"],
   :parse-error? false,
-  :definitions [],
+  :doc
+  "Prints a level: bin/noclip --seed 7 --width 8 --height 5 --level 0",
+  :definitions [["here" :value 0]],
   :requires
   ["bin/escape.sh"
    "lib/level.sh"
@@ -35,43 +39,75 @@
  {:language :shell,
   :files ["lib/game.sh"],
   :parse-error? false,
+  :doc
+  "Escape: walking a level to its exit before the hum or the smiler catches",
   :definitions
-  [["escape_begin" :function 0]
+  [["escape_begin" :function 1]
    ["escape_stalk" :function 0]
    ["escape_ending" :function 0]
-   ["escape_play" :function 0]],
+   ["escape_play" :function 1]
+   ["WATER_RESTORES" :value 0]
+   ["PLAYER" :value 2]
+   ["TURN" :value 0]
+   ["SANITY" :value 0]
+   ["SMILER" :value 2]],
   :requires [],
   :external []},
  "lib/level.sh"
  {:language :shell,
   :files ["lib/level.sh"],
   :parse-error? false,
+  :doc
+  "A level of the Backrooms: its theme, its exit, the almond water lying",
   :definitions
   [["level_theme" :function 0]
-   ["level_generate" :function 0]
-   ["level_banner" :function 0]
-   ["level_summary" :function 0]
+   ["level_generate" :function 2]
+   ["level_banner" :function 2]
+   ["level_summary" :function 1]
    ["_level_put" :function 0]
-   ["level_draw" :function 0]],
+   ["level_draw" :function 3]
+   ["LEVEL_TITLE" :value 0]
+   ["LEVEL_WALL" :value 0]
+   ["LEVEL_FLOOR" :value 0]
+   ["LEVEL_NUMBER" :value 0]
+   ["LEVEL_SANITY" :value 0]
+   ["LEVEL_SEED" :value 0]
+   ["LEVEL_EXIT" :value 0]
+   ["LEVEL_SMILER" :value 1]
+   ["WATER" :value 0]],
   :requires [],
   :external ["/"]},
  "lib/maze.sh"
  {:language :shell,
   :files ["lib/maze.sh"],
   :parse-error? false,
+  :doc
+  "Level 0's corridors: a grid of cells carved into a maze by a walk that",
   :definitions
   [["maze_size" :function 0]
    ["maze_neighbor" :function 0]
    ["maze_open" :function 0]
    ["maze_through" :function 0]
    ["maze_distances" :function 0]
-   ["maze_carve" :function 0]],
+   ["maze_carve" :function 0]
+   ["STEP_SIDE" :value 0]
+   ["STEP_DX" :value 0]
+   ["STEP_DY" :value 0]
+   ["STEP_OPPOSITE" :value 0]
+   ["SIDE_EAST" :value 0]
+   ["SIDE_SOUTH" :value 0]
+   ["START" :value 1]
+   ["MAZE_WIDTH" :value 0]
+   ["MAZE_HEIGHT" :value 0]
+   ["PASSAGES" :value 0]
+   ["DISTANCE" :value 0]],
   :requires [],
   :external []},
  "lib/notes.sh"
  {:language :shell,
   :files ["lib/notes.sh"],
   :parse-error? false,
+  :doc "Field notes left by earlier wanderers, shown under --help.",
   :definitions [["notes_epilog" :function 0]],
   :requires [],
   :external []},
@@ -79,19 +115,35 @@
  {:language :shell,
   :files ["lib/options.sh"],
   :parse-error? false,
+  :doc
+  "What both commands take on the command line, kept as OPTION_ variables.",
   :definitions
   [["options_usage" :function 0]
    ["options_fail" :function 0]
-   ["options_whole_number" :function 0]],
+   ["options_whole_number" :function 0]
+   ["options_parse" :function 2]
+   ["OPTION_SEED" :value 2]
+   ["OPTION_WIDTH" :value 2]
+   ["OPTION_HEIGHT" :value 2]
+   ["OPTION_LEVEL" :value 2]
+   ["OPTION_MOVES" :value 0]
+   ["OPTION_HAS_MOVES" :value 1]
+   ["OPTION_LOW" :value 0]
+   ["OPTION_HIGH" :value 0]],
   :requires [],
   :external []},
  "lib/rng.sh"
  {:language :shell,
   :files ["lib/rng.sh"],
   :parse-error? false,
+  :doc
+  "Xorshift32, the generator every noclip shares, so one seed draws the same",
   :definitions
   [["rng_seed" :function 0]
    ["rng_next" :function 0]
-   ["rng_below" :function 0]],
+   ["rng_below" :function 0]
+   ["RNG_MASK" :value 0]
+   ["RNG_GOLDEN" :value 0]
+   ["RNG_STATE" :value 0]],
   :requires [],
   :external []}}

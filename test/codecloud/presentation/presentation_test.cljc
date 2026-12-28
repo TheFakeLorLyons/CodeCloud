@@ -21,8 +21,7 @@
   (<= (Math/abs (double (- expected actual))) tolerance))
 
 (defn- same-color?
-  "True when two colors agree in every component, whether the numbers came
-  out as integers or as floating point."
+  "Integers and floating point count alike."
   [expected actual]
   (and (= (count expected) (count actual))
        (every? true? (map #(close? %1 %2 0.000001) expected actual))))
@@ -192,8 +191,8 @@
   (is (not= (layout/stable-hash "malli.core") (layout/stable-hash "malli.cora")))
   (is (= 3550712520 (layout/stable-hash "codecloud")) "the same hash on every platform")
   (let [{:keys [nodes links]} (sample-graph 60)
-        settled (layout/settle! (layout/create-simulation nodes links {}) 900)
-        again (layout/settle! (layout/create-simulation nodes links {}) 900)
+        settled (layout/settle! (layout/create-simulation nodes links {} {}) 900)
+        again (layout/settle! (layout/create-simulation nodes links {} {}) 900)
         positions (layout/positions settled)
         radius-of (into {} (map (juxt :id :radius)) nodes)]
     (is (not (layout/moving? settled)))
@@ -215,13 +214,13 @@
         (is (< (average (map second (filter first pairs)))
                (* 0.7 (average (map second (remove first pairs))))))))
     (testing "a warm start begins where the last layout ended"
-      (let [warm (layout/create-simulation nodes links positions)
+      (let [warm (layout/create-simulation nodes links positions {})
             [x y z] (positions (:id (first nodes)))
             [warm-x warm-y warm-z] (layout/position warm (:id (first nodes)))]
         (is (every? #(< (Math/abs %) 0.000001) [(- x warm-x) (- y warm-y) (- z warm-z)]))
         (is (< @(:alpha warm) 0.5))))
     (testing "a reshape keeps every node where it stands and wakes the layout only for real growth"
-      (let [kept (layout/settle! (layout/create-simulation nodes links {}) 900)
+      (let [kept (layout/settle! (layout/create-simulation nodes links {} {}) 900)
             first-id (:id (first nodes))
             at-rest (layout/positions kept)]
         (layout/reshape! kept (map #(update % :radius * 1.02) nodes) {})
@@ -236,6 +235,7 @@
 
 (deftest highlighting-tokens
   (let [[first-line second-line third-line] (highlight/tokenize-lines
+                                             :clojure
                                              ["(defn greet \"Says hi"
                                               "  to someone.\" [name] ; note"
                                               "  #{:a ::b} #\"x\\\"y\" \\( 42 nil @state)"])]
@@ -252,15 +252,7 @@
     (is (some #{[:reader "@"]} third-line)))
   (testing "every character lands in exactly one token"
     (let [line "(let [{:keys [a b]} m] (str/join \",\" #?(:clj [a] :cljs [b])) ##Inf #_ignored)"]
-      (is (= line (apply str (map second (first (highlight/tokenize-lines [line]))))))))
-  (testing "minimap runs keep columns, merge neighbors, and stay inside the page"
-    (let [tokens [[:bracket "("] [:special "defn"] [:space " "] [:definition "greet"] [:space " "]
-                  [:bracket "["] [:text "name"] [:bracket "]"]]]
-      (is (= [[0 1 8] [1 4 5] [6 5 6] [12 1 8] [13 4 0] [17 1 8]] (highlight/line-runs tokens 100 16)))
-      (is (= [[0 1 8] [1 4 5] [6 12 6]] (highlight/line-runs tokens 100 3)))
-      (is (= [[0 1 8] [1 4 5] [6 4 6]] (highlight/line-runs tokens 10 16))))
-    (is (= [[4 1 0]] (highlight/line-runs [[:space "\t"] [:text "x"]] 100 16)))
-    (is (= [[0 2 1]] (highlight/line-runs [[:comment ";"] [:comment ";"]] 100 16)))))
+      (is (= line (apply str (map second (first (highlight/tokenize-lines :clojure [line])))))))))
 
 (deftest commands-take-variables-into-their-args
   (is (= "open src/a.clj at 3" (page-commands/command-line "open ${relativeFile} at ${line}" {:relative-file "src/a.clj" :line 3})))
@@ -349,7 +341,7 @@
            {:from "app.ui.views" :to "app.db" :kind :load :cyclic? false}]})
 
 (defn- keys-looked-up
-  "Only lookups on the state itself are recorded, not on the maps inside it."
+  "Only on the state itself, not on the maps inside it."
   [state-reader state-values]
   (let [looked-up (atom #{})
         recording-state (reify #?(:clj clojure.lang.ILookup :cljs ILookup)
@@ -364,7 +356,7 @@
 
 (deftest restyling-watches-everything-the-looks-read
   (let [shown-ids (set (keys (:namespaces small-snapshot)))
-        page-bases (scene/page-bases small-snapshot :folders shown-ids 0.5)
+        page-bases (scene/page-bases small-snapshot :folders shown-ids 0.5 nil)
         ;; The arrangement moves pages, which the renderer watches apart.
         watched-elsewhere #{:arrangement}]
     (doseq [[description state-values] [["nothing chosen" {}]
@@ -387,8 +379,17 @@
   (is (= {:prefix "" :leaf "user"} (scene/label-parts {:name "user" :kind :namespace})))
   (is (= {:prefix "scripts/" :leaf "deploy.clj"} (scene/label-parts {:name "scripts/deploy.clj" :kind :script})))
   (let [everything (set (keys (:namespaces small-snapshot)))
-        page-bases (scene/page-bases small-snapshot :folders everything 0.5)
+        page-bases (scene/page-bases small-snapshot :folders everything 0.5 nil)
         visuals (scene/page-visuals small-snapshot {:focused-id "app.db"} page-bases)]
+    (testing "a page keeps its shape until its files or the font change"
+      (let [grown (assoc-in small-snapshot [:namespaces "app.db" :files 0 :line-count] 900)
+            shapes (fn [snapshot character-width]
+                     (update-vals (scene/page-bases snapshot :folders everything character-width page-bases) :geometry))
+            kept (fn [shapes] (set (filter #(identical? (get shapes %) (get-in page-bases [% :geometry])) everything)))]
+        (is (= everything (kept (shapes small-snapshot 0.5))))
+        (is (= (disj everything "app.db") (kept (shapes grown 0.5))))
+        (is (= (update-vals (scene/page-bases grown :folders everything 0.5 nil) :geometry) (shapes grown 0.5)))
+        (is (= (update-vals (scene/page-bases small-snapshot :folders everything 0.6 nil) :geometry) (shapes small-snapshot 0.6)))))
     (testing "a page's look of the moment adds to its bases and keeps them"
       (is (= page-bases (update-vals visuals #(dissoc % :color-spec :folder-hue :lifted? :emphasis :dirty?)))))
     (testing "a clicked page lifts and dims what is unrelated"
@@ -425,9 +426,10 @@
         (is (identical? visuals (scene/shaped-by-buffers visuals {:buffers buffers :snapshot (assoc small-snapshot :id "c1")} 0.5))))))
   (testing "filtered namespaces leave the scene with their edges"
     (let [shown #{"app.core" "app.db"}]
-      (is (= shown (set (keys (scene/page-bases small-snapshot :folders shown 0.5)))))
+      (is (= shown (set (keys (scene/page-bases small-snapshot :folders shown 0.5 nil)))))
       (is (= [["app.core" "app.db"]] (map (juxt :from :to) (scene/edge-visuals small-snapshot {} shown))))
-      (is (= [{:from "app.core" :to "app.db"}] (scene/layout-links small-snapshot shown)))))
+      (is (= [{:from "app.core" :to "app.db"}] (scene/layout-links small-snapshot shown)))
+      (is (= [] (scene/edge-visuals small-snapshot {:lines-hidden? true} shown)))))
   (is (= #{"app.ui.views"} (scene/search-matches small-snapshot "UI view")))
   (is (= ["app.core" "app.db" "app.ui.views"]
          (scene/search-results small-snapshot "app" (set (keys (:namespaces small-snapshot))))))

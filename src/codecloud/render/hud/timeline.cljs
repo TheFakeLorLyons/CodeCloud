@@ -1,7 +1,7 @@
 (ns codecloud.render.hud.timeline
-  "The history along the bottom, with a tick for each commit, stepping,
-  playback, and a way back to the working tree."
+  "The history along the bottom."
   (:require [codecloud.counting :as counting]
+            [codecloud.presentation.shown :as shown-pages]
             [codecloud.render.dom :as dom]
             [codecloud.render.hud.words :as words]
             [codecloud.render.icons :as icons]))
@@ -19,6 +19,15 @@
                                            :on-click #(dispatch [:select-snapshot sha])}])
                  (reverse commits))))
 
+(defn- click-nearest!
+  "For a click on the bar between its ticks, which are only pixels wide."
+  [^js track ^js event]
+  (when-not (.closest (.-target event) "button")
+    (let [distance (fn [^js button]
+                     (let [^js box (.getBoundingClientRect button)]
+                       (js/Math.abs (- (.-clientX event) (* 0.5 (+ (.-left box) (.-right box)))))))]
+      (.click (apply min-key distance (array-seq (.querySelectorAll track "button")))))))
+
 (defn- show-playing! [^js button playing?]
   (dom/replace-children! button (if playing? icons/pause icons/play))
   (.setAttribute button "aria-label" (if playing? "Pause history" "Play history"))
@@ -33,7 +42,7 @@
                      [:button.icon-button {:aria-label "Older commit" :title "Older commit (Left arrow)"
                                            :on-click #(dispatch [:step-history -1])}
                       icons/step-back]
-                     [:div.timeline-track
+                     [:div.timeline-track {:on-click (fn [^js event] (click-nearest! (.-currentTarget event) event))}
                       [:div.timeline-line]
                       [:div.timeline-ticks]
                       [:button.timeline-now {:on-click #(dispatch [:select-snapshot :working-tree])
@@ -41,20 +50,19 @@
                      [:button.icon-button {:aria-label "Newer commit" :title "Newer commit (Right arrow)"
                                            :on-click #(dispatch [:step-history 1])}
                       icons/step-forward]
-                     [:p.timeline-caption {:aria-live "polite"} ""]])
-             :dispatch dispatch
-             :shown (atom nil)})
+                     [:p.timeline-caption {:aria-live "polite"} ""]])})
    :update (fn [{:keys [root dispatch shown]} {:keys [commits history-status requested-snapshot-id playing?] :as state}]
              (dom/toggle-class! root "is-hidden" (not= :ready history-status))
-             (let [{shown-commits :commits shown-playing :playing? shown-requested :requested} @shown]
-               (when (not= commits shown-commits)
-                 (dom/replace-children! (dom/find-in root ".timeline-ticks") (commit-ticks dispatch commits)))
-               (when (not= playing? shown-playing)
-                 (show-playing! (dom/find-in root ".play-button") playing?))
-               (when (or (not= commits shown-commits) (not= requested-snapshot-id shown-requested))
-                 (doseq [^js tick (array-seq (.querySelectorAll root ".timeline-tick"))]
-                   (dom/toggle-class! tick "is-current" (= requested-snapshot-id (.getAttribute tick "data-sha"))))
-                 (dom/toggle-class! (dom/find-in root ".timeline-now") "is-current" (= :working-tree requested-snapshot-id))
-                 (dom/set-text! (dom/find-in root ".timeline-caption")
-                                (words/snapshot-caption (assoc state :snapshot {:id requested-snapshot-id})))))
-             (reset! shown {:commits commits :playing? playing? :requested requested-snapshot-id}))})
+             (dom/toggle-class! root "is-reading" (shown-pages/awaiting-snapshot? state))
+             (dom/on-change! shown :commits commits
+                             #(dom/replace-children! (dom/find-in root ".timeline-ticks") (commit-ticks dispatch commits)))
+             (dom/on-change! shown :playing? playing?
+                             #(show-playing! (dom/find-in root ".play-button") playing?))
+             (dom/on-change! shown :current [commits requested-snapshot-id]
+                             (fn []
+                               (doseq [^js tick (array-seq (.querySelectorAll root ".timeline-tick"))]
+                                 (dom/toggle-class! tick "is-current" (= requested-snapshot-id (.getAttribute tick "data-sha"))))
+                               (dom/toggle-class! (dom/find-in root ".timeline-now") "is-current"
+                                                  (= :working-tree requested-snapshot-id))
+                               (dom/set-text! (dom/find-in root ".timeline-caption")
+                                              (words/snapshot-caption (assoc state :snapshot {:id requested-snapshot-id}))))))})

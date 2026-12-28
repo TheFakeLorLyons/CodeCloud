@@ -1,6 +1,6 @@
 (ns codecloud.presentation.scene
-  "How pages, folder clouds, and edges look, decided from a snapshot and
-  the interface state. The renderer makes no decisions about appearance."
+  "How pages, folder clouds, and lines look. The renderer only draws what
+  this decides."
   (:require [clojure.string :as string]
             [codecloud.languages.catalog :as catalog]
             [codecloud.model.source :as source]
@@ -9,8 +9,7 @@
             [codecloud.presentation.pairing :as pairing]))
 
 (defn label-parts
-  "A name split into its shared prefix and last segment, or a path at its
-  last slash, without `root-prefix`, which the title already names."
+  "{:prefix :leaf}, without `root-prefix`, which the title already shows."
   ([node] (label-parts node nil))
   ([{full-name :name :as node} root-prefix]
    (let [separator (if (page/named-by-path? node) "/" ".")
@@ -24,9 +23,8 @@
        {:prefix (subs shown-name 0 (inc last-index)) :leaf (subs shown-name (inc last-index))}
        {:prefix "" :leaf shown-name}))))
 
-(defn root-prefix
-  "The first name segment most pages share, with its dot, such as
-  \"malli.\", or nil."
+(defn- root-prefix
+  "The first name segment most pages share, such as malli."
   [snapshot]
   (let [names (keep (fn [node] (when (= :namespace (:kind node)) (:name node)))
                     (vals (:namespaces snapshot)))
@@ -42,15 +40,12 @@
                (>= occurrences (* majority (count names))))
       (str segment "."))))
 
-(defn neighbor-ids
-  "Ids of the namespaces directly required by or requiring `id`."
-  [snapshot id]
+(defn- neighbor-ids [snapshot id]
   (let [node (get-in snapshot [:namespaces id])]
     (into #{} (concat (:requires node) (:required-by node)))))
 
 (defn search-matches
-  "Ids of namespaces whose name contains every word of `query`, ignoring
-  case. An empty query matches nothing."
+  "Pages whose name holds every word of `query`."
   [snapshot query]
   (let [words (remove string/blank? (string/split (string/lower-case (or query "")) #"\s+"))]
     (if (empty? words)
@@ -63,8 +58,7 @@
             (:namespaces snapshot)))))
 
 (defn search-results
-  "Ids of the namespaces among `candidate-ids` matching `query`, most
-  important first, with names breaking ties."
+  "Most important first."
   [snapshot query candidate-ids]
   (sort-by (fn [id]
              (let [{:keys [importance] namespace-name :name} (get-in snapshot [:namespaces id])]
@@ -72,8 +66,7 @@
            (filter candidate-ids (search-matches snapshot query))))
 
 (defn- emphasis-for
-  "How strongly a page is drawn, from pushed back to 1. A lifted page or
-  folder dims everything unrelated to it, and hovering only hints."
+  "From pushed back to 1. A lift dims what is unrelated, hovering only hints."
   [id directory {:keys [focused-id focused-neighbors lifted-folder hovered-id hovered-neighbors matches]}]
   (let [pushed-back 0.3]
     (cond
@@ -97,13 +90,12 @@
    :matches (when (:open? search) (search-matches snapshot (:query search)))})
 
 (defn cyclic?
-  "True for a page in a dependency cycle its language refuses, drawn red."
+  "In a cycle its language refuses, drawn red."
   [node]
   (and (some? (:cycle-id node)) (not= :warning (:cycle-severity node))))
 
 (defn looped?
-  "True for a page in an import cycle its language allows, drawn with an
-  amber edge."
+  "In a cycle its language allows, drawn amber."
   [node]
   (and (some? (:cycle-id node)) (= :warning (:cycle-severity node))))
 
@@ -111,26 +103,29 @@
   {:blend blend :cyclic? in-cycle? :cycle-warning? cycle-warning? :parse-error? parse-error?})
 
 (defn- ranks [snapshot visible-ids arrangement-key]
-  (when-let [metric (:metric (arrangement/arrangement arrangement-key))]
-    (zipmap (arrangement/ranked-ids snapshot visible-ids metric) (iterate inc 1))))
+  (when (arrangement/ranked? arrangement-key)
+    (zipmap (arrangement/ranked-ids snapshot visible-ids arrangement-key) (iterate inc 1))))
 
-(defn several-languages?
-  "True when the snapshot's pages are in more than one language."
-  [snapshot]
+(defn several-languages? [snapshot]
   (> (count (set (map :language (vals (:namespaces snapshot))))) 1))
 
 (defn language-tag
-  "The short tag a page's name band carries in a cloud of several
-  languages, such as py or c++, or nil when `mixed?` is false."
+  "Such as py, in a cloud of several languages."
   [mixed? node]
   (when mixed?
     (:tag (catalog/language (page/language-of node)))))
 
+(defn- shape-of
+  "Kept from `earlier`, the page's base before, while its files are the same."
+  [files character-width {kept :geometry :as earlier}]
+  (if (and (identical? files (:files earlier)) (= character-width (:character-width kept)))
+    kept
+    (page/geometry files character-width)))
+
 (defn page-bases
-  "Id to the parts of a page's look that change only with the snapshot,
-  filter, arrangement, or font, which are its :geometry, :prefix, :leaf,
-  :rank, :tag, and the cycle and parse marks."
-  [snapshot arrangement-key visible-ids character-width]
+  "The parts of a page's look that only change with the snapshot, filter,
+  arrangement, or font. `earlier` are the bases these follow, or nil."
+  [snapshot arrangement-key visible-ids character-width earlier]
   (let [shared-prefix (root-prefix snapshot)
         mixed? (several-languages? snapshot)
         rank-of (ranks snapshot visible-ids arrangement-key)]
@@ -144,7 +139,7 @@
                                 :rank (get rank-of id)
                                 :language (page/language-of node)
                                 :tag (language-tag mixed? node)
-                                :geometry (page/geometry (:files node) character-width)
+                                :geometry (shape-of (:files node) character-width (get earlier id))
                                 :files (:files node)
                                 :directory (page/directory node)
                                 :cyclic? (cyclic? node)
@@ -153,15 +148,14 @@
           (:namespaces snapshot))))
 
 (defn look-inputs
-  "The renderer restyles when this differs between two states, so a state key
-  newly read by `page-visuals` or `edge-visuals` belongs here too."
-  [{:keys [focused-id lifted-folder hovered-id search page-colors folder-hues active-layers dirty-paths]}]
-  [focused-id lifted-folder hovered-id (:open? search) (:query search) page-colors folder-hues active-layers dirty-paths])
+  "The cloud is restyled when this changes. Add any key `page-visuals` or
+  `edge-visuals` starts to read."
+  [{:keys [focused-id lifted-folder hovered-id search page-colors folder-hues active-layers dirty-paths lines-hidden?]}]
+  [focused-id lifted-folder hovered-id (:open? search) (:query search) page-colors folder-hues active-layers dirty-paths
+   lines-hidden?])
 
 (defn page-visuals
-  "`bases-by-id` with the look of the moment, a :color-spec for the palette, the
-  :folder-hue its cloud leans toward, :emphasis, :lifted?, and :dirty?
-  when a file of the page has unsaved changes."
+  "Adds the look of the moment to `bases-by-id`."
   [snapshot ui-state bases-by-id]
   (let [context (emphasis-context snapshot ui-state)
         {:keys [page-colors folder-hues focused-id lifted-folder dirty-paths]} ui-state]
@@ -177,9 +171,8 @@
                 bases-by-id))))
 
 (defn shaped-by-buffers
-  "`visuals` with each page sized for its buffers' text, so lines typed
-  since the last analysis have places, keeping the snapshot's size as
-  :base-size. The page being edited keeps its columns."
+  "Sizes edited pages for their unsaved text. The page being edited keeps
+  its columns."
   [visuals {:keys [buffers editing snapshot]} character-width]
   (if (or (empty? buffers) (not= :working-tree (:id snapshot)))
     visuals
@@ -189,7 +182,7 @@
                     (let [edited? (= id (:namespace-id editing))
                           sized-files (mapv (fn [{:keys [path] :as file}]
                                               (if-let [{:keys [lines]} (get buffers path)]
-                                                (merge (dissoc file :wrapped-lines) (source/line-measures lines))
+                                                (merge (dissoc file :wrapped-lines :minimap-rows) (source/line-measures lines))
                                                 file))
                                             files)]
                       (assoc! result id (assoc visual
@@ -203,15 +196,12 @@
                 visuals))))
 
 (defn shaped-as-committed
-  "`visuals` with the page `committed-view` names sized for its committed
-  text, the files' measures it holds by path, keeping its columns so it
-  grows or shrinks downward. The page keeps its size before as
-  :base-size and is marked :committed?."
+  "Keeps the page's columns, so it grows or shrinks downward."
   [visuals {:keys [namespace-id files]} character-width]
   (if-let [{:keys [geometry] :as visual} (get visuals namespace-id)]
     (let [sized-files (mapv (fn [{:keys [path] :as file}]
                               (if-let [measures (get files path)]
-                                (merge (dissoc file :wrapped-lines) measures)
+                                (merge (dissoc file :wrapped-lines :minimap-rows) measures)
                                 file))
                             (:files visual))]
       (assoc visuals namespace-id (assoc visual
@@ -221,9 +211,26 @@
                                          :committed? true)))
     visuals))
 
+(defn shaped-side-by-side
+  "`pages` is {id page} from side-by-side/page. Each grows from its middle,
+  so one brought closer stays centered. :own-geometry is what it goes back
+  to, as when it is edited."
+  [visuals pages]
+  (reduce-kv (fn [result id {{:keys [width height] :as geometry} :geometry :keys [line-rows own-side]}]
+               (if-let [visual (get result id)]
+                 (assoc result id (assoc visual
+                                         :geometry geometry
+                                         :own-geometry (:geometry visual)
+                                         :line-rows line-rows
+                                         :own-side own-side
+                                         :base-size [width height]
+                                         :committed? true))
+                 result))
+             visuals
+             pages))
+
 (defn pinned-shapes
-  "`visuals` with each page of `pinned-ids` in one column, as an editor
-  shows a file, while the grid holds it."
+  "One column, as in an editor."
   [visuals pinned-ids character-width]
   (reduce (fn [result id]
             (if-let [{:keys [files] :as visual} (get result id)]
@@ -232,10 +239,7 @@
           visuals
           pinned-ids))
 
-(defn directory-label
-  "{:prefix :leaf} naming a folder, with the root folder named after the
-  cloud itself."
-  [directory cloud-name]
+(defn directory-label [directory cloud-name]
   (if (= "" directory)
     {:prefix "" :leaf (or cloud-name "top level")}
     (let [slash-index (string/last-index-of directory "/")]
@@ -244,16 +248,14 @@
         {:prefix "" :leaf directory}))))
 
 (defn- mean-hue
-  "Mean folder hue of pages, or nil without one. Folder hues never cross
-  zero degrees, so a plain mean works."
+  "Folder hues never cross zero degrees, so a plain mean works."
   [members]
   (let [hues (keep :folder-hue members)]
     (when (seq hues)
       (/ (reduce + hues) (count hues)))))
 
 (defn directory-visuals
-  "Folder path to its cloud's look, made of :member-ids, :emphasis, :hue,
-  :prefix, and :leaf."
+  "{path {:member-ids :emphasis :hue :prefix :leaf}}."
   [visuals cloud-name]
   (into {}
         (map (fn [[directory members]]
@@ -265,14 +267,12 @@
         (group-by :directory (vals visuals))))
 
 (def quiet-edge-kinds
-  "Edge kinds that mark a name or a link with nothing loaded behind it,
-  drawn fainter."
+  "Drawn fainter, since nothing is loaded."
   #{:alias :implicit :link})
 
 (defn drawn-edges
-  "The edges that draw as lines, marked :into-declaration? into a header
-  or module interface. A use of a source through the header beside it
-  draws as one line to the header."
+  "Marks edges :into-declaration?. Using a source through its header draws
+  one line, to the header."
   [snapshot]
   (let [namespaces (:namespaces snapshot)
         shown-through (pairing/reached-through-partners (:edges snapshot) namespaces)]
@@ -283,10 +283,8 @@
           (:edges snapshot))))
 
 (defn edge-visuals
-  "Edges between shown pages with :emphasis and a :role toward the lifted
-  or hovered page. Ranked walls dim edges outside cycles, and the
-  language layer makes cross-language edges :heavy?."
-  [snapshot {:keys [focused-id hovered-id search arrangement active-layers]} visible-ids]
+  "Adds :emphasis, :heavy?, and a :role toward the lifted or hovered page."
+  [snapshot {:keys [focused-id hovered-id search arrangement active-layers lines-hidden?]} visible-ids]
   (let [anchor-id (or focused-id hovered-id)
         searching? (and (:open? search) (seq (search-matches snapshot (:query search))))
         wall-share (if (arrangement/ranked? arrangement) 0.35 1)
@@ -297,8 +295,7 @@
                 (map (fn [{:keys [from to cross-language? kind] in-cycle? :cyclic? :as edge}]
                        (let [role (cond (nil? anchor-id) nil
                                         (= from anchor-id) :requires
-                                        (= to anchor-id) :required-by
-                                        :else nil)
+                                        (= to anchor-id) :required-by)
                              heavy? (boolean (and by-language? cross-language?))
                              base-emphasis (cond in-cycle? 1.0
                                                  heavy? wall-share
@@ -313,19 +310,15 @@
                                             focused-id (* 0.2 base-emphasis)
                                             hovered-id (* 0.6 base-emphasis)
                                             :else base-emphasis))))))
-          (drawn-edges snapshot))))
+          (when-not lines-hidden? (drawn-edges snapshot)))))
 
 (defn layout-radius
-  "Room a page claims in the layout. Pages always face the camera, so a
-  page needs about half its diagonal on every side."
+  "Pages always face the camera, so half the diagonal is about right."
   [{:keys [radius]}]
   (let [spacing-share 0.9]
     (* spacing-share radius)))
 
-(defn layout-nodes
-  "Nodes for the layout simulation, each giving a page's id, the room it
-  claims, its folder, and its folder's parent."
-  [visuals]
+(defn layout-nodes [visuals]
   (mapv (fn [[id {:keys [geometry directory]}]]
           {:id id
            :radius (layout-radius geometry)
@@ -334,8 +327,7 @@
         (sort-by key visuals)))
 
 (defn layout-links
-  "Drawn edges the layout pulls together between shown namespaces.
-  Implicit references pull too, since they are real uses."
+  "Hidden lines still pull."
   [snapshot visible-ids]
   (into []
         (comp (filter (fn [{:keys [from to]}]

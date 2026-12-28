@@ -1,6 +1,6 @@
 (ns codecloud.render.hud.pointer
-  "The tooltip and the dive ring at the pointer. The ring replaces the
-  tooltip while it fills."
+  "The tooltip and the dive ring at the pointer. The ring takes the
+  tooltip's place while it fills."
   (:require [clojure.string :as string]
             [codecloud.counting :as counting]
             [codecloud.model.source :as source]
@@ -9,17 +9,13 @@
             [codecloud.render.hud.words :as words]
             [codecloud.render.typing :as typing]))
 
-(def ^:private ring-size
-  "Width and height of the dive ring in pixels."
-  48)
+(def ^:private ring-size 48)
 
-(def ^:private ring-radius
-  "Radius of the dive ring's circle in pixels."
-  20)
+(def ^:private ring-radius 20)
 
 (def tooltip-panel
   {:id :tooltip
-   :mount (fn [_dispatch] {:root (dom/element [:div.hud-tooltip {:role "tooltip"}]) :shown (atom nil)})
+   :mount (fn [_dispatch] {:root (dom/element [:div.hud-tooltip {:role "tooltip"}])})
    :update (fn [_panel _state] nil)})
 
 (def dive-panel
@@ -41,7 +37,7 @@
      [:span.tooltip-problem-message message]
      (when (seq reporter) [:span.tooltip-problem-source reporter])]))
 
-(defn- tooltip-content [{:keys [kind node origin folder rank ranked-by moved? unit-words editable? problems]}]
+(defn- tooltip-content [{:keys [kind node origin folder rank ranked-by moved? unit-words editable? history? problems]}]
   (case kind
     :namespace (let [{:keys [metrics parse-error?]} node]
                  (list [:strong (words/name-heading (scene/label-parts node))]
@@ -53,8 +49,7 @@
                          [:span (str (words/points (:complection metrics)) " of complection")])
                        (cond
                          (scene/cyclic? node) [:span.tooltip-cycle "↻ Cyclic dependency"]
-                         (scene/looped? node) [:span.tooltip-loop "↻ Cyclic import"]
-                         :else nil)
+                         (scene/looped? node) [:span.tooltip-loop "↻ Cyclic import"])
                        (when parse-error? [:span.tooltip-parse-error "⚠ Parse error"])
                        [:span.tooltip-hint (if moved?
                                              "Click to bring closer, right-click to put back"
@@ -66,14 +61,15 @@
                              (when (> (count problems) most-listed)
                                [[:span.tooltip-hint (str "and " (- (count problems) most-listed) " more")]]))))
             (list [:strong (str (source/file-name (:path origin)) ", line " (:line origin))]
-                  [:span.tooltip-hint (if editable?
-                                        "Click to edit here, or scroll in to open in the editor"
-                                        "Scroll in to open in the editor")]
+                  [:span.tooltip-hint (cond
+                                        history? "Scroll in to open this version in the editor"
+                                        editable? "Click to edit here, or scroll in to open in the editor"
+                                        :else "Scroll in to open in the editor")]
                   (let [mac? (typing/mac?)
                         key-name (if mac? "Cmd" "Ctrl")
                         alt-name (if mac? "Option" "Alt")]
                     [:span.tooltip-hint (str "Hold " key-name " over a name to see its definition, "
-                                             key-name "-click to go there, and " alt-name "+Left to come back")])))
+                                             key-name "-click to go there" (when history? " as it is now") ", and " alt-name "+Left to come back")])))
     :folder (list [:strong (words/name-heading folder)]
                   [:span (let [[singular plural] (or unit-words ["namespace" "namespaces"])]
                            (counting/counted (count (:member-ids folder)) singular plural))]
@@ -81,8 +77,7 @@
     nil))
 
 (defn place-beside-pointer!
-  "Puts an overlay of `width` and `height` beside the pointer, on whichever
-  side keeps it in the window."
+  "On whichever side keeps it in the window."
   [^js overlay [pointer-x pointer-y] [width height]]
   (let [gap 16
         margin 8
@@ -102,8 +97,7 @@
                    (str (* dive-pressure circumference) " " circumference))))
 
 (defn update-overlays!
-  "Shows, moves, or hides the tooltip and dive ring each frame, rebuilding
-  the tooltip only when its subject changes."
+  "Rebuilds the tooltip only when its subject changes."
   [{tooltip :root tooltip-shown :shown} {dive :root} {:keys [pointer hover dive-pressure editing? menu-open? inspecting?]}]
   (let [least-shown-pressure 0.02
         diving? (> dive-pressure least-shown-pressure)

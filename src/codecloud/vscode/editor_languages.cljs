@@ -1,6 +1,6 @@
 (ns codecloud.vscode.editor-languages
-  "Languages VS Code knows beyond CodeCloud's catalog, learned from its
-  extensions and file associations, and the grammars coloring their pages."
+  "Languages the catalog lacks, learned from VS Code's extensions, and the
+  grammars that color their pages."
   (:require [codecloud.io.files :as files]
             [codecloud.io.task :as task]
             [codecloud.io.textmate :as textmate]
@@ -12,14 +12,12 @@
             [codecloud.vscode.language-declarations :as declarations]))
 
 (defn create
-  "The host's grammars, none until `learn!`, run with the WebAssembly at
-  `wasm-path`."
+  "Grammars run with the WebAssembly at `wasm-path`."
   [wasm-path]
   (atom {:wasm-path wasm-path :grammars {} :registry nil :announced #{}}))
 
 (defn- with-line-comment
-  "Resolves to `language` with the line comment marker its configuration
-  file names."
+  "From its configuration file."
   [{:keys [configuration] :as language}]
   (if configuration
     (-> (files/read-json-file configuration)
@@ -28,9 +26,7 @@
     (task/resolved language)))
 
 (defn learn!
-  "Learns the languages and grammars the extensions VS Code runs declare,
-  with the workspace's file associations, so the catalog reads their
-  files. Resolves to the languages learned."
+  "Resolves to the languages learned."
   [grammar-state]
   (let [contributions (vscode-extensions/language-contributions)
         declared (declarations/languages contributions)
@@ -47,7 +43,7 @@
                  languages))))
 
 (defn view-languages
-  "The learned languages as the view learns them in turn."
+  "For the view, which learns them too."
   []
   (vec (for [{:keys [id label extensions file-names line-comment]} (catalog/editor-languages)]
          {:id (name id) :label label :extensions (vec (sort extensions)) :file-names (vec (sort file-names))
@@ -61,9 +57,7 @@
         created)))
 
 (defn syntax-tokens
-  "Resolves to the tokens VS Code's grammar for `language-id` gives `text`,
-  each [line column length kind], or nil when no grammar colors it. Logs the
-  first page each grammar colors and any grammar that fails."
+  "Resolves to [[line column length kind]], or nil without a grammar."
   [grammar-state log! language-id file-path text]
   (let [{:keys [grammars]} @grammar-state
         language (catalog/language language-id)

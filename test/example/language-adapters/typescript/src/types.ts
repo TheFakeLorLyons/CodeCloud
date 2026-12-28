@@ -4,7 +4,7 @@ export type Cell = number;
 
 export type Point = readonly [x: number, y: number];
 
-export enum Side {
+export const enum Side {
   North = 1,
   East = 2,
   South = 4,

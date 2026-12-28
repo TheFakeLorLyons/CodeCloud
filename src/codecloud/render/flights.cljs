@@ -1,6 +1,5 @@
 (ns codecloud.render.flights
-  "Camera flights to the cloud, a folder, a page, a line, or where a jump
-  left, and lifts that bring a page or folder toward the viewer."
+  "Camera flights, and lifts that bring a page or folder toward the viewer."
   (:require ["three" :as three]
             [codecloud.presentation.page :as page]
             [codecloud.presentation.zoom :as zoom]
@@ -11,15 +10,13 @@
             [codecloud.render.placement :as placement]
             [codecloud.render.windows :as windows]))
 
-(defn examine!
-  "Marks the page the camera is headed for, so pages nearer the camera
-  step aside while it rests there, or with nil marks none."
+(defn- examine!
+  "Pages in front of `id` step aside while the camera rests on it. nil for none."
   [app id]
   (swap! (:frame app) assoc :examined-id id))
 
 (defn frame-everything!
-  "Flies to where the whole cloud and its windows fit the part of the view
-  that no side panel covers."
+  "With the windows, clear of the side panes."
   [app duration]
   (when (placement/ready? app)
     (let [all-extents (concat (placement/extents app) (windows/extents (:windows app) app))
@@ -34,41 +31,33 @@
 
 (declare offset-function)
 
-(defn page-center
-  "Where a page is drawn now, or where it belongs."
+(defn- page-center
+  "Where the page is drawn, or else belongs."
   [app id]
   (or (:position (pages/page-of (:page-layer app) id))
       (placement/target-of app id)))
 
-(defn- settled-center
-  "Where page `id` comes to rest, where it belongs, offset as it is lifted
-  or was moved by hand, or where it is drawn when it has no place."
+(defn settled-center
+  "Where the page comes to rest, lifted or moved by hand."
   [app id]
   (if-let [home (placement/target-of app id)]
     (mapv + home ((offset-function app) id home))
     (page-center app id)))
 
 (defn- point-on-page
-  "World position of page-local point [x y] on a page centered at
-  `center`. Pages face the camera, so local axes follow the camera's
-  right and up."
+  "Pages face the camera, so their axes are its right and up."
   [app [x y z] [local-x local-y]]
   (let [{:keys [right up]} (camera/basis app)]
     [(+ x (* local-x (.-x right)) (* local-y (.-x up)))
      (+ y (* local-x (.-y right)) (* local-y (.-y up)))
      (+ z (* local-x (.-z right)) (* local-y (.-z up)))]))
 
-(defn page-point
-  "World position of page-local point [x y] on the page `id`, where the
-  page is drawn now."
-  [app id local-point]
+(defn- page-point [app id local-point]
   (when-let [center (page-center app id)]
     (point-on-page app center local-point)))
 
 (defn fly-to-page!
-  "Flies to a page until it fills the part of the screen that no side pane
-  covers, centered there, stopping short of making its code larger than
-  the editor's. A page in the grid is already in view."
+  "Fills the open view, but never larger than the editor's size."
   [app id]
   (when-let [{:keys [geometry]} (when-not (grid/cell-of-page app id) (get-in @(:frame app) [:visuals id]))]
     (when-let [position (placement/target-of app id)]
@@ -79,23 +68,30 @@
         (examine! app id)
         (navigation/fly-to! (:controller app) (camera/shifted position right (camera/panel-shift app distance)) distance 1.0)))))
 
+(defn- to-versions-middle
+  "How far left of a line's code its two versions meet, side by side."
+  [{:keys [own-side] {:keys [gutter-characters character-width column-width]} :geometry}]
+  (- (+ (* gutter-characters character-width) (* 0.5 page/column-gap))
+     (if (= :old own-side) (+ column-width page/column-gap) 0)))
+
 (defn- flown-to-line!
-  "Starts the flight fly-to-line! describes, returning true, or returns
-  false when the page has no place yet."
+  "False when the page has no place yet."
   [app {:keys [namespace-id path line]} reading-share duration]
   (let [page-object (pages/page-of (:page-layer app) namespace-id)
         center (when page-object (settled-center app namespace-id))]
     (if-not center
       false
       (let [[line-x line-y] (pages/line-local-point page-object path line)
-            {:keys [code-characters character-width]} (:geometry (:visual page-object))
+            {:keys [geometry line-rows] :as visual} (:visual page-object)
+            {:keys [code-characters character-width]} geometry
             pixels-per-unit (* reading-share (camera/reading-pixels app))
-            ;; The start of the line keeps this many pixels from the
-            ;; left of the uncovered view, and the code is centered there
-            ;; when it fits.
+            ;; Pixels between the line's start and the left of the open view.
+            ;; Code that fits is centered.
             margin-pixels 56
             reach (max 0 (/ (- (* 0.5 (camera/open-width app)) margin-pixels) pixels-per-unit))
-            reading-x (+ line-x (min reach (* 0.5 code-characters character-width)))
+            reading-x (if line-rows
+                        (- line-x (to-versions-middle visual))
+                        (+ line-x (min reach (* 0.5 code-characters character-width))))
             point (point-on-page app center [reading-x line-y])
             distance (camera/distance-for-pixels-per-unit app pixels-per-unit)
             {:keys [right up]} (camera/basis app)]
@@ -108,9 +104,7 @@
         true))))
 
 (defn fly-to-line!
-  "Flies to a line of a page until its code shows at `reading-share` of the
-  editor's size, framed clear of the panes, or scrolls the grid cell holding
-  the page. A page without a place yet is waited for."
+  "Scrolls the grid cell when the page is in one. Waits for a page without a place."
   [app location reading-share duration]
   (let [frames-waited 40]
     (if (or (grid/scroll-to-line! app location) (flown-to-line! app location reading-share duration))
@@ -119,9 +113,8 @@
                                                  :frames-left frames-waited}))))
 
 (defn view-on-page
-  "Where the camera looks, as the point on page `id` in page units and the
-  camera's distance, so a flight can return however the page moved; nil for
-  a page in the grid or without a place."
+  "The camera's view in page units, so a flight can return however the page
+  moved. nil in the grid or without a place."
   [app id]
   (when-not (grid/cell-of-page app id)
     (when-let [[center-x center-y center-z :as center] (settled-center app id)]
@@ -132,8 +125,7 @@
          :distance (camera/depth-along (:camera app) forward center)}))))
 
 (defn- flown-to-view!
-  "Starts a flight to `view` of page `id`, as view-on-page measured it,
-  returning false when the page has no place."
+  "False when the page has no place."
   [app id {:keys [local distance]} duration]
   (if-let [center (settled-center app id)]
     (do (examine! app id)
@@ -142,20 +134,15 @@
     false))
 
 (defn camera-place
-  "Where the camera looks and how far it stands, for the trail of jumps to
-  return to when no page lies in the middle of the view."
+  "For the jump trail, when no page is in the middle of the view."
   [{:keys [controller]}]
   {:camera {:target (navigation/target-position controller) :distance (navigation/distance controller)}})
 
-(defn fly-to-view!
-  "Flies back to `view`, a point and a distance camera-place kept."
-  [app {:keys [target distance]} duration]
+(defn fly-to-view! [app {:keys [target distance]} duration]
   (navigation/fly-to! (:controller app) target distance duration))
 
 (defn return-to!
-  "Goes back to `place`, a file and line a jump left: scrolls the grid cell
-  holding it, or flies to the view the camera kept there, or to the line at
-  `reading-share` of the editor's size."
+  "Goes back to the view kept with `place`, or to its line."
   [app {:keys [namespace-id view] :as place} reading-share duration]
   (when-not (and view
                  (not (grid/cell-of-page app namespace-id))
@@ -163,22 +150,22 @@
     (fly-to-line! app place reading-share duration)))
 
 (defn reveal-line!
-  "Brings one-based `line` of `path` on page `namespace-id` into view when
-  it is off screen or under the bars along the top and bottom: the grid cell
-  scrolls, or the camera glides until the line is centered."
+  "Moves only when the line is off screen or under a bar, or when a page
+  side by side has either version of it off screen."
   [app {:keys [namespace-id path line] :as location}]
   (when-not (grid/reveal-line! app location)
     (when-let [{:keys [screen-x screen-y pixels-per-unit] :as page-object} (pages/page-of (:page-layer app) namespace-id)]
       (when (pos? pixels-per-unit)
         (let [[line-x line-y] (pages/line-local-point page-object path line)
-              x (+ screen-x (* pixels-per-unit line-x))
+              {:keys [geometry line-rows] :as visual} (:visual page-object)
+              x (+ screen-x (* pixels-per-unit (cond-> line-x line-rows (- (to-versions-middle visual)))))
               y (- screen-y (* pixels-per-unit line-y))
               {:keys [width height]} (camera/viewport app)
-              ;; Room the toolbar and the find bar with its replace row
-              ;; take at the top, and the timeline at the bottom.
+              ;; Room for the toolbar and find bar at the top, and the
+              ;; timeline at the bottom.
               top-room 150
               bottom-room 120
-              side-room 24
+              side-room (if line-rows (* pixels-per-unit (:column-width geometry)) 24)
               glide-seconds 0.35
               dx (if (< side-room x (- width side-room)) 0 (- x (* 0.5 width)))
               dy (if (< top-room y (- height bottom-room)) 0 (- y (* 0.5 (+ top-room (- height bottom-room)))))]
@@ -193,17 +180,14 @@
                                   glide-seconds))))))))
 
 (defn advance-waiting-flight!
-  "Starts the flight to a line waiting for its page's place once the page
-  has one, giving up after the frames fly-to-line! allows."
+  "Gives up after a while."
   [app]
   (when-let [{:keys [location reading-share duration frames-left]} (:waiting-flight @(:frame app))]
     (if (or (flown-to-line! app location reading-share duration) (<= frames-left 1))
       (swap! (:frame app) dissoc :waiting-flight)
       (swap! (:frame app) update-in [:waiting-flight :frames-left] dec))))
 
-(defn frame-directory!
-  "Flies to where one folder's cloud fills the view."
-  [app directory]
+(defn frame-directory! [app directory]
   (when-let [{:keys [center radius]} (placement/folder-extent app directory)]
     (let [{:keys [width height]} (camera/viewport app)]
       (examine! app nil)
@@ -214,18 +198,16 @@
 ;; Arriving from the editor
 
 (defn- arrival-point
-  "Where the camera looks on arriving from the editor, the middle of the
-  code on the line the viewer left."
+  "The line the viewer left, across the middle of the code."
   [app {:keys [namespace-id path line]}]
-  (when-let [{:keys [files geometry]} (get-in @(:frame app) [:visuals namespace-id])]
-    (let [panel-line (or (page/origin-panel-line files path line) 0)
-          [line-x line-y] (page/line-center geometry panel-line)
+  (when-let [{:keys [geometry] :as visual} (get-in @(:frame app) [:visuals namespace-id])]
+    (let [[line-x line-y] (page/line-point visual path line)
           reading-x (+ line-x (* 0.5 (:code-characters geometry) (:character-width geometry)))]
       (page-point app namespace-id [reading-x line-y]))))
 
 (defn- hold-arrival!
-  "Keeps the camera on the arrival line with code at the size the editor
-  last showed it, following the page while the layout settles."
+  "Code stays the size the editor last showed, following the page while the
+  layout settles."
   [app {:keys [text-scale] :as arrival}]
   (when-let [point (arrival-point app arrival)]
     (let [default-threshold-percent 150
@@ -234,8 +216,7 @@
                            (camera/distance-for-pixels-per-unit app (* scale (camera/reading-pixels app)))))))
 
 (defn arrive!
-  "Starts the camera on the line the viewer left in the editor, where it
-  stays until the code shows and then draws back."
+  "Stays on the line until the code shows, then draws back."
   [app {:keys [namespace-id] :as arrival}]
   (swap! (:frame app) dissoc :dived)
   (when (get-in @(:frame app) [:visuals namespace-id])
@@ -244,8 +225,7 @@
     (swap! (:frame app) assoc :arrival (assoc arrival :started-at (js/performance.now)))))
 
 (defn- draw-back!
-  "Flies back from an arrival until the page fills about half the open
-  screen, or at least far enough to show the cloud around a short page."
+  "Until the page fills about half the view."
   [app namespace-id]
   (when-let [{:keys [geometry]} (get-in @(:frame app) [:visuals namespace-id])]
     (when-let [position (page-center app namespace-id)]
@@ -260,9 +240,7 @@
                             duration)))))
 
 (defn return-from-dive!
-  "Draws back from the page the viewer dove into, once the cloud comes
-  back into view without an arrival from the editor, as after VS Code's
-  Go Back or a click on the cloud's tab."
+  "When the cloud's tab comes back without an arrival, as after VS Code's Go Back."
   [app]
   (when-let [{:keys [namespace-id]} (:dived @(:frame app))]
     (swap! (:frame app) dissoc :dived)
@@ -270,8 +248,7 @@
       (draw-back! app namespace-id))))
 
 (defn advance-arrival!
-  "After arriving from the editor, holds on the line until the code shows,
-  then draws back, so leaving the editor reads as one zoom out."
+  "Leaving the editor should read as one zoom out."
   [app now]
   (when-let [{:keys [namespace-id started-at] :as arrival} (:arrival @(:frame app))]
     (let [shown-text-share 0.6
@@ -287,9 +264,8 @@
 ;; Framing when the cloud first appears
 
 (defn first-framing!
-  "Frames the cloud once its first snapshot has a layout, unless an
-  arrival from the editor, a restored camera, or the viewer's own moves
-  have already said where to look."
+  "Unless an arrival, a restored camera, or the viewer has already chosen
+  where to look."
   [app]
   (let [frame @(:frame app)]
     (when (and (not (:framed? frame)) (placement/ready? app) (seq (:visuals frame)) (seq (placement/targets app)))
@@ -304,8 +280,7 @@
           (frame-everything! app 2.2))))))
 
 (defn frame-when-settled!
-  "Frames the cloud again once the first layout comes to rest, unless the
-  viewer has already taken the camera somewhere."
+  "Unless the viewer has moved the camera."
   [app]
   (let [{:keys [framed? settle-framed? user-moved? arrival restored-view?]} @(:frame app)]
     (when (and framed? (not settle-framed?) (placement/settled? app))
@@ -314,9 +289,7 @@
         (frame-everything! app 1.6)))))
 
 (defn refit-later!
-  "Frames the whole cloud once a changed layout has had a moment to take
-  shape, unless the viewer moves the camera, a flight sets off, or
-  something lifts first."
+  "Once a changed layout has taken shape, unless the viewer goes elsewhere first."
   [app]
   (let [settle-milliseconds 700
         requested-at (js/performance.now)]
@@ -329,54 +302,94 @@
 ;; Lifting pages and folders toward the viewer
 
 (defn- lift-distance
-  "Distance at which a lifted `width` by `height` area fills the open
-  screen, with text at most twice the editor's size."
-  [app width height]
-  (let [largest-text-share 2
-        pixels-per-unit (min (camera/fitting-pixels-per-unit app width height)
-                             (* largest-text-share (camera/reading-pixels app)))]
-    (camera/distance-for-pixels-per-unit app pixels-per-unit)))
+  "Text at most twice the editor's size."
+  [app fitting-pixels-per-unit]
+  (let [largest-text-share 2]
+    (camera/distance-for-pixels-per-unit app (min fitting-pixels-per-unit
+                                                  (* largest-text-share (camera/reading-pixels app))))))
 
 (defn- pivot-on-lift!
-  "Moves the pivot to the lifted object along the line of sight, so
-  orbiting circles it. The first lift remembers the old pivot distance."
+  "Orbiting then circles the lifted object. The first lift remembers the
+  old distance."
   [app distance]
   (let [controller (:controller app)]
     (when-not (:pivot-distance @(:frame app))
       (swap! (:frame app) assoc :pivot-distance (navigation/distance controller)))
     (navigation/retarget-along-view! controller distance)))
 
-(defn restore-pivot!
-  "Returns the pivot to where it was before anything was lifted."
-  [app]
+(defn- restore-pivot! [app]
   (let [{:keys [lifts pivot-distance]} @(:frame app)]
     (when (and pivot-distance (empty? lifts))
       (navigation/retarget-along-view! (:controller app) pivot-distance)
       (swap! (:frame app) dissoc :pivot-distance))))
 
 (defn lift-page!
-  "Lifts page `id` toward the viewer until it fills the open part of the
-  screen."
+  "To the middle of the view, or of its open part for a page side by side,
+  which needs the room."
   [app id]
-  (when-let [{:keys [geometry]} (get-in @(:frame app) [:visuals id])]
-    (let [distance (lift-distance app (:width geometry) (:height geometry))]
-      (swap! (:frame app) assoc-in [:lifts :page] {:id id :destination (camera/point-ahead app distance)})
+  (when-let [{:keys [geometry line-rows]} (get-in @(:frame app) [:visuals id])]
+    (let [{:keys [width height]} geometry
+          distance (lift-distance app (if line-rows
+                                        (camera/open-fitting-pixels-per-unit app width height)
+                                        (camera/fitting-pixels-per-unit app width height)))
+          middle (camera/point-ahead app distance)
+          {:keys [right]} (camera/basis app)]
+      (swap! (:frame app) assoc-in [:lifts :page]
+             {:id id
+              :destination (if line-rows
+                             (camera/shifted middle right (- (camera/panel-shift app distance)))
+                             middle)})
       (pivot-on-lift! app distance))))
 
-(defn lift-folder!
-  "Lifts a folder's cloud toward the viewer, with its pages in their
-  places, in place of any lifted page."
-  [app directory]
+(defn lift-folder! [app directory]
   (when-let [{:keys [radius]} (placement/folder-extent app directory)]
     (let [clearance 1.15
-          distance (max (* clearance radius) (lift-distance app (* 2 radius) (* 2 radius)))]
+          fitting-pixels-per-unit (camera/fitting-pixels-per-unit app (* 2 radius) (* 2 radius))
+          distance (max (* clearance radius) (lift-distance app fitting-pixels-per-unit))]
       (swap! (:frame app) update :lifts #(-> %
                                              (assoc :folder {:path directory :destination (camera/point-ahead app distance)})
                                              (dissoc :page)))
       (pivot-on-lift! app distance))))
 
+(defn- keep-in-reshaped-view!
+  "One brought closer and seen whole is fitted again. Else the line stays
+  in view, from far enough to see both versions."
+  [app {:keys [namespace-id line] :as location}]
+  (when-let [{:keys [visual half-height-pixels pixels-per-unit]} (pages/page-of (:page-layer app) namespace-id)]
+    (let [{:keys [line-rows] {:keys [column-width]} :geometry} visual
+          lifted? (= namespace-id (get-in @(:frame app) [:lifts :page :id]))
+          both-fit (/ (camera/open-width app) (+ (* 2 column-width) page/column-gap))
+          back-off-seconds 0.5]
+      (cond
+        (and lifted? (<= (* 2 half-height-pixels) (camera/viewport-height app)))
+        (lift-page! app namespace-id)
+
+        (nil? line) nil
+
+        (and line-rows (> pixels-per-unit both-fit) (not (grid/cell-of-page app namespace-id)))
+        (flown-to-line! app location (/ both-fit (camera/reading-pixels app)) back-off-seconds)
+
+        :else (reveal-line! app location)))))
+
+(defn keep-in-view!
+  "For a page whose columns double or halve, once its text is here."
+  [app {:keys [namespace-id] :as location}]
+  (let [awaiting-text? (false? (get-in @(:frame app) [:compared namespace-id :text-here?]))]
+    (swap! (:frame app) assoc :line-to-keep (when awaiting-text? (merge {:asked-at (js/performance.now)} location)))
+    (when-not awaiting-text?
+      (keep-in-reshaped-view! app location))))
+
+(defn advance-line-to-keep!
+  "Gives up once the viewer moves."
+  [app]
+  (let [{:keys [line-to-keep last-interaction]} @(:frame app)]
+    (when line-to-keep
+      (if (> (or last-interaction 0) (:asked-at line-to-keep))
+        (swap! (:frame app) dissoc :line-to-keep)
+        (keep-in-view! app line-to-keep)))))
+
 (defn set-down!
-  "Sets down a lifted page (`lift-kind` :page) or folder (:folder)."
+  "`lift-kind` is :page or :folder."
   [app lift-kind]
   (swap! (:frame app) update :lifts dissoc lift-kind)
   (restore-pivot! app))
@@ -391,14 +404,13 @@
           (get-in directory-visuals [(get-in lifts [:folder :path]) :member-ids]))))
 
 (defn lift-depth
-  "Distance in front of the camera of the lifted page, or nil."
+  "Distance to the lifted page, or nil."
   [app]
   (when-let [destination (get-in @(:frame app) [:lifts :page :destination])]
     (camera/depth-along (:camera app) (:forward (camera/basis app)) destination)))
 
 (defn offset-function
-  "Function of a page id and home position giving its offset, toward the
-  lift point with a lifted folder, or as moved by hand."
+  "(fn [id home]), toward the lift point with a lifted folder, or as moved by hand."
   [app]
   (let [{:keys [lifts visuals carried]} @(:frame app)
         moved-pages (:moved-pages @(:state app))

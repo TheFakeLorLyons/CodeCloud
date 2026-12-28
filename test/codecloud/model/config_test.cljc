@@ -1,6 +1,7 @@
 (ns codecloud.model.config-test
   (:require [clojure.string :as string]
             [clojure.test :refer [deftest is testing]]
+            [codecloud.fixtures :as fixtures]
             [codecloud.model.config :as config]
             [codecloud.protocol :as protocol]))
 
@@ -104,8 +105,7 @@
                                                      {:color-layers {:cloud/b {:key :cloud/b}}}))))))))
 
 (defn- with-insertion
-  "Text after inserting `insertion`, as config/view-insertion returns it,
-  into `text`, as an editor applies it."
+  "As an editor would apply it."
   [text {:keys [line column] :as insertion}]
   (let [lines (string/split text #"\n" -1)
         offset (+ (reduce + (map #(inc (count %)) (take (dec line) lines))) (dec column))]
@@ -131,11 +131,11 @@
     (is (:error (config/view-insertion "{:views [1]}" "ui" view)))))
 
 (deftest recognizes-source-paths
-  (is (config/source-path? config/default-config "src/a/b.cljc"))
-  (is (config/source-path? config/default-config "bb/task.bb"))
-  (is (config/source-path? config/default-config "deps.edn") "EDN is a file type")
-  (is (config/source-path? config/default-config "README.md") "and Markdown another")
-  (is (not (config/source-path? config/default-config "package-lock.json")) "a lock file stays out"))
+  (is (fixtures/source-path? config/default-config "src/a/b.cljc"))
+  (is (fixtures/source-path? config/default-config "bb/task.bb"))
+  (is (fixtures/source-path? config/default-config "deps.edn") "EDN is a file type")
+  (is (fixtures/source-path? config/default-config "README.md") "and Markdown another")
+  (is (not (fixtures/source-path? config/default-config "package-lock.json")) "a lock file stays out"))
 
 (deftest protocol-round-trip
   (let [original (protocol/message :host/snapshot {:snapshot {:namespaces {"a" {:kind :namespace :requires #{"b"}}}}})
@@ -147,24 +147,24 @@
 
 (deftest reads-every-known-language-unless-narrowed
   (testing "a cloud without :extensions or :languages reads every known language and file type"
-    (is (config/source-path? config/default-config "web/app.ts"))
-    (is (config/source-path? config/default-config "native/filter.c"))
-    (is (config/source-path? config/default-config "bin/deploy"))
-    (is (config/source-path? config/default-config "notes.txt"))
-    (is (not (config/source-path? config/default-config "notes.adoc"))))
+    (is (fixtures/source-path? config/default-config "web/app.ts"))
+    (is (fixtures/source-path? config/default-config "native/filter.c"))
+    (is (fixtures/source-path? config/default-config "bin/deploy"))
+    (is (fixtures/source-path? config/default-config "notes.txt"))
+    (is (not (fixtures/source-path? config/default-config "notes.adoc"))))
   (testing ":languages narrows the cloud and names languages by id, label, or tag"
     (let [{narrowed :config problems :problems} (config/validate {:languages [:clojure "Python" 'c++ :cobol]})]
       (is (= [:clojure :python :cpp] (:languages narrowed)))
       (is (= 1 (count problems)))
       (is (string/includes? (first problems) ":cobol"))
-      (is (config/source-path? narrowed "src/app.py"))
-      (is (not (config/source-path? narrowed "web/app.js")))
+      (is (fixtures/source-path? narrowed "src/app.py"))
+      (is (not (fixtures/source-path? narrowed "web/app.js")))
       (is (config/language-wanted? narrowed :cpp))
       (is (not (config/language-wanted? narrowed :shell)))))
   (testing ":extensions lists exactly the types to read, and types no language claims read as plain text"
     (let [listed {:extensions ["clj" "txt"]}]
-      (is (config/source-path? listed "notes.txt"))
-      (is (not (config/source-path? listed "web/app.js")))
+      (is (fixtures/source-path? listed "notes.txt"))
+      (is (not (fixtures/source-path? listed "web/app.js")))
       (is (= ["clj" "txt"] (config/read-extensions listed)))))
   (is (some #{"py"} (config/read-extensions config/default-config)))
   (is (= ["py" "pyi" "pyw"] (config/read-extensions {:languages [:python]}))))

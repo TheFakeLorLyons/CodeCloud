@@ -1,6 +1,4 @@
 (ns codecloud.agents.cloud-tools-test
-  "Checks the answers of the cloud's tools for agents on the orchard and
-  polyglot fixtures."
   (:require [clojure.string :as string]
             [clojure.test :refer [deftest is testing]]
             [codecloud.agents.cloud-tools :as cloud-tools]
@@ -20,13 +18,10 @@
           :cloud-name "polyglot"
           :root "/work/polyglot"}))
 
-(def ^:private minute
-  "A minute in milliseconds."
-  60000)
+(def ^:private minute 60000)
 
 (defn- context-of
-  "A context for `fixture`, its cloud the workspace's only folder, open
-  and in sight, with `overrides` merged in."
+  "`fixture` as the workspace's only folder, open and in sight."
   ([fixture] (context-of fixture {}))
   ([fixture overrides]
    (let [{:keys [snapshot cloud-name root]} @fixture]
@@ -43,9 +38,7 @@
             overrides))))
 
 (defn- ask
-  "The text of the answer `tool-name` gives to `arguments` in `context`,
-  with the texts of the files it asks to read, or the error led by
-  ERROR."
+  "The answer's text, or the error's after ERROR."
   [fixture context tool-name arguments]
   (let [paths (cloud-tools/paths-to-read context tool-name arguments)
         answered (cloud-tools/answer (assoc context :texts (select-keys (:texts @fixture) paths)) tool-name arguments)]
@@ -78,8 +71,8 @@
     (is (= "ERROR No page lies under lib." (ask orchard (context-of orchard) "cloud_overview" {"folder" "lib"}))))
   (testing "a codebase in several languages, with loops its languages allow"
     (let [text (ask polyglot (context-of polyglot) "cloud_overview" {})]
-      (is (string/starts-with? text "polyglot: 35 pages in 35 files"))
-      (is (string/includes? text "in C++ 9, CSS 5, Python 5, Clojure 3, JavaScript 3, Shell 3, C 2, HTML 2, and 3 more."))
+      (is (string/starts-with? text "polyglot: 44 pages in 44 files"))
+      (is (string/includes? text "in C++ 9, CSS 5, Python 5, Rust 4, Clojure 3, Java 3, JavaScript 3, Shell 3, and 6 more."))
       (is (contains? (answer-lines text) "Loops their languages allow (2):")))))
 
 (deftest page-details-describe-one-page
@@ -147,6 +140,9 @@
   (testing "two uses on one line share it"
     (is (contains? (answer-lines (ask polyglot (context-of polyglot) "uses_of" {"name" "WIDTH"}))
                    "  web/js/colors.js:6 in scaleFor, 2 times: return sample > 0 ? WIDTH / 1000 : WIDTH / 2000;")))
+  (testing "a member, where nothing writes Packet::widen in full"
+    (is (contains? (answer-lines (ask polyglot (context-of polyglot) "uses_of" {"name" "Packet::widen"}))
+                   "  codec/src/packet/mod.rs:21 in Packet::parse: *sample = Self::widen(chunk);")))
   (testing "uses within the defining page count apart"
     (let [bandpass (ask polyglot (context-of polyglot) "uses_of" {"name" "bandpass"})]
       (is (string/includes? bandpass "Found 4 uses: 3 in other pages and 1 within its own page:"))
@@ -172,8 +168,8 @@
                            "ERROR From: No page is named orchard.nowhere")))
 
 (def ^:private focused
-  "A focus report with orchard.core lifted and edited, lines 6 and 7
-  selected, and the interface folder hidden."
+  "orchard.core lifted and edited with lines 6 and 7 selected, and the
+  interface folder hidden."
   {:snapshot-id :working-tree
    :snapshot-label "Working tree"
    :lifted "orchard.core"
@@ -204,7 +200,7 @@
                              "The cloud shows 3 of 18 pages, with the view Tests on."))
     (is (string/starts-with? (ask polyglot (context-of polyglot {:focus {:view-filter {:hidden-languages #{:python}}}})
                                   "cloud_view" {})
-                             "The cloud shows 30 of 35 pages, with Python hidden.")))
+                             "The cloud shows 39 of 44 pages, with Python hidden.")))
   (testing "a commit on show, and no cloud open"
     (is (string/includes? (ask orchard (context-of orchard {:focus (assoc focused :snapshot-id "a153f8c"
                                                                           :snapshot-label "a153f8c Break the cycle")})
@@ -336,7 +332,7 @@
     (testing "alone, an agent hears so"
       (is (= "No other agent works here now."
              (ask orchard (context-of orchard {:presence (presence/summary (presence/read-by presence/empty-presence claude {:doing "surveying"} minute)
-                                                                           (* 2 minute))
+                                                                           (* 2 minute) nil)
                                                :caller "session-1"})
                   "coworkers" {}))))))
 

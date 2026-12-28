@@ -1,6 +1,6 @@
 (ns codecloud.model.graph-test
   (:require [clojure.test :refer [deftest is testing]]
-            [codecloud.languages.clojure :as clojure]
+            [codecloud.languages.clojure.read :as clojure]
             [codecloud.model.cycles :as cycles]
             [codecloud.model.graph :as graph]
             [codecloud.model.importance :as importance]
@@ -152,9 +152,9 @@
   (let [built (snapshot/build-snapshot file-facts {:id :working-tree :label "Working tree" :time 0})
         hidden #{"shop.core" "build.clj"}
         shown-ids (into #{} (remove hidden) (keys (:namespaces built)))
-        restricted (restriction/restrict built shown-ids)
+        restricted (restriction/restrict built shown-ids {})
         cart (get-in restricted [:namespaces "shop.cart"])]
-    (is (identical? built (restriction/restrict built (set (keys (:namespaces built)))))
+    (is (identical? built (restriction/restrict built (set (keys (:namespaces built))) {}))
         "with nothing hidden the snapshot stays as it was")
     (is (= shown-ids (set (keys (:namespaces restricted)))))
     (testing "uses and dependents count only shown pages"

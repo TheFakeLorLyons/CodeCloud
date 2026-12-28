@@ -17,10 +17,35 @@
   (mapv (juxt :line :start :text :style) lights))
 
 (defn- lit-at [position & {:keys [lisp?] :or {lisp? true}}]
-  (summary (inspection/lights token-lines position {:defined? defined :lisp? lisp?})))
+  (summary (inspection/lights token-lines position {:defined? defined :language-id (if lisp? :clojure :javascript)})))
 
 (defn- lit-in [line column]
-  (summary (inspection/lights (highlight/tokenize-lines :clojure [line]) [0 column] {:defined? #{} :lisp? true})))
+  (summary (inspection/lights (highlight/tokenize-lines :clojure [line]) [0 column] {:defined? #{} :language-id :clojure})))
+
+(deftest a-name-is-read-with-what-it-is-reached-through
+  (doseq [[before token-text expected] [["  level." "draw" "level.draw"]
+                                        ["Board::" "read" "Board::read"]
+                                        ["board->" "read" "board->read"]
+                                        ["maze?.exit." "open" "maze?.exit.open"]
+                                        ["found()." "draw" ".draw"]
+                                        ["found().maze." "draw" ".maze.draw"]
+                                        ["from ." "level" ".level"]
+                                        ["print(" "level" "level"]
+                                        ["[..." "level" "level"]]]
+    (is (= expected (inspection/written-name [[[:text before] [:text token-text] [:text "()"]]]
+                                             {:line 0 :start (count before) :text token-text}))
+        before)))
+
+(deftest a-marked-name-is-read-with-its-mark
+  (let [name-at (fn [language-id lines line column]
+                  (when-let [{:keys [name start end text]} (inspection/name-at (highlight/tokenize-lines language-id lines)
+                                                                               [line column] language-id)]
+                    [name start end text]))]
+    (is (= [".cell" 12 16 "cell"] (name-at :html ["<p class=\"a cell\">carve</p>"] 0 13)) "one class of several")
+    (is (nil? (name-at :html ["<p class=\"a cell\">carve</p>"] 0 20)) "a page's words name nothing")
+    (is (= ["carve" 0 5 "carve"] (name-at :html ["<script>" "carve();" "</script>"] 1 2)) "but its scripts' do")
+    (is (= ["tokens.$ink" 16 20 "$ink"] (name-at :css [".a{color:tokens.$ink}"] 0 17)) "with its namespace")
+    (is (= ["SEED" 8 12 "SEED"] (name-at :shell ["echo \"${SEED}\""] 0 8)))))
 
 (deftest pointing-finds-the-character-under-the-pointer
   (testing "a screen column lands on the character drawn across it, tabs reaching their stops"

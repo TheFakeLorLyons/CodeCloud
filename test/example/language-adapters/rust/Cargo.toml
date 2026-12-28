@@ -1,0 +1,11 @@
+# A library with two programs. Code calls the package by the name [lib]
+# gives it, so `use backrooms::Level` and not `backrooms_noclip`.
+[package]
+name = "backrooms-noclip"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.66"
+publish = false
+
+[lib]
+name = "backrooms"

@@ -1,6 +1,5 @@
 (ns codecloud.vscode.repl-host-test
-  "Checks a REPL tab's host side against stand-in nREPL servers answering
-  as Clojure's nREPL and nbb's do."
+  "A REPL tab against stand-ins for Clojure's nREPL and nbb's."
   (:require ["fs" :as fs]
             ["os" :as os]
             ["path" :as path]
@@ -13,9 +12,7 @@
 ;; Stand-in servers
 
 (defn- clojure-server
-  "Answers as Clojure's nREPL does, each value of `values`, a map from
-  code to what it prints, coming from the namespace the request asks for,
-  and code outside the map answering nil."
+  "`values` is {code printed}. Other code gives nil."
   [values]
   (fn [{:keys [op code] namespace-name :ns} reply! _socket]
     (case op
@@ -28,8 +25,7 @@
       (reply! {:status ["done"]}))))
 
 (defn- nbb-server
-  "Answers as nbb does, running code in the namespace the last ns form
-  named, whatever a request asks for, while in-ns moves nowhere."
+  "Runs code in the namespace of the last ns form, whatever a request asks for."
   []
   (let [current (atom "user")]
     (fn [{:keys [op code]} reply! _socket]
@@ -44,23 +40,17 @@
 ;; A REPL tab
 
 (defn- tab
-  "A REPL tab's context, its replies to the view gathered in `posted`, its
-  files read from `texts`, a map from path to text."
+  "`posted` collects its replies. `texts` is {path text}."
   [posted texts]
   {:repl (repl-host/create)
    :root-directory "/work"
    :post! #(swap! posted conj (dissoc % :protocol/version :type))
    :read-text #(js/Promise.resolve (get texts %))})
 
-(defn- ended
-  "Resolves once the view has the end of request `id`."
-  [posted id]
+(defn- ended [posted id]
   (once #(some (fn [{reply-id :id :keys [status]}] (and (= id reply-id) (some #{"done"} status))) @posted)))
 
-(defn- connected
-  "Resolves once `context`, posting to `posted`, connects to the
-  stand-in at `port`."
-  [context posted port]
+(defn- connected [context posted port]
   (repl-host/connect! context {:host "127.0.0.1" :port port})
   (once #(some (fn [{:keys [status]}] (= :connected status)) @posted)))
 
@@ -71,8 +61,7 @@
   (filterv #(= op (:op %)) @requests))
 
 (defn- checked
-  "Runs `steps`, a function of the stand-in started with `answer!`, then
-  closes `context`'s connection, stops the stand-in, and ends the test."
+  "Runs `steps` with a stand-in, then cleans up and ends the test."
   [done context answer! steps]
   (let [server-holder (atom nil)]
     (-> (stand-ins/nrepl-server! answer!)

@@ -1,6 +1,5 @@
 (ns codecloud.io.textmate
-  "TextMate grammars run through vscode-textmate and vscode-oniguruma, as VS
-  Code runs them."
+  "Runs TextMate grammars as VS Code does."
   (:require ["fs" :as fs]
             ["vscode-oniguruma" :as oniguruma]
             ["vscode-textmate" :as textmate]
@@ -10,10 +9,7 @@
 
 (defonce ^:private regex-library (atom nil))
 
-(defn- regex-library!
-  "Oniguruma's regular expressions for the grammars, from the WebAssembly
-  at `wasm-path`, which loads once a process."
-  [wasm-path]
+(defn- regex-library! [wasm-path]
   (or @regex-library
       (reset! regex-library
               (-> (.readFile (.-promises fs) wasm-path)
@@ -23,9 +19,8 @@
                                     :createOnigString (fn [text] (oniguruma/createOnigString text))}))))))
 
 (defn registry
-  "A registry loading the grammar `grammar-of` finds for a scope name, as
-  {:path}, with the scope names `injections-of` gives as injecting into
-  it."
+  "`grammar-of` gives a scope's {:path}, `injections-of` the scopes
+  injecting into it."
   [wasm-path grammar-of injections-of]
   (textmate/Registry.
    #js {:onigLib (regex-library! wasm-path)
@@ -36,10 +31,7 @@
                          (task/resolved nil)))
         :getInjections (fn [scope-name] (clj->js (injections-of scope-name)))}))
 
-(defn- line-marks
-  "The marks of one line's tokens, each [line column length kind], plain
-  text left out and neighbors of one kind joined."
-  [line-number ^js tokens kind-of]
+(defn- line-marks [line-number ^js tokens kind-of]
   (reduce (fn [marks ^js token]
             (let [kind (kind-of (.-scopes token))
                   column (.-startIndex token)
@@ -54,9 +46,8 @@
           tokens))
 
 (defn tokens
-  "Resolves to the tokens of `text` under the grammar for `scope-name`, each
-  [line column length kind], and rejects when that grammar fails to load.
-  Lines longer than VS Code colors stay plain."
+  "Promise of [line column length kind] tokens. Lines longer than VS Code
+  colors stay plain."
   [^js grammar-registry scope-name text kind-of]
   (task/then (.loadGrammar grammar-registry scope-name)
              (fn [^js grammar]

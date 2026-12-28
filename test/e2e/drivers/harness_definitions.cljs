@@ -10,7 +10,7 @@
 (def harvest-path "src/orchard/harvest.clj")
 
 (defn- inspecting [page]
-  (p/let [_ (harness/fly-to! page "orchard.harvest" "harvest")
+  (p/let [_ (harness/lift-page! page "orchard.harvest" "harvest")
           [x y] (harness/point-of page "orchard.harvest" harvest-path 4 10)
           _ (.move (.-mouse page) x y)
           _ (.down (.-keyboard page) "Control")
@@ -46,17 +46,21 @@
     (check! "the jump leaves a step back under the cloud's name" trail)
     (check! "Alt+Left flies back to where the jump began" (and harvest (harness/near-center? harvest)) harvest)))
 
-(defn- polyglot [chromium]
-  (p/let [page (harness/open! chromium {:data "polyglot" :sky "night" :arrive "native/cpp/main.cpp:9"})
-          _ (wait/until #(p/let [found (harness/screen-of page "native/cpp/main.cpp")] (some? found)) 10000)
-          _ (wait/pause 2500)
-          _ (harness/still! page)
-          point (wait/until #(harness/point-of page "native/cpp/main.cpp" "native/cpp/main.cpp" 8 30) 10000)
+(defn- jump-from!
+  "Zero-based. Resolves to the path the trail says it led to."
+  [page path line column]
+  (p/let [_ (harness/lift-page! page path path)
+          point (harness/point-of page path path line column)
           _ (harness/click-holding! page point ["Control"])
-          board (wait/until #(p/let [found (harness/screen-of page "native/cpp/Board.cpp")]
-                               (when (and found (< (js/Math.abs (- (first found) 640)) 640) (> (nth found 3) 60)) found))
-                            15000)
+          jumps (harness/state-becomes! page [:jump-trail :jumps] seq)
+          _ (harness/still! page)]
+    (get-in (last jumps) [:to :path])))
+
+(defn- polyglot [chromium]
+  (p/let [page (harness/open! chromium {:data "polyglot" :sky "night"})
           _ (harness/still! page)
+          source (jump-from! page "native/cpp/main.cpp" 8 30)
+          board (harness/screen-of page "native/cpp/Board.cpp")
           _ (harness/dispatch! page [:set-header-mode :hidden])
           folded (harness/state-becomes! page [:header-mode] #(= :hidden %))
           header-gone (wait/until #(p/let [found (harness/state-at page [:visible-ids])]
@@ -66,10 +70,25 @@
           header-back (wait/until #(p/let [found (harness/state-at page [:visible-ids])]
                                      (some (fn [id] (string/ends-with? id "Board.hpp")) found))
                                   5000)]
-    (check! "in C++, Ctrl+click on a call flies to the source defining it" (some? board) board)
+    (check! "in C++, Ctrl+click on a call flies to the source defining it"
+            (and (= "native/cpp/Board.cpp" source) board (harness/near-center? board))
+            [source board])
     (check! "the hidden header mode folds a header into its source" (and (= :hidden folded) header-gone))
     (check! "beside brings the header back as a page of its own" (some? header-back))
     (check! "the polyglot page threw no errors" (empty? (harness/errors page)) (harness/errors page))))
+
+(defn- jumping-in
+  "Zero-based."
+  [chromium description {:keys [path line column expected]}]
+  (p/let [page (harness/open! chromium {:data "polyglot" :sky "night"})
+          _ (harness/still! page)
+          defining (jump-from! page path line column)
+          place (harness/screen-of page expected)]
+    (check! description
+            (and (= expected defining) place (harness/near-center? place))
+            [defining place])
+    (check! (str "the page of " path " threw no errors") (empty? (harness/errors page)) (harness/errors page))
+    (harness/close! page)))
 
 (check/run!
  (fn []
@@ -80,4 +99,13 @@
            (jumping page)
            (check! "the page threw no errors" (empty? (harness/errors page)) (harness/errors page))
            (harness/close! page)
+           ;; %||% is a name without a letter.
+           (jumping-in chromium "in R, Ctrl+click on an operator flies to the file of the package defining it"
+                       {:path "stats/R/report.R" :line 4 :column 26 :expected "stats/R/bands.R"})
+           ;; The library passes Packet on from the module that defines it.
+           (jumping-in chromium "in Rust, Ctrl+click on a method flies past the library to the file defining its type"
+                       {:path "codec/src/main.rs" :line 12 :column 36 :expected "codec/src/packet/mod.rs"})
+           ;; Recorder inherits line from a class it needs no import for.
+           (jumping-in chromium "in Java, Ctrl+click on an inherited method flies to the class defining it"
+                       {:path "recorder/src/eeg/recorder/Recorder.java" :line 13 :column 9 :expected "recorder/src/eeg/recorder/Sink.java"})
            (polyglot chromium)))))

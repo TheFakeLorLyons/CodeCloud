@@ -1,7 +1,7 @@
 (ns codecloud.vscode.previews
-  "Markdown and notebook pages rendered by VS Code, with the scripts and
-  styles extensions contribute to Markdown previews. A strict content policy
-  runs only those scripts, never one the file holds."
+  "Markdown and notebooks as pages, rendered by VS Code with its
+  extensions' scripts and styles. The content policy never runs a script
+  the file holds."
   (:require [clojure.string :as string]
             [codecloud.io.task :as task]
             [codecloud.vscode.api :as api]
@@ -22,22 +22,18 @@
 (defonce ^:private read-texts (atom {}))
 
 (defn- file-text
-  "The text of a file extensions or CodeCloud ship, read once a session."
+  "Read once a session."
   [file-path]
   (or (get @read-texts file-path)
       (let [text (try (fs/readFileSync file-path "utf8") (catch :default _error ""))]
         (swap! read-texts assoc file-path text)
         text)))
 
-(defn- contributed
-  "The text of each file extensions contribute under `point`, such as
-  markdown.previewScripts."
-  [point]
+(defn- contributed [point]
   (map file-text (vscode-extensions/contributed-paths point)))
 
 (def ^:private update-script
-  "Takes new content from the window holding the page and tells
-  extensions' scripts, as VS Code's preview does."
+  "Takes new content and tells the extensions' scripts, as VS Code's preview does."
   "window.addEventListener('message', event => {
      const update = event.data;
      if (event.source !== window.parent || !update || update.type !== 'codecloud-preview') return;
@@ -51,9 +47,7 @@
   (if (= :light theme-kind) "is-light" "is-dark"))
 
 (defn page
-  "The page showing `body-html`, VS Code's rendering, with CodeCloud's
-  base styles from `extension-uri`, the look `body-class` names, and
-  extensions' Markdown preview scripts and styles."
+  "`body-class` names the look."
   [body-html {:keys [extension-uri body-class]}]
   (let [nonce (webview/fresh-nonce)
         policy (str "default-src 'none'; script-src 'nonce-" nonce "'; style-src 'unsafe-inline';"
@@ -72,14 +66,13 @@
 ;; Notebooks
 
 (def ^:private output-preference
-  "Output kinds from richest to plainest; an output shows the first it holds."
+  "Richest first."
   ["text/html" "image/svg+xml" "image/png" "image/jpeg" "image/gif" "text/markdown"
    "application/vnd.code.notebook.error" "application/vnd.code.notebook.stderr"
    "application/vnd.code.notebook.stdout" "text/plain" "application/json"])
 
 (defn- output-html
-  "Resolves to a cell's output, a map from each kind it holds to its
-  bytes, as HTML in the richest kind it holds."
+  "`output` is {mime-type bytes}."
   [output]
   (let [kind (some #(when (contains? output %) %) output-preference)
         data (get output kind)
@@ -108,9 +101,7 @@
                       "</section>")))))
 
 (defn notebook-html
-  "Resolves to the notebook at `file-path` as HTML: Markdown cells as the
-  preview renders them, code cells as code, and each output in its richest
-  kind. Output renderers from extensions stay inside VS Code."
+  "Resolves to HTML. Output renderers from extensions only run inside VS Code."
   [file-path]
   (-> (documents/notebook-cells file-path)
       (task/then #(task/all (map cell-html %)))

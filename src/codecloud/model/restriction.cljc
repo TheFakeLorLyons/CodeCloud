@@ -1,13 +1,9 @@
 (ns codecloud.model.restriction
-  "A snapshot narrowed to the pages shown, measured among themselves. The
-  view runs this whenever the shown pages change, so it stays free of the
-  analysis code."
+  "A snapshot narrowed to the pages shown. Runs in the view at every
+  change, so it loads no analysis code."
   (:require [codecloud.model.importance :as importance]))
 
-(defn totals
-  "Counts of a snapshot's pages by kind and language, files, lines,
-  definitions, parse errors, cycles, and edges."
-  [namespaces cycles edges]
+(defn totals [namespaces cycles edges]
   (let [nodes (vals namespaces)
         files (mapcat :files nodes)
         kind-count (fn [kind] (count (filter #(= kind (:kind %)) nodes)))]
@@ -17,24 +13,18 @@
      :languages (into (sorted-map) (frequencies (map :language nodes)))
      :files (count files)
      :lines (reduce + 0 (map #(get-in % [:metrics :lines] 0) nodes))
-     :definitions (reduce + 0 (map (comp count :definitions) nodes))
+     :definitions (reduce + 0 (map #(get-in % [:metrics :definitions] 0) nodes))
      :parse-errors (count (filter :parse-error files))
      :cycles (count (filter #(= :error (:severity %)) cycles))
      :cycle-warnings (count (filter #(= :warning (:severity %)) cycles))
      :edges (count edges)}))
 
-(defn inbound-references
-  "Uses of page `id` through the `incoming` edges from other pages, each
-  use of one of its names counting, plus one for each page that loads it."
-  [id incoming]
+(defn inbound-references [id incoming]
   (let [from-elsewhere (remove #(= id (:from %)) incoming)]
     (+ (reduce + 0 (map :reference-count from-elsewhere))
        (count (remove #(= :implicit (:kind %)) from-elsewhere)))))
 
-(defn- restricted-node
-  "`node` among the shown pages, its requires, uses, and measurements
-  counted among them, with how many neighbors are hidden."
-  [{:keys [id] :as node} {:keys [incoming outgoing members shown?]}]
+(defn- restricted-node [{:keys [id] :as node} {:keys [incoming outgoing members shown?]}]
   (let [shown-requires (vec (sort (distinct (map :to outgoing))))
         shown-required-by (vec (sort (distinct (keep #(when (not= id (:from %)) (:from %)) incoming))))
         member-ids (into #{} (map :id) members)
@@ -54,9 +44,7 @@
                                (mapv #(assoc % :inbound-count (get uses (:name %) 0)) definitions))))))
 
 (defn- folded-edge
-  "One edge for `edges`, which join the same two pages once folded, taken
-  from the first that loads its target, or else the first, and carrying
-  the uses, references, and marks of all of them."
+  "One edge for `edges` that join the same two pages once folded."
   [[first-edge :as edges]]
   (if (next edges)
     (cond-> (assoc (or (first (remove #(= :implicit (:kind %)) edges)) first-edge)
@@ -68,11 +56,7 @@
       (some :cycle-warning? edges) (assoc :cycle-warning? true))
     first-edge))
 
-(defn- shown-edges
-  "The edges between shown pages, each end in `stand-ins` moved to the
-  page standing in for it. Edges that come to join the same two pages
-  merge, and edges folded onto one page drop."
-  [edges shown? stand-ins]
+(defn- shown-edges [edges shown? stand-ins]
   (if (empty? stand-ins)
     (filterv (fn [{:keys [from to]}] (and (shown? from) (shown? to))) edges)
     (->> edges
@@ -86,36 +70,34 @@
          (mapv (comp folded-edge val)))))
 
 (defn restrict
-  "The snapshot as if only `visible-ids` existed, each page counting its
-  hidden neighbors. Hidden pages `stand-ins` names fold into shown ones;
-  cycles stay the whole codebase's."
-  ([snapshot visible-ids] (restrict snapshot visible-ids {}))
-  ([snapshot visible-ids stand-ins]
-   (if (and (empty? stand-ins) (every? #(contains? visible-ids %) (keys (:namespaces snapshot))))
-     snapshot
-     (let [shown? #(contains? visible-ids %)
-           placed #(get stand-ins % %)
-           edges (shown-edges (:edges snapshot) shown? stand-ins)
-           incoming (group-by :to edges)
-           outgoing (group-by :from edges)
-           members-of (group-by placed (keys (:namespaces snapshot)))
-           restricted (into {}
-                            (keep (fn [[id node]]
-                                    (when (shown? id)
-                                      [id (restricted-node node {:incoming (get incoming id)
-                                                                 :outgoing (get outgoing id)
-                                                                 :members (map #(get-in snapshot [:namespaces %])
-                                                                               (get members-of id))
-                                                                 :shown? (comp shown? placed)})])))
-                            (:namespaces snapshot))
-           importance-of (importance/scores (into {} (map (fn [[id node]] [id (:metrics node)])) restricted)
-                                            (or (:weights snapshot) importance/default-weights))
-           namespaces (into {}
-                            (map (fn [[id node]] [id (assoc node :importance (get importance-of id 0))]))
-                            restricted)
-           cycles (filterv #(some (comp shown? placed) (:members %)) (:cycles snapshot))]
-       (assoc snapshot
-              :namespaces namespaces
-              :edges edges
-              :cycles cycles
-              :totals (totals namespaces cycles edges))))))
+  "The snapshot as if only `visible-ids` existed. `stand-ins` maps hidden
+  pages to the shown ones they fold into. Cycles stay the whole codebase's."
+  [snapshot visible-ids stand-ins]
+  (if (and (empty? stand-ins) (every? #(contains? visible-ids %) (keys (:namespaces snapshot))))
+    snapshot
+    (let [shown? #(contains? visible-ids %)
+          placed #(get stand-ins % %)
+          edges (shown-edges (:edges snapshot) shown? stand-ins)
+          incoming (group-by :to edges)
+          outgoing (group-by :from edges)
+          members-of (group-by placed (keys (:namespaces snapshot)))
+          restricted (into {}
+                           (keep (fn [[id node]]
+                                   (when (shown? id)
+                                     [id (restricted-node node {:incoming (get incoming id)
+                                                                :outgoing (get outgoing id)
+                                                                :members (map #(get-in snapshot [:namespaces %])
+                                                                              (get members-of id))
+                                                                :shown? (comp shown? placed)})])))
+                           (:namespaces snapshot))
+          importance-of (importance/scores (update-vals restricted :metrics)
+                                           (or (:weights snapshot) importance/default-weights))
+          namespaces (into {}
+                           (map (fn [[id node]] [id (assoc node :importance (get importance-of id 0))]))
+                           restricted)
+          cycles (filterv #(some (comp shown? placed) (:members %)) (:cycles snapshot))]
+      (assoc snapshot
+             :namespaces namespaces
+             :edges edges
+             :cycles cycles
+             :totals (totals namespaces cycles edges)))))

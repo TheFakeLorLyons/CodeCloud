@@ -1,5 +1,5 @@
 (ns codecloud.vscode.settings
-  "CodeCloud's settings in VS Code, read with their defaults and limits."
+  "CodeCloud's settings, with their defaults and limits."
   (:require [clojure.string :as string]
             [codecloud.agents.tools :as tools]
             [codecloud.collections :as collections]
@@ -10,23 +10,20 @@
 (def ^:private section "codecloud")
 
 (defn zoom-out-threshold
-  "How far, in percent, the editor zooms out before the cloud opens."
+  "In percent."
   []
   (collections/clamp 100 200 (configuration/setting section "zoomOutThreshold" 150)))
 
 (defn standard-zoom-keys?
-  "True when the usual zoom keys zoom source files toward the cloud."
+  "Whether the usual zoom keys zoom toward the cloud."
   []
   (true? (configuration/setting section "useStandardZoomKeys" true)))
 
-(defn spaces
-  "The spaces the person describes for the cloud to float in."
-  []
+(defn spaces []
   (environments/spaces-from-setting (configuration/data-setting section "spaces")))
 
 (defn sky-mode
-  "The environment chosen for the cloud, a built-in environment's keyword
-  or a described space's name."
+  "A built-in environment's keyword, or a described space's name."
   [described-spaces]
   (environments/chosen-id (configuration/setting section "sky" (name environments/default-id)) described-spaces))
 
@@ -34,20 +31,17 @@
   (configuration/update-setting! section "sky" (name chosen-mode)))
 
 (defn simple-color
-  "The color chosen for Simple as #rrggbb, or nil for the editor theme's."
+  "As #rrggbb, or nil for the editor theme's."
   []
   (environments/chosen-color (configuration/setting section "simpleColor" "")))
 
 (defn save-simple-color!
-  "Keeps `color-hex` as Simple's color, or with nil takes the setting
-  away, so Simple follows the editor theme again."
+  "nil takes the setting away."
   [color-hex]
   (configuration/update-setting! section "simpleColor" (or color-hex js/undefined)))
 
 (defn toolbar-colors
-  "How the toolbar's icons are colored, :colored with a color each, :plain
-  in the text color, or a map of icon names to colors as #rrggbb over the
-  colored ones."
+  ":colored, :plain, or a map of icon names to #rrggbb."
   []
   (let [chosen (configuration/data-setting section "toolbarColors")]
     (cond
@@ -59,47 +53,35 @@
                           chosen)
       :else :colored)))
 
-(defn page-commands
-  "The commands the codecloud.pageCommands setting adds to every page's
-  right-click menu."
-  []
+(defn page-commands []
   (let [entries (configuration/data-setting section "pageCommands")]
     (into [] (keep page-commands/from-setting) (when (sequential? entries) entries))))
 
 (defn save-toolbar-colors!
-  "Draws the toolbar's icons plain, for :plain, or in their colors,
-  taking the setting away so it falls back to them."
+  "Takes the setting away unless :plain."
   [chosen-colors]
   (configuration/update-setting! section "toolbarColors" (if (= :plain chosen-colors) "plain" js/undefined)))
 
-(defn editor-colors?
-  "True when code on pages takes the editor theme's colors."
-  []
+(defn editor-colors? []
   (true? (configuration/setting section "editorColors" false)))
 
 (defn save-editor-colors! [on?]
   (configuration/update-setting! section "editorColors" (boolean on?)))
 
-(defn definition-preview?
-  "True unless the viewer turned off the preview of a definition while
-  Ctrl or Cmd is held over its name."
-  []
+(defn definition-preview? []
   (not (false? (configuration/setting section "definitionPreview" true))))
 
 (defn save-definition-preview! [on?]
   (configuration/update-setting! section "definitionPreview" (boolean on?)))
 
-(defn history-limit
-  "Most commits the timeline offers."
-  []
+(defn history-limit []
   (collections/clamp 0 400 (configuration/setting section "historyLimit" 60)))
 
 (defn agents-enabled? []
   (true? (configuration/setting section "agents.enabled" true)))
 
 (defn agents-address
-  "The address the agent hub listens on; 127.0.0.1 keeps it to this
-  computer."
+  "127.0.0.1 keeps the hub to this computer."
   []
   (let [address (configuration/setting section "agents.address" "127.0.0.1")]
     (if (and (string? address) (not (string/blank? address)))
@@ -115,8 +97,7 @@
     (configuration/update-setting! section "agents.reporting" (name level))))
 
 (defn agents-wavescope-bands
-  "How much of wavescope's view around a line agents get, :fine unless
-  codecloud.agents.wavescopeBands asks for :all."
+  ":fine or :all."
   []
   (let [chosen (keyword (configuration/setting section "agents.wavescopeBands" "fine"))]
     (if (some #{chosen} tools/wavescope-bands) chosen :fine)))
@@ -128,25 +109,20 @@
 (defn assistant-cache-lifetime []
   (if (= "1h" (configuration/setting section "assistant.cacheLifetime" "5m")) "1h" "5m"))
 
-(defn agents-claude-command
-  "The command that runs Claude Code, claude unless the setting names
-  another."
-  []
+(defn agents-claude-command []
   (let [command (configuration/setting section "agents.claudeCommand" "claude")]
     (if (and (string? command) (not (string/blank? command))) (string/trim command) "claude")))
 
 (defn shell-full-screen-commands
-  "Programs that draw over the whole screen, which a shell tab reading
-  lines runs in VS Code's terminal, as the setting lists them."
+  "Programs that draw over the whole screen, which need a real terminal."
   []
   (let [listed (configuration/setting section "shell.fullScreenCommands" nil)]
     (if (array? listed)
-      (vec (filter string? (array-seq listed)))
+      (filterv string? (array-seq listed))
       [])))
 
 (defn agents-port
-  "The port the setting asks the agent hub to take, or 0 for the
-  workspace's own."
+  "0 for the workspace's own."
   []
   (let [port (configuration/setting section "agents.port" 0)]
     (if (and (integer? port) (<= 0 port 65535)) port 0)))

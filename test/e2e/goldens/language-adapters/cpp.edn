@@ -2,6 +2,7 @@
  {:language :markdown,
   :files ["README.md"],
   :parse-error? false,
+  :doc nil,
   :definitions [],
   :requires [],
   :external []},
@@ -9,6 +10,8 @@
  {:language :cpp,
   :files ["include/backrooms/escape.hpp"],
   :parse-error? false,
+  :doc
+  "Escape: walking a level to its exit before the hum or the smiler catches",
   :definitions
   [["Walk" :type 1]
    ["Wait" :type 1]
@@ -24,6 +27,8 @@
  {:language :cpp,
   :files ["include/backrooms/generator.hpp"],
   :parse-error? false,
+  :doc
+  "A coroutine that yields values one at a time, the way the escape hands",
   :definitions
   [["Generator" :type 2]
    ["Generator::Handle" :type 0]
@@ -60,6 +65,8 @@
  {:language :cpp,
   :files ["include/backrooms/level.hpp"],
   :parse-error? false,
+  :doc
+  "A level of the Backrooms: its theme, its exit, the almond water lying",
   :definitions
   [["Theme" :type 1]
    ["themes" :value 1]
@@ -85,6 +92,8 @@
  {:language :cpp,
   :files ["include/backrooms/maze.hpp"],
   :parse-error? false,
+  :doc
+  "Level 0's corridors: a grid of cells carved into a maze by a walk that",
   :definitions
   [["Cell" :type 10]
    ["Side" :type 1]
@@ -111,6 +120,7 @@
  {:language :cpp,
   :files ["include/backrooms/notes.hpp"],
   :parse-error? false,
+  :doc "Field notes left by earlier wanderers, shown under --help.",
   :definitions [],
   :requires [],
   :external ["string_view"]},
@@ -118,6 +128,7 @@
  {:language :cpp,
   :files ["include/backrooms/options.hpp"],
   :parse-error? false,
+  :doc "What the backrooms command takes on its command line.",
   :definitions [["Options" :type 4] ["UsageError" :type 3]],
   :requires [],
   :external
@@ -126,6 +137,8 @@
  {:language :cpp,
   :files ["include/backrooms/random.hpp"],
   :parse-error? false,
+  :doc
+  "Xorshift32, the generator every noclip shares, so one seed draws the same",
   :definitions
   [["Random" :type 2]
    ["Xorshift32" :type 1]
@@ -139,6 +152,7 @@
  {:language :cpp,
   :files ["main.cpp"],
   :parse-error? false,
+  :doc "The backrooms command. Prints a level:",
   :definitions
   [["print" :function 0]
    ["level_for" :function 0]
@@ -165,6 +179,7 @@
  {:language :cpp,
   :files ["src/backrooms-maze.cppm"],
   :parse-error? false,
+  :doc nil,
   :definitions [],
   :requires
   ["include/backrooms/maze.hpp" "include/backrooms/random.hpp"],
@@ -173,6 +188,7 @@
  {:language :cpp,
   :files ["src/backrooms-play.cppm"],
   :parse-error? false,
+  :doc nil,
   :definitions [],
   :requires
   ["include/backrooms/escape.hpp"
@@ -189,6 +205,8 @@
  {:language :cpp,
   :files ["src/backrooms.cppm"],
   :parse-error? false,
+  :doc
+  "The library as a C++20 module, built when BACKROOMS_USE_MODULES is on, so",
   :definitions [],
   :requires ["src/backrooms-maze.cppm" "src/backrooms-play.cppm"],
   :external []},
@@ -196,6 +214,7 @@
  {:language :cpp,
   :files ["src/escape.cpp"],
   :parse-error? false,
+  :doc nil,
   :definitions
   [["water_restores" :value 0]
    ["Overloaded" :type 0]
@@ -212,6 +231,7 @@
  {:language :cpp,
   :files ["src/level.cpp"],
   :parse-error? false,
+  :doc nil,
   :definitions
   [["theme_numbered" :function 0]
    ["symbol" :function 0]
@@ -227,6 +247,7 @@
  {:language :cpp,
   :files ["src/maze.cpp"],
   :parse-error? false,
+  :doc nil,
   :definitions
   [["bit" :function 0]
    ["Maze::Maze" :function 0]
@@ -241,6 +262,7 @@
  {:language :cpp,
   :files ["src/notes.cpp"],
   :parse-error? false,
+  :doc nil,
   :definitions [["epilog" :function 2]],
   :requires ["include/backrooms/notes.hpp"],
   :external []},
@@ -248,6 +270,7 @@
  {:language :cpp,
   :files ["src/options.cpp"],
   :parse-error? false,
+  :doc nil,
   :definitions
   [["assign" :function 0]
    ["Field" :type 0]

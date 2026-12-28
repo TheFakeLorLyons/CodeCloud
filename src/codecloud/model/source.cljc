@@ -1,11 +1,10 @@
 (ns codecloud.model.source
-  "Text and path helpers shared by the parsers, the host, and the view.
-  Paths use forward slashes."
+  "Text and path helpers. Paths use forward slashes."
   (:require [clojure.string :as string]))
 
 (defn normalize-text
-  "`text` without a leading byte order mark and with every line ending as
-  LF, so line and column numbers agree with the editor's."
+  "Drops the byte order mark and makes every line ending LF, so positions
+  match the editor's."
   [text]
   (let [without-mark (if (string/starts-with? text "\uFEFF") (subs text 1) text)]
     (-> without-mark
@@ -13,32 +12,32 @@
         (string/replace "\r" "\n"))))
 
 (defn split-lines
-  "Lines of normalized text, counted as editors count them, where a final
-  newline ends the last line and starts no empty one."
+  "A final newline starts no empty line, as editors count."
   [normalized-text]
   (if (= "" normalized-text)
     []
     (let [lines (string/split normalized-text #"\n" -1)]
       (if (= "" (peek lines)) (pop lines) lines))))
 
-(defn line-count [normalized-text]
-  (count (split-lines normalized-text)))
+(defn character-at
+  "nil outside the text."
+  [text index]
+  (when (< -1 index (count text))
+    (subs text index (inc index))))
+
+(defn character-code [text index]
+  #?(:clj (int (.charAt ^String text (int index)))
+     :cljs (.charCodeAt text index)))
 
 ;; Lines as a page shows them
 
-(def tab-size
-  "Columns between tab stops in code, the editor's usual width."
-  4)
+(def tab-size 4)
 
 (def wrap-width
-  "Columns of code a page's row holds. A longer line wraps onto the rows
-  below it, so no text hides."
+  "Columns of code in a page's row. Longer lines wrap."
   100)
 
-(defn expand-tabs
-  "`text` starting at column `start` with each tab turned into the spaces
-  that reach its stop, so text draws where columns count it."
-  [text start]
+(defn expand-tabs [text start]
   (if (string/includes? text "\t")
     (loop [index 0
            column start
@@ -53,11 +52,9 @@
     text))
 
 (defn wrapping
-  "How the line `shown`, its tabs expanded, wraps at `width` columns, or
-  nil when it fits: {:breaks :indent}, the column where each row after the
-  first starts and the spaces those rows begin with, the line's own
-  indent up to half the width. A row ends after the last space that lets
-  it fit, or at the width when one word fills it."
+  "{:breaks :indent} of a line with its tabs expanded, or nil when it fits.
+  :breaks are the columns where further rows start. Rows end after a space
+  where one fits."
   [shown width]
   (when (> (count shown) width)
     (let [length (count shown)
@@ -80,10 +77,8 @@
             (recur row-end (- width indent) (conj breaks row-end))))))))
 
 (defn line-measures
-  "{:line-count :longest-line :wrapped-lines} of a file's `lines`: the
-  longest line in columns, tabs reaching their stops, and for each line
-  wider than wrap-width, by its one-based number, how it wraps. A file whose
-  lines all fit has no :wrapped-lines."
+  "{:line-count :longest-line :wrapped-lines}, in columns. :wrapped-lines
+  maps one-based line numbers to their `wrapping`."
   [lines]
   (let [shown-lines (map #(expand-tabs % 0) lines)
         wrapped (into {}
@@ -95,6 +90,9 @@
              :longest-line (reduce max 0 (map count shown-lines))}
       (seq wrapped) (assoc :wrapped-lines wrapped))))
 
+(defn forward-slashes [path]
+  (string/replace path "\\" "/"))
+
 (defn directory-of [path]
   (let [slash-index (string/last-index-of path "/")]
     (if (and slash-index (pos? slash-index)) (subs path 0 slash-index) "")))
@@ -102,10 +100,33 @@
 (defn file-name [path]
   (subs path (inc (or (string/last-index-of path "/") -1))))
 
-(defn file-extension
-  "Lower-case extension of a path, without its dot, or nil."
-  [path]
+(defn file-extension [path]
   (let [name-part (file-name path)
         dot-index (string/last-index-of name-part ".")]
     (when (and dot-index (pos? dot-index))
       (string/lower-case (subs name-part (inc dot-index))))))
+
+(defn joined
+  "nil when it climbs above the root."
+  [directory relative]
+  (loop [remaining (concat (when-not (string/blank? directory) (string/split directory #"/"))
+                           (string/split relative #"/"))
+         result []]
+    (if-let [part (first remaining)]
+      (case part
+        ("" ".") (recur (rest remaining) result)
+        ".." (when (seq result) (recur (rest remaining) (pop result)))
+        (recur (rest remaining) (conj result part)))
+      (string/join "/" result))))
+
+(defn ancestor-directories
+  "Nearest first, \"\" last."
+  [path]
+  (loop [directory (directory-of path)
+         found []]
+    (if (string/blank? directory)
+      (conj found "")
+      (recur (directory-of directory) (conj found directory)))))
+
+(defn first-present [paths candidates]
+  (some #(when (and % (contains? paths %)) %) candidates))

@@ -1,11 +1,7 @@
 (ns codecloud.model.cycles
-  "Load cycles, by Tarjan's algorithm. Only edges that load their target
-  count.")
+  "Load cycles, by Tarjan's algorithm. Only edges that load their target count.")
 
-(defn- open-node
-  "Gives `node` the next depth-first index, pushes it on the component
-  stack, and starts a frame that will walk its successors."
-  [state node successors-of]
+(defn- open-node [state node successors-of]
   (let [node-index (:next-index state)]
     (-> state
         (assoc-in [:index-of node] node-index)
@@ -18,9 +14,7 @@
 (defn- lower-lowlink [state node candidate]
   (update-in state [:lowlink-of node] min candidate))
 
-(defn- close-component
-  "Pops the component whose root is `root` off the component stack."
-  [state root]
+(defn- close-component [state root]
   (loop [component-stack (:component-stack state)
          on-stack (:on-stack state)
          members []]
@@ -35,8 +29,7 @@
         (recur remaining-stack remaining-on-stack collected)))))
 
 (defn- visit-from
-  "Depth-first search from one unvisited root, driven by an explicit frame
-  stack so a long dependency chain cannot overflow the call stack."
+  "Keeps its own stack, so a long dependency chain can't overflow the call stack."
   [state root successors-of]
   (loop [state (open-node state root successors-of)]
     (if-let [[node remaining-successors] (peek (:frames state))]
@@ -77,10 +70,7 @@
             :components []}
            node-ids)))
 
-(defn- shortest-loop
-  "A shortest path from `start` through `members` back to `start`, found
-  breadth-first."
-  [start members successors-of]
+(defn- shortest-loop [start members successors-of]
   (loop [frontier [[start]]
          visited #{start}]
     (when (seq frontier)
@@ -104,8 +94,7 @@
           (recur next-frontier next-visited))))))
 
 (defn- cycles-within
-  "Cycles formed by `edges`, all assumed to load their targets on one
-  platform, as [{:members :path}] sorted by first member."
+  "[{:members :path}], sorted by first member."
   [node-ids edges]
   (let [successors (reduce (fn [by-id {:keys [from to]}]
                              (update by-id from (fnil conj (sorted-set)) to))
@@ -123,8 +112,8 @@
                  :path (shortest-loop (first members) (set members) successors-of)})))))
 
 (defn find-cycles
-  "{:cycles [{:id :members :path :platforms}] :cycle-id-of {id cycle-id}},
-  per platform, :path being a shortest loop of requires."
+  "{:cycles [{:id :members :path :platforms}] :cycle-id-of {id cycle-id}}.
+  :path is a shortest loop."
   [node-ids edges]
   (let [platforms (into (sorted-set) (mapcat :load-platforms) edges)
         found (for [platform platforms
@@ -148,10 +137,7 @@
                           {}
                           cycles)}))
 
-(defn cyclic-edge-predicate
-  "Predicate true for an edge inside one of `cycles`, joining two members
-  on a platform where that cycle exists."
-  [cycles]
+(defn cyclic-edge-predicate [cycles]
   (let [indexed (mapv (fn [{:keys [members platforms]}] [(set members) platforms]) cycles)]
     (fn [{:keys [from to load-platforms]}]
       (boolean

@@ -1,8 +1,8 @@
 (ns codecloud.presentation.find-state
-  "Find and replace in the edited file, with switches for case, whole words,
-  and regular expressions. Matches come from the buffer's lines when wanted,
-  so they follow edits. Positions are zero-based [line column]."
+  "Find and replace in the edited file. Matches are found from the buffer
+  when wanted, so they follow edits."
   (:require [clojure.string :as string]
+            [codecloud.model.source :refer [character-at]]
             [codecloud.presentation.editing-state :as editing-state]))
 
 (def initial
@@ -16,16 +16,10 @@
 
 ;; Matching
 
-(defn escaped
-  "`text` with every character a regular expression reads as an operator
-  escaped, so it matches only itself."
-  [text]
+(defn escaped [text]
   (string/replace text #"[.*+?^${}()|\[\]\\/]" (fn [character] (str "\\" character))))
 
-(defn- compiled
-  "The find's query as a pattern, matching either case unless :case?, or
-  nil for an empty query or one that reads as no regular expression."
-  [{:keys [query case? regex?]}]
+(defn- compiled [{:keys [query case? regex?]}]
   (when (seq query)
     (let [source (if regex? query (escaped query))]
       (try
@@ -37,15 +31,12 @@
         (catch #?(:clj Exception :cljs :default) _error nil)))))
 
 (defn invalid?
-  "True when the find reads its query as a regular expression that is
-  not one."
+  "The query is not a valid regular expression."
   [{:keys [query regex?] :as find-session}]
   (boolean (and regex? (seq query) (nil? (compiled find-session)))))
 
 (defn- line-matches
-  "Each match of `pattern` in `text` as {:start :end :groups}, :groups
-  holding the whole match and each group, empty for a group that took no
-  part."
+  "[{:start :end :groups}], the whole match first in :groups."
   [pattern text]
   #?(:clj (let [^java.util.regex.Matcher matcher (.matcher ^java.util.regex.Pattern pattern ^String text)]
             (loop [from 0
@@ -68,21 +59,12 @@
                      (recur (conj found {:start start :end end :groups (mapv #(or % "") (array-seq result))})))
                    found))))))
 
-(defn- character-at [text index]
-  (when (< -1 index (count text))
-    (subs text index (inc index))))
-
-(defn- whole-word?
-  "True when the text from `start` to `end` of `text` stands apart from
-  the words beside it, as `language` reads words."
-  [text start end language]
+(defn- whole-word? [text start end language]
   (not (or (editing-state/word-character? (character-at text (dec start)) language)
            (editing-state/word-character? (character-at text end) language))))
 
 (defn matches
-  "Every match of `find`'s query in `lines`, in order, each {:from [line
-  column] :to [line column] :groups}. With :word?, a match stands apart from
-  the words beside it. Matching stops after a few thousand."
+  "[{:from [line column] :to [line column] :groups}]. Stops after a few thousand."
   [lines {:keys [word?] :as find-session} language]
   (let [most-matches 5000]
     (if-let [pattern (compiled find-session)]
@@ -94,9 +76,7 @@
       [])))
 
 (defn remembered-matches
-  "The matches of `find` in `buffer`, kept in `cache`, an atom, and found
-  again only when the buffer's lines or the query and its switches
-  change, as a view drawing every frame wants them."
+  "`cache` is an atom. For a view that asks every frame."
   [cache {:keys [lines language]} find-session]
   (let [query-key [(select-keys find-session [:query :case? :word? :regex?]) language]
         kept @cache]
@@ -106,30 +86,24 @@
 
 ;; The current match and the next
 
-(defn current-index
-  "Index in `found` of the match `buffer` selects, or nil."
-  [found buffer]
+(defn current-index [found buffer]
   (let [[start end] (editing-state/ordered buffer)]
     (first (keep-indexed (fn [index {:keys [from to]}] (when (and (= start from) (= end to)) index)) found))))
 
 (defn following
-  "The first match of `found` beginning at or after `position`, or the
-  first match, going round from the end."
+  "Goes round from the end."
   [found position]
   (or (first (filter #(not (neg? (compare (:from %) position))) found))
       (first found)))
 
 (defn- preceding
-  "The last match of `found` beginning before `position`, or the last
-  match, going round from the start."
+  "Goes round from the start."
   [found position]
   (or (last (filter #(neg? (compare (:from %) position)) found))
       (peek found)))
 
 (defn stepped
-  "The match a step in `direction`, :next or :previous, reaches from the
-  selection of `buffer`: the neighbor of the current match, or else the
-  nearest match after or before the caret, going round at either end."
+  "From the current match, or else from the caret."
   [found buffer direction]
   (when (seq found)
     (if-let [index (current-index found buffer)]
@@ -139,14 +113,9 @@
 
 ;; Replacing
 
-(defn- group-number [digit]
-  #?(:clj (Long/parseLong digit)
-     :cljs (js/parseInt digit 10)))
-
 (defn replacement-text
-  "The text replacing `match`. With a regular expression, $1 to $9 insert
-  the groups captured, $& the whole match, $$ a dollar sign, and \\n, \\t,
-  and \\\\ a new line, a tab, and a backslash."
+  "With a regular expression, $1 to $9 are groups, $& the match, $$ a
+  dollar sign, and \\n, \\t, and \\\\ work."
   [{:keys [replacement regex?]} {:keys [groups]}]
   (if regex?
     (string/replace replacement #"\$([0-9&$])|\\([nt\\])"
@@ -154,38 +123,28 @@
                       (cond
                         (= "$" reference) "$"
                         (= "&" reference) (first groups)
-                        reference (get groups (group-number reference) whole)
+                        reference (get groups (parse-long reference) whole)
                         (= "n" escape) "\n"
                         (= "t" escape) "\t"
                         (= "\\" escape) "\\"
                         :else whole)))
     replacement))
 
-(defn replaced-match
-  "`buffer` with `match` replaced as one change, the caret after the new
-  text."
-  [buffer find-session match]
+(defn replaced-match [buffer find-session match]
   (-> (editing-state/select-range buffer (:from match) (:to match))
       (editing-state/insert (replacement-text find-session match) :replace)))
 
-(defn- line-starts
-  "The offset of each line of `lines` in their text joined by new lines,
-  and the offset just past the end."
-  [lines]
+(defn- line-starts [lines]
   (vec (reductions + 0 (map #(inc (count %)) lines))))
 
-(defn- position-at
-  "The [line column] `offset` characters into `lines` joined by new
-  lines, whose line offsets are `starts`."
-  [lines starts offset]
+(defn- position-at [lines starts offset]
   (let [line (loop [index 0]
                (if (and (< (inc index) (count lines)) (<= (nth starts (inc index)) offset)) (recur (inc index)) index))]
     [line (min (- offset (nth starts line)) (count (nth lines line)))]))
 
 (defn- carried-position
-  "Where `position` in `lines` lands in `new-lines` after `edits`, each
-  {:range [line column end-line end-column] :text}, in order and apart. A
-  position inside an edited range lands after its new text."
+  "Where `position` lands after `edits`. Inside an edited range, it lands
+  after the new text."
   [lines new-lines edits position]
   (let [starts (line-starts lines)
         new-starts (line-starts new-lines)
@@ -201,9 +160,7 @@
           :else (position-at new-lines new-starts (+ start shift (count text))))))))
 
 (defn replaced-all
-  "`buffer` with every match in `found` replaced as one change, which
-  undo takes back whole, the caret carried along, or `buffer` as it was
-  when nothing matches."
+  "One change to undo."
   [{:keys [lines caret] :as buffer} find-session found]
   (if (empty? found)
     buffer

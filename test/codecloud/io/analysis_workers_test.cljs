@@ -1,8 +1,6 @@
 (ns codecloud.io.analysis-workers-test
-  "Checks that files read on analysis threads give the facts they give on
-  the extension's own thread, with the cloud file's measures and the
-  languages learned from VS Code, and that a thread that cannot start
-  fails the batch."
+  "Files read on analysis threads give the facts this thread gives, and a
+  thread that can't start fails the batch."
   (:require ["path" :as path]
             [cljs.test :refer [async deftest is]]
             [codecloud.fixtures :as fixtures]

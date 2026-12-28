@@ -1,13 +1,12 @@
 (ns codecloud.presentation.arrangement
-  "Ways to arrange the cloud: :folders, a cloud per folder with pages
-  leaning toward what they use; :relations, by dependencies alone; and
-  ranked walls in reading order, largest first."
+  "Ways to arrange the cloud: by folder, by dependencies alone, or as walls
+  ranked by a measurement."
   (:require [codecloud.model.source :as source]
             [codecloud.presentation.layout :as layout]))
 
 (def arrangements
-  "Every arrangement in menu order, with how it sorts when it ranks, and a
-  :description where the label alone leaves the placement unclear."
+  "In menu order. A ranked one sorts by :metric, then :tie-breaker.
+  :description is for labels that aren't clear alone."
   [{:key :folders
     :label "Folders"
     :description "One cloud per folder, pages leaning toward what they use."}
@@ -33,45 +32,41 @@
    {:key :complection
     :label "Most complected"
     :metric :complection
-    :unit ["point" "points"]}])
+    :unit ["point" "points"]}
+   {:key :changes
+    :label "Most changes"
+    :description "By uncommitted changes, each edited spot counting once. Among equals, the most lines changed come first."
+    :metric :changes
+    :tie-breaker :changed-lines
+    :unit ["change" "changes"]}])
 
 (def ^:private by-key
   (into {} (map (juxt :key identity)) arrangements))
 
 (defn arrangement
-  "The arrangement named `arrangement-key`, falling back to folders."
+  "Falls back to :folders."
   [arrangement-key]
   (get by-key arrangement-key (by-key :folders)))
 
-(defn ranked?
-  "True for arrangements that lay pages out in order of a measurement."
-  [arrangement-key]
+(defn ranked? [arrangement-key]
   (some? (:metric (arrangement arrangement-key))))
 
-(defn shows-folder-clouds?
-  "True when an arrangement keeps each folder's pages together, which
-  folder clouds need."
-  [arrangement-key]
+(defn shows-folder-clouds? [arrangement-key]
   (= :folders (:key (arrangement arrangement-key))))
 
-(defn metric-value
-  "A namespace's value for a ranking measurement."
-  [node metric]
+(defn metric-value [node metric]
   (get-in node [:metrics metric] 0))
 
-(defn ranked-ids
-  "Ids of `ids` ordered by `metric`, largest first, with names breaking
-  ties."
-  [snapshot ids metric]
-  (sort-by (fn [id]
-             (let [node (get-in snapshot [:namespaces id])]
-               [(- (metric-value node metric)) (:name node)]))
-           ids))
+(defn ranked-ids [snapshot ids arrangement-key]
+  (let [{:keys [metric tie-breaker]} (arrangement arrangement-key)
+        sort-metrics (remove nil? [metric tie-breaker])]
+    (sort-by (fn [id]
+               (let [node (get-in snapshot [:namespaces id])
+                     largest-first (mapv (fn [sort-metric] (- (metric-value node sort-metric))) sort-metrics)]
+                 (conj largest-first (:name node))))
+             ids)))
 
-(defn- rows-of
-  "Splits `ordered-ids` into rows no wider than `row-width`, each row a
-  vector of ids, never leaving a row empty."
-  [ordered-ids widths row-width gap]
+(defn- rows-of [ordered-ids widths row-width gap]
   (let [[rows current _] (reduce (fn [[rows current used] id]
                                    (let [width (get widths id)]
                                      (if (and (seq current) (> (+ used gap width) row-width))
@@ -82,9 +77,8 @@
     (cond-> rows (seq current) (conj current))))
 
 (defn shelf-slots
-  "Page centers in reading order on a plane, y up, centered on the origin.
-  `sizes` maps id to [width height]; rows wrap so the block is about
-  `aspect` times wider than tall."
+  "Page centers in reading order, y up, centered on the origin. `sizes`
+  maps id to [width height]."
   [ordered-ids sizes {:keys [aspect gap]}]
   (let [widths (into {} (map (fn [[id [width _]]] [id width])) sizes)
         heights (into {} (map (fn [[id [_ height]]] [id height])) sizes)
@@ -113,8 +107,7 @@
         slots))))
 
 (defn- folder-radius
-  "Room a folder cloud needs for pages of `page-radii`, loosely packed,
-  never tighter than its largest page."
+  "Room for the pages loosely packed."
   [page-radii]
   (let [packing-room 1.2
         largest-share 0.3]
@@ -122,8 +115,8 @@
        (* largest-share (reduce max 0 page-radii)))))
 
 (defn- folder-links
-  "Links between folders, one for each dependent pair, weighted by count,
-  and lighter ones keeping siblings and parents close."
+  "One per dependent pair, weighted by count, with lighter ones keeping
+  siblings and parents close."
   [folder-of-id edges folders]
   (let [dependency-pairs (frequencies
                           (keep (fn [{:keys [from to]}]
@@ -151,20 +144,16 @@
                   family-pairs))))
 
 (defn folder-plan
-  "Folder path to {:center :radius} in world units, from the shown pages'
-  `visuals` and the dependency `edges`."
+  "{folder-path {:center :radius}} in world units."
   [visuals edges radius-of]
   (let [members-by-folder (group-by (comp :directory val) visuals)
         folders (sort (keys members-by-folder))
-        radii (into {}
-                    (map (fn [[folder members]]
-                           [folder (folder-radius (map (comp radius-of :geometry val) members))]))
-                    members-by-folder)
+        radii (update-vals members-by-folder
+                           (fn [members] (folder-radius (map (comp radius-of :geometry val) members))))
         folder-of-id (fn [id] (get-in visuals [id :directory]))
         ;; Firm collisions keep folder clouds apart. The bank first settles
-        ;; flat and wide under gravity squashed up and down and front to
-        ;; back, then rounds out under a gentler squash, keeping the
-        ;; side-by-side order the first stage found.
+        ;; flat and wide under a strong squash, then rounds out under a
+        ;; gentler one, which keeps the side-by-side order.
         flat-steps 450
         rounding-steps 400
         rounding-alpha 0.35
@@ -200,9 +189,8 @@
           folders)))
 
 (defn- folder-page-links
-  "`edges` as links for pages inside folder clouds, at full strength
-  within a folder and as a light pull across folders, so each cloud keeps
-  its round shape and only leans toward the folders it uses."
+  "Full strength within a folder and a light pull across, so each cloud
+  stays round."
   [edges visuals]
   (let [across-share 0.15]
     (mapv (fn [{:keys [from to] :as edge}]
@@ -212,13 +200,11 @@
           edges)))
 
 (defn layout-request
-  "What the renderer needs to place pages, either {:kind :simulation
-  :links :options}, with :anchors and :folder-plan for folders, or {:kind
-  :slots :order :slots} for a ranked wall."
+  "{:kind :simulation :links :options}, or {:kind :slots :slots} for a ranked wall."
   [arrangement-key snapshot visuals edges radius-of]
   (let [{chosen-key :key metric :metric} (arrangement arrangement-key)
-        ;; Inside a folder's cloud, anchors hold the pages and gravity is
-        ;; off. A firm pull toward the middle packs the pages into a ball.
+        ;; Anchors hold the pages inside a folder's cloud, so gravity is off,
+        ;; and a firm pull toward the middle packs them into a ball.
         folder-page-tuning {:gravity 0.0
                             :folder-cohesion 0.0
                             :parent-cohesion 0.0
@@ -235,7 +221,7 @@
                           :link-strength 0.045}]
     (cond
       metric
-      (let [ordered (ranked-ids snapshot (keys visuals) metric)
+      (let [ordered (ranked-ids snapshot (keys visuals) chosen-key)
             sizes (into {} (map (fn [[id {:keys [geometry]}]] [id [(:width geometry) (:height geometry)]])) visuals)
             heights (sort (map second (vals sizes)))
             ;; The median page height sets the gap between pages.
@@ -243,7 +229,6 @@
             gap (max 2 (* 0.12 median-height))
             wall-aspect 1.8]
         {:kind :slots
-         :order (vec ordered)
          :slots (shelf-slots ordered sizes {:aspect wall-aspect :gap gap})})
 
       (= :folders chosen-key)

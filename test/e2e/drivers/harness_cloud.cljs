@@ -1,5 +1,4 @@
 (ns harness-cloud
-  "Pages, search, the inspector, and history."
   (:require [clojure.string :as string]
             [codecloud.e2e.browser :as browser]
             [codecloud.e2e.check :as check :refer [check!]]
@@ -61,9 +60,7 @@
           (p/let [after-escape (harness/state-becomes! page [:focused-id] nil?)]
             (check! "Escape lets the page go" (nil? after-escape) after-escape)))))
 
-(defn- framed-whole?
-  "Presses `pressed` and resolves to whether every page then shows."
-  [page pressed]
+(defn- framed-whole? [page pressed]
   (p/let [_ (.press (.-keyboard page) pressed)
           _ (wait/pause 300)
           _ (harness/still! page)
@@ -83,29 +80,6 @@
     (check! "Home frames the whole cloud again" home)
     (check! "so does Ctrl+Alt+H, for a Home key under Num Lock" (and close-up? other-keys) {:close-up? close-up?})))
 
-(defn- history [page]
-  (p/let [commits (harness/state-at page [:commits])
-          _ (harness/dispatch! page [:step-history -1])
-          stepped (harness/state-becomes! page [:snapshot :id] #(not= :working-tree %))
-          caption (wait/until #(p/let [text (dom/text page ".snapshot-caption")]
-                                 (when (and text (not (string/includes? text "Working tree"))) text))
-                              5000)
-          _ (harness/dispatch! page [:step-history 1])
-          back (harness/state-becomes! page [:snapshot :id] #(= :working-tree %))]
-    (check! "the bundle's commits reach the timeline" (= 7 (count commits)) (count commits))
-    (check! "a step back shows the commit before the working tree" (not= :working-tree stepped) stepped)
-    (check! "the caption names the commit shown" (some? caption) caption)
-    (check! "a step forward comes back to the working tree" (= :working-tree back) back)))
-
-(defn- playback [page]
-  (p/let [_ (dom/click! page ".play-button")
-          playing (harness/state-becomes! page [:playing?] true?)
-          _ (dom/click! page ".play-button")
-          stopped (harness/state-becomes! page [:playing?] false?)]
-    (check! "the play button plays the history" (true? playing))
-    (check! "and pauses it" (false? stopped))
-    (harness/dispatch! page [:step-history 99])))
-
 (defn- names-display [page]
   (p/let [_ (.press (.-keyboard page) "n")
           names-only (harness/state-becomes! page [:display-mode] #(= :names %))
@@ -121,7 +95,7 @@
     (check! "the sky cycles to another environment" (not= before after) [before after])))
 
 (defn- wrapping
-  "The polyglot cloud's README, whose third line runs past a page's rows."
+  "The README's third line runs past a page's rows."
   [chromium]
   (p/let [readme "README.md"
           page (harness/open! chromium {:data "polyglot" :sky "night" :arrive "README.md:3"})
@@ -156,8 +130,6 @@
            (framing page)
            ;; From afar a click lifts a page; up close it would begin editing.
            (inspecting page)
-           (history page)
-           (playback page)
            (names-display page)
            (sky page)
            (check! "the page threw no errors" (empty? (harness/errors page)) (harness/errors page))

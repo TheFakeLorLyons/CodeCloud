@@ -1,7 +1,6 @@
 (ns codecloud.io.mcp-http
-  "An MCP server over Streamable HTTP on Node's http module: one endpoint, a
-  bearer token on every request, sessions by Mcp-Session-Id, and held-open
-  event streams. codecloud.agents.mcp decides what messages mean."
+  "An MCP server over Streamable HTTP. codecloud.agents.mcp decides what
+  messages mean."
   (:require ["crypto" :as crypto]
             ["http" :as http]
             [clojure.string :as string]
@@ -12,9 +11,7 @@
 
 (defn- now [] (js/Date.now))
 
-(defn- header
-  "The request's header `header-name`, which Node keeps in lower case."
-  [^js request header-name]
+(defn- header [^js request header-name]
   (gobj/get (.-headers request) header-name))
 
 ;; Answers
@@ -23,10 +20,7 @@
   (.writeHead response status (clj->js (merge {"Content-Type" "application/json"} headers)))
   (.end response (js/JSON.stringify (clj->js body))))
 
-(defn- refuse!
-  "Answers with HTTP `status` and a JSON-RPC error saying why, as MCP
-  clients expect of a refusal."
-  ([response status text] (refuse! response status text {}))
+(defn- refuse! ([response status text] (refuse! response status text {}))
   ([response status text headers]
    (send-json! response status (mcp/error-response nil :refused text) headers)))
 
@@ -35,19 +29,13 @@
 (def ^:private loopback-hosts #{"localhost" "::1" "[::1]"})
 
 (def ^:private loopback-ipv4
-  "127.0.0.0/8, in full or short form. Match it against the whole host name:
-  a domain such as 127.example.com begins the same way and can lead
-  anywhere."
+  "Match the whole host name. 127.example.com begins the same way and can
+  lead anywhere."
   #"127(\.\d{1,3}){1,3}")
 
-(defn- loopback-host? [host-name]
+(defn loopback-host? [host-name]
   (boolean (and host-name (or (contains? loopback-hosts host-name)
                               (re-matches loopback-ipv4 host-name)))))
-
-(defn loopback-address?
-  "True when listening at `address` reaches only this computer."
-  [address]
-  (loopback-host? address))
 
 (defn- host-name [host-header]
   (when host-header
@@ -56,9 +44,8 @@
       (first (string/split host-header #":")))))
 
 (defn- trusted-origin?
-  "True for requests no web page sent. Browsers add an Origin header to
-  every request a page makes, so this keeps websites from reaching the
-  hub through the person's browser."
+  "Browsers add an Origin header to every request a page makes, so websites
+  can't reach the hub through the person's browser."
   [origin]
   (or (nil? origin)
       (string/starts-with? origin "vscode-file://")
@@ -67,8 +54,7 @@
         (loopback-host? origin-host))))
 
 (defn- authorized?
-  "True when the request carries `token` as its bearer token, compared in
-  constant time so the comparison's duration reveals nothing."
+  "Compares in constant time."
   [request token]
   (let [[_ offered] (re-matches #"(?i)Bearer\s+(\S+)\s*" (or (header request "authorization") ""))]
     (boolean
@@ -81,9 +67,7 @@
 ;; Sessions
 
 (defn- changed!
-  "Hands the roster on as it changed, and again when the soonest session
-  changes status by itself, as when the grace after an agent's last
-  stream closed runs out, so the agent leaves the list at once."
+  "Reports the roster, and again when the soonest session changes status by itself."
   [{:keys [state on-change] :as server}]
   (js/clearTimeout (:status-timer @state))
   (when on-change
@@ -100,10 +84,7 @@
     (.end stream))
   (swap! state update :streams dissoc session-id))
 
-(defn notify-all!
-  "Sends the notification `method` with `params` on every open event
-  stream, such as notifications/tools/list_changed after the tools change."
-  [{:keys [state]} method params]
+(defn notify-all! [{:keys [state]} method params]
   (let [event (str "event: message\ndata: " (js/JSON.stringify (clj->js (mcp/notification method params))) "\n\n")]
     (doseq [[_session-id streams] (:streams @state)
             ^js stream streams]
@@ -112,8 +93,7 @@
 ;; Requests
 
 (defn- read-body
-  "Resolves to the request's body as text, or rejects with the code
-  BODY_TOO_LARGE once it passes `limit` bytes."
+  "Rejects with the code BODY_TOO_LARGE past `limit` bytes."
   [^js request limit]
   (js/Promise.
    (fn [fulfill reject]
@@ -134,8 +114,7 @@
     (catch :default _error ::unreadable)))
 
 (defn- answer-call
-  "Promise of the response to a tool call, its failure reported as a
-  failed tool result the agent can read."
+  "A failure becomes a failed tool result the agent can read."
   [{:keys [run-tool]} session-id {:keys [id] :as call}]
   (-> (task/resolved nil)
       (task/then (fn [_] (run-tool session-id call)))
@@ -143,8 +122,7 @@
       (task/recover (fn [error] (mcp/result-response id (mcp/failed-result (task/error-text error)))))))
 
 (defn- apply-outcome!
-  "Records what one routed message did to its session and returns a
-  promise of its response, or nil when it needs none."
+  "Promise of the response, nil when the message needs none."
   [{:keys [state] :as server} session-id {:keys [reply call opened]}]
   (let [moment (now)
         first-call? (and call (zero? (get-in @state [:roster session-id :calls] 0)))]
@@ -157,13 +135,10 @@
       (changed! server))
     (cond
       call (answer-call server session-id call)
-      reply (task/resolved reply)
-      :else nil)))
+      reply (task/resolved reply))))
 
 (defn- answer-messages!
-  "Routes the messages of one POST and answers them with 202 when none was
-  a request, and otherwise with their responses, in an array when they
-  came as one."
+  "202 when no message was a request. A batch is answered as an array."
   [{:keys [describe] :as server} ^js response messages batch? session-id opening?]
   (let [outcomes (mapv #(mcp/route (describe) %) messages)
         pending (doall (keep #(apply-outcome! server session-id %) outcomes))]
@@ -180,10 +155,7 @@
     (when (and version (not (mcp/supported-version? version)))
       (str "The hub does not speak protocol revision " version))))
 
-(defn- handle-post!
-  "Answers a POST carrying one message or a batch of them. `initialize`
-  opens a session, and every other message must name one."
-  [server ^js request ^js response session-id]
+(defn- handle-post! [server ^js request ^js response session-id]
   (let [body-limit (* 4 1024 1024)] ; four megabytes, far beyond any tool call's arguments
     (if-not (string/includes? (or (header request "content-type") "") "application/json")
       (refuse! response 415 "Requests must carry JSON")
@@ -212,9 +184,8 @@
                  (refuse! response 500 (task/error-text error))))))))))
 
 (defn- open-stream!
-  "Holds a GET open as an event stream for server notifications. An open
-  stream also tells the hub its agent is still there; a comment every
-  25 seconds keeps idle connections from being cut."
+  "An open stream also shows the agent is still there. A comment every 25
+  seconds keeps idle connections alive."
   [{:keys [state] :as server} ^js request ^js response session-id]
   (let [keep-alive-milliseconds 25000]
     (if-not (string/includes? (or (header request "accept") "") "text/event-stream")
@@ -246,9 +217,7 @@
   (.writeHead response 200)
   (.end response))
 
-(defn- handle-request!
-  "Checks who is asking, then passes the request on by its method."
-  [{:keys [state endpoint loopback?] :as server} ^js request ^js response]
+(defn- handle-request! [{:keys [state endpoint loopback?] :as server} ^js request ^js response]
   (let [url-path (first (string/split (or (.-url request) "") #"\?"))
         session-id (header request "mcp-session-id")
         method (.-method request)
@@ -270,16 +239,15 @@
 ;; Running
 
 (defn start!
-  "Serves MCP at `endpoint`, resolving once it listens or rejecting with
-  Node's error. `on-change` hears the roster as it changes and once a
-  minute."
+  "Promise that resolves once listening, or rejects with Node's error.
+  `on-change` gets the roster."
   [{:keys [address port token endpoint describe run-tool on-change]}]
   (js/Promise.
    (fn [fulfill reject]
      (let [state (atom {:token token :roster {} :streams {}})
            server {:state state
                    :endpoint endpoint
-                   :loopback? (loopback-address? address)
+                   :loopback? (loopback-host? address)
                    :describe describe
                    :run-tool run-tool
                    :on-change on-change}
@@ -304,20 +272,13 @@
                                     :address address
                                     :port (.-port (.address http-server)))))))))))
 
-(defn roster-of
-  "The running server's roster of agent sessions."
-  [{:keys [state]}]
+(defn roster-of [{:keys [state]}]
   (:roster @state))
 
-(defn set-token!
-  "Makes `token` the only one the running server accepts from now on."
-  [{:keys [state]} token]
+(defn set-token! [{:keys [state]} token]
   (swap! state assoc :token token))
 
-(defn stop!
-  "Ends every event stream and closes the server, resolving once it is
-  closed."
-  [{:keys [state ^js http review] :as server}]
+(defn stop! [{:keys [state ^js http review] :as server}]
   (js/clearInterval review)
   (js/clearTimeout (:status-timer @state))
   (doseq [session-id (keys (:streams @state))]

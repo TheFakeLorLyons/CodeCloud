@@ -1,7 +1,6 @@
 (ns codecloud.e2e.jobs
-  "Every job of a run. :needs names what the run prepares first, :estimate
-  the seconds a job takes on two cores, and :timeout the seconds before it
-  is stopped, ten minutes unless given.")
+  "Every job. :needs is what the run prepares first, :estimate its seconds
+  on two cores, and :timeout when it is stopped, ten minutes unless given.")
 
 (defn- harness-job [job-name driver estimate]
   {:name job-name :driver driver :needs #{:harness} :estimate estimate})
@@ -28,6 +27,9 @@
    (harness-job "harness-menus" "harness_menus.cljs" 20)
    (harness-job "harness-asking" "harness_asking.cljs" 30)
    (harness-job "harness-colors" "harness_colors.cljs" 70)
+   (harness-job "harness-changes" "harness_changes.cljs" 30)
+   (harness-job "harness-history" "harness_history.cljs" 40)
+   {:name "harness-frames" :driver "harness_frames.cljs" :needs #{:cli :harness} :estimate 60}
    (vscode-job "vscode-basics" "vscode_basics.cljs" 60)
    (vscode-job "vscode-agents" "vscode_agents.cljs" 50)
    (vscode-job "vscode-editing" "vscode_editing.cljs" 65)
@@ -36,4 +38,5 @@
    (vscode-job "vscode-windows" "vscode_windows.cljs" 40)
    (vscode-job "vscode-features" "vscode_features.cljs" 60)
    (vscode-job "vscode-settings" "vscode_settings.cljs" 30)
+   (vscode-job "vscode-history" "vscode_history.cljs" 30)
    {:name "vscode-many-files" :driver "vscode_many_files.cljs" :needs #{:vscode} :estimate 80 :timeout 1800}])

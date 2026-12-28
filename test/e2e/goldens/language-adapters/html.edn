@@ -2,6 +2,7 @@
  {:language :markdown,
   :files ["README.md"],
   :parse-error? false,
+  :doc nil,
   :definitions [],
   :requires [],
   :external []},
@@ -9,7 +10,12 @@
  {:language :html,
   :files ["index.html"],
   :parse-error? false,
-  :definitions [],
+  :doc
+  "A level of the Backrooms, drawn from a seed and played from the keyboard.",
+  :definitions
+  [["#settings" :selector 0]
+   ["#level" :selector 0]
+   ["#turn-line" :selector 0]],
   :requires
   ["notes.html"
    "scripts/backrooms.js"
@@ -22,13 +28,19 @@
  {:language :html,
   :files ["notes.html"],
   :parse-error? false,
-  :definitions [],
+  :doc nil,
+  :definitions
+  [["#almond-water" :selector 0]
+   ["#exits" :selector 0]
+   ["#smilers" :selector 0]],
   :requires ["index.html" "styles/page.css"],
   :external []},
  "scripts/backrooms.js"
  {:language :javascript,
   :files ["scripts/backrooms.js"],
   :parse-error? false,
+  :doc
+  "The Backrooms in the browser: the same levels and escapes the command-line",
   :definitions
   [["Xorshift32" :type 0]
    ["Xorshift32.constructor" :function 0]
@@ -36,6 +48,10 @@
    ["Xorshift32.below" :function 0]
    ["Xorshift32.choice" :function 0]
    ["STEPS" :value 0]
+   ["NORTH" :value 0]
+   ["EAST" :value 0]
+   ["SOUTH" :value 0]
+   ["WEST" :value 0]
    ["START" :value 0]
    ["THEMES" :value 0]
    ["Maze" :type 0]
@@ -58,13 +74,17 @@
    ["Escape.constructor" :function 0]
    ["Escape.draw" :function 0]
    ["Escape.take" :function 0]
-   ["Escape.stop" :function 0]],
+   ["Escape.stop" :function 0]
+   ["Escape.#stalked" :function 0]
+   ["Escape.#ending" :function 0]],
   :requires [],
   :external []},
  "scripts/lights.js"
  {:language :javascript,
   :files ["scripts/lights.js"],
   :parse-error? false,
+  :doc
+  "The flicker: dims the lights now and then, unless the reader asks for less",
   :definitions [],
   :requires [],
   :external []},
@@ -72,28 +92,44 @@
  {:language :javascript,
   :files ["scripts/page.js"],
   :parse-error? false,
+  :doc
+  "The page: reads a level's options from the address, draws the level in a",
   :definitions
   [["BOUNDS" :value 0]
    ["DEFAULTS" :value 0]
    ["optionsFrom" :function 1]
    ["BackroomsLevel" :type 0]
+   ["BackroomsLevel.#onKey" :function 0]
    ["BackroomsLevel.connectedCallback" :function 0]
    ["BackroomsLevel.disconnectedCallback" :function 0]
    ["BackroomsLevel.show" :function 0]
-   ["BackroomsLevel.fail" :function 0]],
+   ["BackroomsLevel.fail" :function 0]
+   ["BackroomsLevel.#key" :function 0]
+   ["BackroomsLevel.#write" :function 0]],
   :requires [],
   :external ["backrooms"]},
  "styles/page.css"
  {:language :css,
   :files ["styles/page.css"],
   :parse-error? false,
-  :definitions [],
+  :doc
+  "The look of the Backrooms: yellowed wallpaper, damp carpet, and the",
+  :definitions
+  [["--wallpaper" :value 0]
+   ["--carpet" :value 0]
+   ["--light" :value 0]
+   ["--ink" :value 0]
+   ["--gap" :value 0]
+   [".notes" :selector 1]
+   ["#settings" :selector 1]
+   ["hum" :value 0]],
   :requires [],
   :external []},
  "styles/print.css"
  {:language :css,
   :files ["styles/print.css"],
   :parse-error? false,
-  :definitions [],
+  :doc "On paper only the level remains: no form, notes, or log.",
+  :definitions [["#settings" :selector 1]],
   :requires ["styles/page.css"],
   :external []}}

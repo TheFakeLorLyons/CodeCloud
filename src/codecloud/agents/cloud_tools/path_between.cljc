@@ -1,5 +1,5 @@
 (ns codecloud.agents.cloud-tools.path-between
-  "The path_between tool, the chain of requires tying two pages."
+  "The path_between tool: the chain of requires between two pages."
   (:require [clojure.string :as string]
             [codecloud.agents.cloud-tools.common :as common]
             [codecloud.counting :refer [counted]]))
@@ -7,8 +7,7 @@
 ;; path_between
 
 (defn- reached
-  "Map from each page reachable from `start` along `neighbors`, itself
-  included, to {:previous :steps} on a shortest chain from `start`."
+  "{page {:previous :steps}} on a shortest chain from `start`."
   [neighbors start]
   (loop [frontier [start]
          known {start {:previous nil :steps 0}}

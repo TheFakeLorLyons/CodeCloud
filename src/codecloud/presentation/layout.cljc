@@ -1,7 +1,7 @@
 (ns codecloud.presentation.layout
-  "A force simulation placing pages and folder clouds in three dimensions,
-  in flat arrays stepped in place. Hashed starts keep a codebase's cloud
-  the same, and warm starts let pages drift between commits.")
+  "A force simulation in flat arrays, stepped in place. The same codebase
+  always settles the same way, and pages drift between commits."
+  (:require [codecloud.model.source :as source]))
 
 (defn- to-unsigned-32 [value]
   #?(:clj (bit-and value 0xFFFFFFFF)
@@ -11,13 +11,8 @@
   #?(:clj (bit-and (unchecked-multiply (long left) (long right)) 0xFFFFFFFF)
      :cljs (unsigned-bit-shift-right (js/Math.imul left right) 0)))
 
-(defn- character-code [text index]
-  #?(:clj (int (.charAt ^String text (int index)))
-     :cljs (.charCodeAt text index)))
-
 (defn stable-hash
-  "32-bit FNV-1a with the MurmurHash3 finalizer, so names one character
-  apart land far apart. The same on every platform."
+  "FNV-1a with MurmurHash3's finalizer. The same on every platform."
   [text]
   (let [fnv-offset-basis 2166136261
         fnv-prime 16777619
@@ -27,7 +22,7 @@
                    hash-value fnv-offset-basis]
               (if (< index (count text))
                 (recur (inc index)
-                       (multiply-32 (to-unsigned-32 (bit-xor hash-value (character-code text index)))
+                       (multiply-32 (to-unsigned-32 (bit-xor hash-value (source/character-code text index)))
                                     fnv-prime))
                 hash-value))
         shift-mix (fn [value shift] (to-unsigned-32 (bit-xor value (unsigned-bit-shift-right value shift))))]
@@ -42,8 +37,7 @@
   (/ (stable-hash text) 4294967296))
 
 (defn- unit-ball-point
-  "A point inside the unit ball determined by `seed-text`, spread evenly
-  through the volume."
+  "Always the same for one `seed-text`."
   [seed-text]
   (let [polar (Math/acos (- 1 (* 2 (unit-random (str seed-text "|polar")))))
         azimuth (* 2 Math/PI (unit-random (str seed-text "|azimuth")))
@@ -53,8 +47,7 @@
      (* reach (Math/sin polar) (Math/sin azimuth))]))
 
 (def default-tuning
-  "Force constants in layout units, median radius 5: neighbors sit about
-  half a page apart in a bank about twice as wide as tall."
+  "In layout units, where the median radius is 5."
   {:repulsion 1.0
    :collision 1.5
    :collision-reach 1.1
@@ -80,12 +73,11 @@
    :neighbor-cutoff-node-count 260
    :neighbor-cutoff 45.0})
 
-;; Keep the ^doubles and ^ints hints: without them every aget and aset is a
-;; reflective call on the JVM, which made one layout test take minutes.
+;; Keep the ^doubles and ^ints hints. Without them every aget and aset is
+;; reflective on the JVM, and one layout test took minutes.
 
 (defn- number-array
-  "Zero-filled array of doubles; a typed array in JavaScript, where the
-  simulation's inner loops run."
+  "A typed array in JavaScript, for the inner loops."
   ^doubles [length]
   #?(:clj (double-array length)
      :cljs (js/Float64Array. length)))
@@ -102,14 +94,11 @@
              result)))
 
 (def ^:private softening
-  "Added to squared distances so nodes at the same point never divide by
-  zero."
+  "Keeps nodes at one point from dividing by zero."
   0.01)
 
 (defn- cold-position
-  "Starting point for a node without an earlier position, near its
-  folder's hashed point, which sits near its parent folder's. The bank
-  starts shorter and shallower than wide by the tuning's start shares."
+  "Near its folder's hashed point."
   [id group parent-group node-count {:keys [start-height-share start-depth-share]}]
   (let [;; Room grows with the square root of the node count, as the area
         ;; of a bank of clouds would.
@@ -128,10 +117,7 @@
      (* start-height-share cloud-spread (blended 1))
      (* start-depth-share cloud-spread (blended 2))]))
 
-(defn- anchored-position
-  "Starting point for a node held by an anchor, a hashed point inside the
-  anchor's sphere, flattened front to back like the sphere itself."
-  [id {:keys [center radius]} depth-squash]
+(defn- anchored-position [id {:keys [center radius]} depth-squash]
   (let [[ball-x ball-y ball-z] (unit-ball-point id)
         [center-x center-y center-z] center
         reach-share 0.6
@@ -141,8 +127,7 @@
      (+ center-z (/ (* reach ball-z) depth-squash))]))
 
 (defn- warm-position
-  "Starting point for a node new to this snapshot, beside the neighbors
-  that had positions, or nil when none did."
+  "Beside its neighbors, or nil when none has a position."
   [id neighbors-of previous-positions radius]
   (let [known (keep previous-positions (neighbors-of id))]
     (when (seq known)
@@ -154,8 +139,7 @@
          (+ (/ (reduce + (map #(nth % 2) known)) neighbor-count) (* jitter-scale jitter-z))]))))
 
 (defn- layout-unit
-  "World size of one layout unit, the median radius over five, so the
-  tuning holds whether the nodes are pages or folder clouds."
+  "The world size of one, so the tuning holds for pages and folders."
   [radii]
   (let [sorted-radii (vec (sort radii))
         typical-radius 5.0]
@@ -170,8 +154,7 @@
   (into {} (map (fn [[id [x y z]]] [id [(/ x unit) (/ y unit) (/ z unit)]])) positions))
 
 (defn- group-indexes
-  "Map from each distinct value of `group-key` among `nodes`, with nil
-  read as the empty string, to a dense index."
+  "{group dense-index}, nil read as \"\"."
   [nodes group-key]
   (zipmap (distinct (map #(or (group-key %) "") nodes)) (range)))
 
@@ -181,10 +164,7 @@
     (aset vertex-array (+ 1 offset) (double y))
     (aset vertex-array (+ 2 offset) (double z))))
 
-(defn- link-arrays
-  "Links between distinct known nodes as flat source, target, and weight
-  arrays, with each node's neighbors."
-  [links index-of]
+(defn- link-arrays [links index-of]
   (let [valid-links (filterv (fn [{:keys [from to]}]
                                (and (contains? index-of from) (contains? index-of to) (not= from to)))
                              links)
@@ -202,8 +182,6 @@
                         valid-links)}))
 
 (defn- starting-position
-  "Where a node starts, at its earlier spot, beside its neighbors when new
-  to a warm start, in its anchor, or near its folder's hashed point."
   [{:keys [id group parent-group]} scaled-radius anchor {:keys [previous neighbors warm? tuning node-count]}]
   (or (get previous id)
       (when warm? (warm-position id #(get neighbors % []) previous scaled-radius))
@@ -211,8 +189,7 @@
       (cold-position id (or group "") (or parent-group "") node-count tuning)))
 
 (defn- node-arrays
-  "Each node's start, radius, group, parent group, and anchor as flat
-  arrays indexed like `nodes`. Unanchored nodes have anchor radius -1."
+  "An unanchored node has anchor radius -1."
   [nodes unit anchors start]
   (let [node-count (count nodes)
         group-index (group-indexes nodes :group)
@@ -246,35 +223,33 @@
      :anchor-radii anchor-radii}))
 
 (defn create-simulation
-  "Simulation for `nodes` {:id :radius :group :parent-group} joined by
-  `links` {:from :to :weight}. `previous-positions` start it cooler;
-  options hold :tuning, :anchors {id {:center :radius}}, and :alpha."
-  ([nodes links previous-positions]
-   (create-simulation nodes links previous-positions {}))
-  ([nodes links previous-positions {:keys [tuning anchors alpha]}]
-   (let [tuning (merge default-tuning tuning)
-         ids (mapv :id nodes)
-         node-count (count ids)
-         unit (layout-unit (map :radius nodes))
-         index-of (zipmap ids (range))
-         {:keys [neighbors] :as joined} (link-arrays links index-of)
-         scaled-anchors (into {} (map (fn [[id anchor]] [id (scaled-anchor unit anchor)])) anchors)
-         warm? (boolean (seq previous-positions))]
-     (merge (node-arrays nodes unit scaled-anchors {:previous (scaled-positions previous-positions unit)
-                                                     :neighbors neighbors
-                                                     :warm? warm?
-                                                     :tuning tuning
-                                                     :node-count node-count})
-            (dissoc joined :neighbors)
-            {:ids ids
-             :unit unit
-             :tuning tuning
-             :index-of index-of
-             :node-count node-count
-             :velocities (number-array (* 3 node-count))
-             :forces (number-array (* 3 node-count))
-             :anchored? (boolean (seq scaled-anchors))
-             :alpha (volatile! (or alpha (if warm? 0.35 1.0)))}))))
+  "`nodes` are {:id :radius :group :parent-group}, `links` {:from :to
+  :weight}. Options are :tuning, :anchors {id {:center :radius}}, and
+  :alpha."
+  [nodes links previous-positions {:keys [tuning anchors alpha]}]
+  (let [tuning (merge default-tuning tuning)
+        ids (mapv :id nodes)
+        node-count (count ids)
+        unit (layout-unit (map :radius nodes))
+        index-of (zipmap ids (range))
+        {:keys [neighbors] :as joined} (link-arrays links index-of)
+        scaled-anchors (update-vals anchors #(scaled-anchor unit %))
+        warm? (boolean (seq previous-positions))]
+    (merge (node-arrays nodes unit scaled-anchors {:previous (scaled-positions previous-positions unit)
+                                                    :neighbors neighbors
+                                                    :warm? warm?
+                                                    :tuning tuning
+                                                    :node-count node-count})
+           (dissoc joined :neighbors)
+           {:ids ids
+            :unit unit
+            :tuning tuning
+            :index-of index-of
+            :node-count node-count
+            :velocities (number-array (* 3 node-count))
+            :forces (number-array (* 3 node-count))
+            :anchored? (boolean (seq scaled-anchors))
+            :alpha (volatile! (or alpha (if warm? 0.35 1.0)))})))
 
 (defn- add-force! [^doubles forces index x y z]
   (let [offset (* 3 index)]
@@ -288,8 +263,6 @@
                  other-group-share)))
 
 (defn- repel-pair!
-  "Pushes two nodes apart with an inverse-square repulsion scaled by
-  their combined radius, and pushes harder while they overlap."
   [^doubles positions ^doubles radii ^doubles forces first-index second-index repulsion collision collision-reach]
   (let [first-offset (* 3 first-index)
         second-offset (* 3 second-index)
@@ -325,9 +298,7 @@
           (recur (inc second-index)))))))
 
 (defn- grid-cells
-  "Buckets nodes into a grid of cubes at least `cutoff` wide by counting
-  sort, allocating only flat arrays. Returns the dimensions, each node's
-  cell, and each cell's member range."
+  "Cubes at least `cutoff` wide, by counting sort."
   [^doubles positions node-count cutoff]
   (let [axis-bounds (fn [axis]
                       (loop [index 0 low ##Inf high ##-Inf]
@@ -363,8 +334,7 @@
     {:dimensions dimensions :cell-of cell-of :starts starts :members members}))
 
 (defn- repel-neighbors!
-  "Repulsion between nodes in neighboring grid cells only, for codebases
-  too large for every pair of clouds to meet every step."
+  "For codebases too large to compare every pair."
   [{:keys [positions radii forces node-count group-of tuning]}]
   (let [{:keys [repulsion collision collision-reach neighbor-cutoff
                 same-folder-repulsion other-folder-repulsion]} tuning
@@ -413,10 +383,7 @@
         (add-force! forces source (* pull delta-x) (* pull delta-y) (* pull delta-z))
         (add-force! forces target (* (- pull) delta-x) (* (- pull) delta-y) (* (- pull) delta-z))))))
 
-(defn- gather!
-  "Pulls every node toward the center of its group, for groups given as
-  an index per node."
-  [{:keys [^doubles positions forces node-count]} ^ints group-of group-count strength]
+(defn- gather! [{:keys [^doubles positions forces node-count]} ^ints group-of group-count strength]
   (when (pos? strength)
     (let [sums (number-array (* 3 group-count))
           counts (number-array group-count)]
@@ -439,8 +406,7 @@
                           (* strength (- (/ (aget sums (+ 2 group-offset)) member-count) (aget positions (+ 2 offset))))))))))))
 
 (defn- hold-to-anchors!
-  "Keeps anchored nodes inside their flattened anchor sphere, pulling
-  weakly toward the center and stiffly at the edge."
+  "Pulls weakly to the center and stiffly at the edge."
   [{:keys [^doubles positions forces ^doubles radii node-count ^doubles anchor-centers ^doubles anchor-radii tuning]}]
   (let [{:keys [anchor-containment anchor-cohesion anchor-depth-squash]} tuning]
     (dotimes [index node-count]
@@ -457,8 +423,7 @@
             (add-force! forces index (* pull to-x) (* pull to-y) (* pull to-z anchor-depth-squash))))))))
 
 (defn- apply-gravity!
-  "Pulls every node toward the middle, harder up and down and front to
-  back, so the cloud spreads into a wide bank facing the default view."
+  "Harder up and down and front to back, for a wide bank facing the default view."
   [{:keys [^doubles positions forces node-count tuning]}]
   (let [{:keys [gravity vertical-squash depth-squash]} tuning]
     (when (pos? gravity)
@@ -491,10 +456,7 @@
 (defn moving? [simulation]
   (> @(:alpha simulation) (:alpha-minimum (:tuning simulation))))
 
-(defn step!
-  "Advances the simulation one iteration if it is still moving. Returns the
-  simulation."
-  [{:keys [tuning] :as simulation}]
+(defn step! [{:keys [tuning] :as simulation}]
   (when (moving? simulation)
     (if (> (:node-count simulation) (:neighbor-cutoff-node-count tuning))
       (repel-neighbors! simulation)
@@ -509,37 +471,28 @@
     (vswap! (:alpha simulation) * (:alpha-decay tuning)))
   simulation)
 
-(defn settle!
-  "Steps until the simulation rests or `step-limit` iterations ran."
-  [simulation step-limit]
+(defn settle! [simulation step-limit]
   (loop [remaining step-limit]
     (when (and (pos? remaining) (moving? simulation))
       (step! simulation)
       (recur (dec remaining))))
   simulation)
 
-(defn reheat!
-  "Wakes a resting simulation, for example after a cloud grew."
-  [simulation alpha]
+(defn reheat! [simulation alpha]
   (vswap! (:alpha simulation) max alpha)
   simulation)
 
-(defn set-radius!
-  "Changes the size a node occupies, so neighbors make room when a page
-  grows and close in again when it shrinks."
-  [simulation id radius]
+(defn set-radius! [simulation id radius]
   (when-let [index (get (:index-of simulation) id)]
     (aset ^doubles (:radii simulation) index (double (/ radius (:unit simulation)))))
   simulation)
 
 (def noticed-growth
-  "How far a node may outgrow its room, as a share of it, before its
-  neighbors move: a few percent, which the gaps between pages absorb."
+  "How much a node may outgrow its room before its neighbors move."
   0.03)
 
 (defn growth
-  "How far the most grown of `nodes`, {:id :radius} as create-simulation
-  takes them, outgrew the room it has, as a share of that room."
+  "How far the most grown of `nodes` outgrew its room, as a share of it."
   [{:keys [index-of unit ^doubles radii]} nodes]
   (reduce (fn [largest {:keys [id radius]}]
             (let [index (get index-of id)
@@ -551,9 +504,7 @@
           nodes))
 
 (defn reshape!
-  "Gives each of `nodes` the room it claims and each node in `anchors`, {id
-  {:center :radius}}, its anchor, in place. The simulation wakes only as far
-  as a node outgrew its room beyond noticed-growth."
+  "Wakes only as far as the growth is noticed."
   [{:keys [index-of unit anchor-centers ^doubles anchor-radii] :as simulation} nodes anchors]
   (let [growth-heat 2
         resize-alpha 0.2
@@ -570,16 +521,12 @@
       (reheat! simulation (min resize-alpha (* growth-heat grown))))
     simulation))
 
-(defn position
-  "World [x y z] of node `id`, or nil when the simulation does not hold it."
-  [{:keys [index-of ^doubles positions unit]} id]
+(defn position [{:keys [index-of ^doubles positions unit]} id]
   (when-let [index (get index-of id)]
     (let [offset (* 3 index)]
       [(* unit (aget positions offset))
        (* unit (aget positions (+ 1 offset)))
        (* unit (aget positions (+ 2 offset)))])))
 
-(defn positions
-  "Map of every node id to its [x y z]."
-  [simulation]
+(defn positions [simulation]
   (into {} (map (fn [id] [id (position simulation id)])) (:ids simulation)))

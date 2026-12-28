@@ -1,7 +1,5 @@
 (ns vscode-features
-  "VS Code's features with a stand-in extension: Java symbols as
-  definitions, a language only the extension declares, Markdown previews
-  running extensions' scripts, a notebook, and tabs in the windows menu."
+  "VS Code's features, with a stand-in extension."
   (:require ["path" :as path]
             [clojure.string :as string]
             [codecloud.e2e.check :as check :refer [check!]]
@@ -46,7 +44,7 @@ quiet words
                                      (when (every? (set found) ["Main" "main"]) found))
                                   30000)
           _ (.press (.-keyboard page) "Escape")]
-    (check! "a Java page's definitions come from the language features VS Code offers" (some? definitions) definitions)))
+    (check! "a Kotlin page's definitions come from the language features VS Code offers" (some? definitions) definitions)))
 
 (defn- editor-language [editor page cloud]
   (p/let [_ (vscode/focus-cloud! cloud)
@@ -122,7 +120,7 @@ quiet words
           labels (wait/until (fn []
                                (p/let [found (dom/texts cloud ".windows-menu-tabs .windows-menu-item")]
                                  (when (every? (fn [label] (some #(string/includes? % label) found))
-                                               ["Main.java" "preview.md" "notes.ipynb"])
+                                               ["Main.kt" "preview.md" "notes.ipynb"])
                                    found)))
                              15000)
           _ (dom/evaluate cloud "() => [...document.querySelectorAll('.windows-menu-entry')]
@@ -146,7 +144,7 @@ quiet words
                     target)
            editor (vscode/launch! folder {} {:extension-paths [(path/join (job/root) "test" "e2e" "fixtures" "provider")]})
            page (:page editor)
-           _ (vscode/open-file! page "src/app/Main.java")
+           _ (vscode/open-file! page "src/app/Main.kt")
            cloud (vscode/enter-cloud! page)]
      (p/do (symbols page cloud)
            (editor-language editor page cloud)

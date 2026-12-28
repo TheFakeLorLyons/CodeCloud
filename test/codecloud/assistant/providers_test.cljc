@@ -1,7 +1,4 @@
 (ns codecloud.assistant.providers-test
-  "Checks the requests to both kinds of provider, the turns in each API's
-  shape, server-sent events, and streamed replies folded into text and
-  tool calls."
   (:require [clojure.test :refer [deftest is testing]]
             [codecloud.assistant.providers :as providers]))
 

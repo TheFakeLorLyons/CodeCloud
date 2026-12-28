@@ -1,28 +1,18 @@
 (ns codecloud.presentation.handling
-  "What the view's handlers return, {:state :effects}, given the whole
-  view state and an event's arguments, the effects being what the
-  renderer does next, such as [:send message]. Most handlers take one of
-  the shapes here, changing only the state or remembering a preference
-  with the host."
+  "What an event handler returns: {:state :effects}. Effects are data for
+  the renderer, such as [:send message]."
   (:require [codecloud.protocol :as protocol]))
 
-(defn unchanged
-  "The outcome of `state`, changed by the handler or not, with nothing
-  more to do."
-  [state]
+(defn unchanged [state]
   {:state state :effects []})
 
-(defn changed
-  "The outcome of `state` with `effects` to carry out, leaving out nils."
-  [state & effects]
+(defn changed [state & effects]
   {:state state :effects (vec (remove nil? effects))})
 
 (defn send-effect [message-type fields]
   [:send (protocol/message message-type fields)])
 
-(defn with-notice
-  "`state` showing `notice`, among the latest few."
-  [state notice]
+(defn with-notice [state notice]
   (let [kept-notices 4]
     (update state :notices #(vec (take-last kept-notices (conj (vec %) notice))))))
 
@@ -36,8 +26,8 @@
     (unchanged (apply update-state state arguments))))
 
 (defn remembered
-  "A handler setting the state at `path` to what `next-value` makes of the
-  state and the event's arguments, and remembering it as `preference`."
+  "A handler that sets `path` to (next-value state & arguments), and has
+  the host remember it."
   [preference path next-value]
   (fn [state & arguments]
     (let [value (apply next-value state arguments)]

@@ -1,6 +1,5 @@
 (ns codecloud.io.mcp-stdio-test
-  "Checks the stdio MCP client against a stand-in server run as a child
-  process, answering the way an MCP server does."
+  "The stdio MCP client against a stand-in server in a child process."
   (:require ["fs" :as fs]
             ["os" :as os]
             ["path" :as path]
@@ -9,9 +8,7 @@
             [codecloud.io.mcp-stdio :as mcp-stdio]))
 
 (def ^:private stand-in-source
-  "A server that answers initialize, lists one tool, pings the client
-  once initialized, and acts out a failing, a silent, and a crashing
-  tool."
+  "One tool fails, one stays silent, and one crashes."
   (string/join
    "\n"
    ["const readline = require('readline');"
@@ -55,7 +52,8 @@
   (async done
     (let [client-holder (atom nil)
           exits (atom [])
-          logged (atom [])]
+          logged (atom [])
+          listing-milliseconds 2000]
       (-> (mcp-stdio/start! {:command (.-execPath js/process)
                              :arguments [(stand-in-path)]
                              :environment {"CODECLOUD_TEST" "1"}
@@ -64,10 +62,9 @@
                              :on-log #(swap! logged conj %)})
           (.then (fn [client]
                    (reset! client-holder client)
-                   (is (= {"name" "stand-in" "version" "1"} (:server-info client)))
-                   (mcp-stdio/list-tools! client)))
-          (.then (fn [tools]
-                   (is (= ["echo"] (map #(get % "name") tools)))
+                   (mcp-stdio/request! client "tools/list" {} listing-milliseconds)))
+          (.then (fn [listing]
+                   (is (= ["echo"] (map #(get % "name") (get listing "tools"))))
                    (mcp-stdio/call-tool! @client-holder "echo" {"words" "hello" "lines" [1 2]})))
           (.then (fn [result]
                    (is (= [{"type" "text" "text" "{\"words\":\"hello\",\"lines\":[1,2]} after a ping"}] (get result "content"))
@@ -89,9 +86,8 @@
                    (is (string/includes? (.-message error) "with code 3: crashing now"))
                    (is (= ["crashing now"] @logged) "standard error reaches the log")
                    (is (= 1 (count @exits)))
-                   (is (not (mcp-stdio/running? @client-holder)))
-                   (mcp-stdio/list-tools! @client-holder)))
-          (.then (fn [_tools] (is false "a stopped server cannot answer"))
+                   (mcp-stdio/call-tool! @client-holder "echo" {})))
+          (.then (fn [_result] (is false "a stopped server cannot answer"))
                  (fn [error] (is (= "MCP_EXITED" (.-code error)))))
           (.catch (fn [error] (is (nil? error) (str "the session failed: " (.-message error)))))
           (.finally (fn []

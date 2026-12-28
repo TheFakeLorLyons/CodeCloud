@@ -4,7 +4,8 @@
 import { Side, START } from "./maze.js";
 import { stalk } from "./smiler.js";
 
-const MOVES = new Map([["w", Side.NORTH], ["a", Side.WEST], ["s", Side.SOUTH], ["d", Side.EAST]]);
+const { NORTH, EAST, SOUTH, WEST } = Side;
+const MOVES = new Map([["w", NORTH], ["a", WEST], ["s", SOUTH], ["d", EAST]]);
 const WAIT = "x";
 const WATER_RESTORES = 4;
 
@@ -19,9 +20,7 @@ export class Escape {
     this.smiler = level.smiler;
   }
 
-  draw() {
-    return this.level.draw(this.player, this.smiler, this.water);
-  }
+  draw = () => this.level.draw(this.player, this.smiler, this.water);
 
   *play(moves) {
     const { maze, theme } = this.level;

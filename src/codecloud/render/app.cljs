@@ -1,9 +1,10 @@
 (ns codecloud.render.app
-  "Wires the interface state to the three.js scene, overlay, input, and
-  frame loop. The transport offers :send!, :subscribe!, :view-state, and
+  "The cloud view: its state, three.js scene, overlay, input, and frame
+  loop. The transport gives :send!, :subscribe!, :view-state, and
   :save-view-state!."
   (:require [codecloud.languages.catalog :as catalog]
             [codecloud.presentation.arrangement :as arrangement]
+            [codecloud.presentation.committed-view :as committed-view]
             [codecloud.presentation.display-settings :as display-settings]
             [codecloud.presentation.editor-features :as editor-features]
             [codecloud.presentation.focus :as focus]
@@ -13,7 +14,9 @@
             [codecloud.presentation.palette :as palette]
             [codecloud.presentation.scene :as scene]
             [codecloud.presentation.shown :as shown]
+            [codecloud.presentation.side-by-side :as side-by-side]
             [codecloud.presentation.sky-state :as sky-state]
+            [codecloud.presentation.switches :as switches]
             [codecloud.presentation.ui-state :as ui-state]
             [codecloud.presentation.windows-state :as windows-state]
             [codecloud.presentation.zoom :as zoom]
@@ -55,31 +58,25 @@
 (declare run-effect!)
 
 (def ^:private overlay-only-keys
-  "State only the panes and bars over the cloud show, whose changes leave
-  the drawing of the cloud as it was, such as output arriving in a shell
-  tab."
-  #{:repl :assistant :status :notices :agents :commits :history-status :arrange-open? :totals-open?
-    :title-summary-hidden? :inspector-minimized? :inspector-hidden? :named-views :views-open? :open-folders :menu
-    :legend-open? :chord :ignored-open? :ignored-listing :open-ignored-folders :windows-menu-open? :requested-sources
-    :jump-trail :preview})
+  "State the cloud itself doesn't draw, such as a shell's output."
+  (into #{:repl :assistant :status :notices :agents :commits :history-status :arrange-open? :totals-open?
+          :title-summary-hidden? :inspector-minimized? :inspector-hidden? :named-views :views-open? :open-folders :menu
+          :legend-open? :chord :ignored-open? :ignored-listing :open-ignored-folders :windows-menu-open? :requested-sources
+          :jump-trail :preview}
+        (keys switches/views-sections)))
 
-(defn- cloud-touched?
-  "True when a state change reaches what the cloud draws."
-  [before after]
+(defn- cloud-touched? [before after]
   (not (every? (fn [[state-key value]]
                  (or (contains? overlay-only-keys state-key) (identical? value (get before state-key))))
                after)))
 
 (defn- keep-drawing!
-  "Draws every frame the display offers for a moment after now, as after
-  anything the viewer sees change."
+  "At the display's full rate for a moment, after anything the viewer sees change."
   [app]
   (let [linger-milliseconds 500]
     (swap! (:frame app) assoc :busy-until (+ (js/performance.now) linger-milliseconds))))
 
-(defn- editing-moved?
-  "True when the caret, the selection, or the text being edited changed."
-  [before after]
+(defn- editing-moved? [before after]
   (let [path (get-in after [:editing :path])
         before-buffer (get-in before [:buffers path])
         after-buffer (get-in after [:buffers path])]
@@ -90,15 +87,38 @@
              (not= (:anchor before-buffer) (:anchor after-buffer))))))
 
 (defn- buffer-lines
-  "The lines of each open buffer by path, which a moved caret leaves as
-  they were."
+  "Stays equal while only the caret moves."
   [state]
   (reduce-kv (fn [by-path path buffer] (assoc by-path path (:lines buffer))) {} (:buffers state)))
 
+(defn- side-by-side-pages
+  "{id page}, each kept until its text or shape changes. While new text is
+  on its way the page keeps its shape without its :source-key, so the text
+  is asked for."
+  [{:keys [frame]} state compared visuals character-width pinned-ids]
+  (let [kept (:side-by-side-pages @frame)]
+    (into {}
+          (keep (fn [[namespace-id {:keys [own-side versions text-here?]}]]
+                  (let [column-pairs (if (contains? pinned-ids namespace-id)
+                                       1
+                                       (get-in visuals [namespace-id :geometry :columns]))
+                        inputs [own-side versions column-pairs character-width]
+                        earlier (get kept namespace-id)]
+                    (cond
+                      (nil? column-pairs) nil
+                      (= inputs (:inputs earlier)) [namespace-id earlier]
+                      text-here?
+                      (let [build-number (:committed-builds (swap! frame update :committed-builds (fnil inc 0)))
+                            files (committed-view/both-versions state namespace-id)]
+                        [namespace-id (assoc (side-by-side/page files own-side column-pairs character-width)
+                                             :inputs inputs
+                                             :source-key [:side-by-side namespace-id build-number])])
+                      earlier [namespace-id (dissoc earlier :source-key :inputs)]))))
+          compared)))
+
 (defn- sync-view!
-  "Brings the scene and overlay in line with a state change, rebuilding page
-  bases only when what shows or how changes. While a file is edited, a new
-  snapshot leaves the layout still under the caret."
+  "Rebuilds page bases only when what shows or how changes. While a file is
+  edited, a new snapshot leaves the layout still."
   [app before after]
   (let [frame (:frame app)
         shown (:visible-snapshot after)
@@ -115,28 +135,35 @@
         pinned-ids (windows-state/pinned-page-ids after)
         pinned-changed? (not= (windows-state/pinned-page-ids before) pinned-ids)
         committed-view (:committed-view after)
-        committed-changed? (not= (:committed-view before) committed-view)]
+        compared (committed-view/compared after)
+        compared-changed? (not= (:compared @frame) compared)
+        committed-changed? (or compared-changed? (not= (:committed-view before) committed-view))]
     (when committed-changed?
-      ;; What lies under the pointer moved with the page's new shape.
+      ;; The page's new shape changed what is under the pointer.
       (swap! frame assoc-in [:pointer :moved?] true))
     (when (and (or look-changed? buffers-changed? pinned-changed? committed-changed?) shown)
       (let [previous-visuals (:visuals @frame)
-            visible-ids (shown/visible-ids after)
+            visible-ids (:visible-ids after)
             bases (if layout-changed?
-                    (cond-> (scene/page-bases shown (:arrangement after) visible-ids character-width)
+                    (cond-> (scene/page-bases shown (:arrangement after) visible-ids character-width (:bases @frame))
                       (pairing/pairs? (:arrangement after) (:header-mode after)) pairing/paired)
                     (:bases @frame))
             plain-visuals (if look-changed?
                             (scene/page-visuals shown after bases)
                             (:plain-visuals @frame))
-            visuals (cond-> (scene/shaped-by-buffers plain-visuals after character-width)
+            own-shapes (scene/shaped-by-buffers plain-visuals after character-width)
+            side-by-side (when compared (side-by-side-pages app after compared own-shapes character-width pinned-ids))
+            visuals (cond-> own-shapes
                       committed-view (scene/shaped-as-committed committed-view character-width)
-                      (or (seq (:buffers after)) committed-view) pairing/reshaped
-                      (seq pinned-ids) (scene/pinned-shapes pinned-ids character-width))
+                      side-by-side (scene/shaped-side-by-side side-by-side)
+                      (or (seq (:buffers after)) committed-view side-by-side) pairing/reshaped
+                      (seq pinned-ids) (scene/pinned-shapes (remove #(contains? side-by-side %) pinned-ids) character-width))
             held? (and (:editing after) shown-changed? (not width-changed?) (not arrangement-changed?)
                        (not pairing-changed?) (= visible-ids (:placed-ids @frame)))
+            ;; The cloud makes no room for old code, so a toggle moves nothing.
+            placed-visuals (into visuals (select-keys own-shapes (keys side-by-side)))
             place! (fn [rebuild]
-                     (placement/sync! app {:visuals visuals
+                     (placement/sync! app {:visuals placed-visuals
                                            :previous-visuals previous-visuals
                                            :snapshot shown
                                            :visible-ids visible-ids
@@ -147,6 +174,8 @@
                :bases bases
                :plain-visuals plain-visuals
                :visuals visuals
+               :compared compared
+               :side-by-side-pages side-by-side
                :directory-visuals (scene/directory-visuals visuals (:cloud-name after))
                :visuals-character-width character-width)
         (cond
@@ -169,9 +198,8 @@
       (hud/update-hud! (:hud app) after)
       (sessions/sync! (:sessions app) app after))))
 
-(defn dispatch!
-  "Applies an event to the interface state, updates the view, and carries
-  out the resulting effects."
+(defn- dispatch!
+  "Handles an event, updates the view, and runs the effects."
   [app event]
   (let [before @(:state app)
         {:keys [state effects]} (ui-state/handle before event)]
@@ -183,8 +211,8 @@
 (defn- run-effect! [app [effect-kind payload]]
   (when (contains? #{:fly-to :fly-to-line :return-to :fly-to-view :fly-to-window :frame-all :frame-directory :arrive} effect-kind)
     (placement/presettle! app)
-    ;; A flight takes the camera as the viewer's own moves do, so a
-    ;; refit asked for before it never pulls the camera away after.
+    ;; A flight counts as the viewer's own move, so an earlier refit never
+    ;; pulls the camera away.
     (swap! (:frame app) assoc :user-moved? true :last-interaction (js/performance.now)))
   (case effect-kind
     :send ((get-in app [:transport :send!]) payload)
@@ -195,19 +223,19 @@
     :fly-to (flights/fly-to-page! app payload)
     :fly-to-line (let [following? (= :following (:framing payload))
                        ;; Following an agent keeps more of the page in view
-                       ;; than flying to a place the viewer chose.
+                       ;; than a flight the viewer asked for.
                        reading-share (if following? 0.6 0.85)]
-                   ;; An agent reading a file whole is followed to the
-                   ;; whole page, since no line is where it reads.
+                   ;; An agent reading a file whole is followed to the whole
+                   ;; page.
                    (if (and following? (:whole? payload))
                      (flights/fly-to-page! app (:namespace-id payload))
                      (flights/fly-to-line! app payload reading-share 1.1)))
-    ;; Back or forward along the jumps, framed as the jump itself framed
-    ;; its definition.
+    ;; Framed as the jump itself framed its definition.
     :return-to (flights/return-to! app payload 0.85 1.1)
     :fly-to-view (flights/fly-to-view! app payload 1.1)
     :note-departure (dispatch! app [:departed {:from (gestures/departure app) :to payload}])
     :reveal-line (flights/reveal-line! app payload)
+    :keep-in-view (flights/keep-in-view! app payload)
     :focus-find (hud/focus-find! (:hud app) payload)
     :focus-editor (typing/focus! (:input app))
     :frame-all (do (flights/set-down-everything! app)
@@ -224,21 +252,25 @@
 ;; Source text
 
 (defn- source-keys-of
-  "Source keys of every namespace in `snapshot`, kept while the snapshot
-  shows, so frames look text up without building keys again."
+  "{:source-keys :drawn-keys}, kept while the snapshot shows."
   [app snapshot]
-  (let [{:keys [source-keys-for source-keys]} @(:frame app)]
-    (if (identical? source-keys-for snapshot)
-      source-keys
-      (let [computed (into {}
-                           (map (fn [namespace-id] [namespace-id (shown/source-key snapshot namespace-id)]))
-                           (keys (:namespaces snapshot)))]
-        (swap! (:frame app) assoc :source-keys-for snapshot :source-keys computed)
+  (let [{kept-for :snapshot :as kept} (:source-keys @(:frame app))]
+    (if (identical? kept-for snapshot)
+      kept
+      (let [source-keys (into {}
+                              (map (fn [namespace-id] [namespace-id (shown/source-key snapshot namespace-id)]))
+                              (keys (:namespaces snapshot)))
+            computed {:snapshot snapshot
+                      :source-keys source-keys
+                      :drawn-keys (into {}
+                                        (map (fn [[namespace-id node]]
+                                               [namespace-id (shown/drawn-source-key (get source-keys namespace-id) node)]))
+                                        (:namespaces snapshot))}]
+        (swap! (:frame app) assoc :source-keys computed)
         computed))))
 
 (defn- with-host-tokens
-  "`source` whose files carry the tokens the host gave for their content,
-  from VS Code's grammar and its language features."
+  "Adds the tokens from VS Code's grammar and language features."
   [state source node]
   (let [content-keys (into {} (map (juxt :path :content-key)) (:files node))
         kept-tokens (fn [intent path] (seq (editor-features/kept state intent path (get content-keys path))))]
@@ -250,8 +282,7 @@
                                               semantic-tokens (assoc :semantic-tokens semantic-tokens))))))))
 
 (defn- with-change-bases
-  "`source` whose changed files carry the committed text to tint their lines
-  against."
+  "Adds the committed text, to mark changed lines."
   [source node]
   (let [base-texts (into {} (keep (fn [{:keys [path base-text]}] (when base-text [path base-text]))) (:files node))]
     (cond-> source
@@ -261,9 +292,7 @@
                                                        file)))))))
 
 (defn- committed-source
-  "The source of the page shown as committed, as {:source-key :lines},
-  built once while the same committed view shows the same text. Both
-  versions are lexed by the built-in lexicons, so they color alike."
+  "Both versions use the built-in lexicons, so they color alike."
   [{:keys [frame]} committed-view node files buffers]
   (let [inputs (into [committed-view files] (map #(get-in buffers [(:path %) :lines])) (:files node))
         {cached-inputs :inputs cached-source :source} (:committed-source @frame)]
@@ -280,34 +309,38 @@
         (swap! frame assoc :committed-source {:inputs inputs :source source})
         source))))
 
-(defn- drawn-source-keys
-  "Function from namespace id to the key drawing caches take for its page."
-  [app snapshot]
-  (let [source-keys (source-keys-of app snapshot)]
-    (fn [namespace-id]
-      (shown/drawn-source-key (get source-keys namespace-id) (get-in snapshot [:namespaces namespace-id])))))
-
 (defn- source-lookup
-  "Function from namespace id to its source in the shown snapshot when the
-  text is here, as {:source-key :files}, or for a page with edited files
-  in the working tree or shown as committed, {:source-key :lines} holding
-  the text it draws."
+  "(fn [namespace-id]) giving {:source-key :files}, or {:source-key :lines}
+  for a page being edited, shown as committed, or side by side."
   [app]
   (let [{:keys [snapshot sources buffers committed-view] :as state} @(:state app)
-        source-keys (source-keys-of app snapshot)
+        {:keys [source-keys]} (source-keys-of app snapshot)
+        {:keys [side-by-side-pages]} @(:frame app)
         edited? (and (seq buffers) (= :working-tree (:id snapshot)))]
     (fn [namespace-id]
       (when-let [source-key (get source-keys namespace-id)]
         (let [files (get sources source-key)
               node (get-in snapshot [:namespaces namespace-id])]
-          (or (when (and files (= namespace-id (:namespace-id committed-view)))
-                (committed-source app committed-view node files buffers))
-              (when edited?
-                (editing-view/edited-source app namespace-id node files buffers))
-              (when files
-                (with-host-tokens state
-                  (with-change-bases {:source-key (shown/drawn-source-key source-key node) :files files} node)
-                  node))))))))
+          (if-let [side-by-side (get side-by-side-pages namespace-id)]
+            (when (:source-key side-by-side) side-by-side)
+            (or (when (and files (= namespace-id (:namespace-id committed-view)))
+                  (committed-source app committed-view node files buffers))
+                (when edited?
+                  (editing-view/edited-source app namespace-id node files buffers))
+                (when files
+                  (with-host-tokens state
+                    (with-change-bases {:source-key (shown/drawn-source-key source-key node) :files files} node)
+                    node)))))))))
+
+(defn- drawn-key-lookup
+  "(fn [namespace-id]) giving the key of the source a page draws."
+  [app snapshot]
+  (let [{:keys [drawn-keys]} (source-keys-of app snapshot)
+        {:keys [side-by-side-pages]} @(:frame app)]
+    (if (seq side-by-side-pages)
+      (fn [namespace-id]
+        (or (get-in side-by-side-pages [namespace-id :source-key]) (get drawn-keys namespace-id)))
+      (or drawn-keys {}))))
 
 (defn- request-wanted-sources! [app now wanted-ids]
   (let [request-interval 150]
@@ -318,8 +351,7 @@
 ;; Each frame
 
 (defn- folder-cloud-presence!
-  "Eases the folder clouds in while the arrangement gathers folders and
-  out while it does not, returning how present they are this frame."
+  "Eased from 0 to 1 as the arrangement gathers folders."
   [app shown? elapsed]
   (let [wanted (if shown? 1 0)
         current (:folder-presence @(:frame app) wanted)
@@ -328,20 +360,23 @@
     (swap! (:frame app) assoc :folder-presence presence)
     presence))
 
-(defn- folder-members
-  "Folders with their pages as drawn this frame. Moved or carried pages
-  float outside their folder's cloud."
+(defn- ids-outside-folders
+  "Moved, pinned, and carried pages."
   [app]
-  (let [{:keys [directory-visuals visuals carried]} @(:frame app)
-        moved-ids (cond-> (into (set (keys (:moved-pages @(:state app)))) (windows-state/pinned-page-ids @(:state app)))
-                    carried (conj (:id carried)))
+  (let [state @(:state app)
+        {:keys [carried]} @(:frame app)]
+    (cond-> (into (set (keys (:moved-pages state))) (windows-state/pinned-page-ids state))
+      carried (conj (:id carried)))))
+
+(defn- folder-members [app outside-ids]
+  (let [{:keys [directory-visuals visuals]} @(:frame app)
         page-layer (:page-layer app)]
     (into {}
           (map (fn [[path {:keys [member-ids emphasis hue]}]]
                  [path {:emphasis emphasis
                         :hue hue
                         :members (keep (fn [id]
-                                         (when-let [page-object (when-not (contains? moved-ids id)
+                                         (when-let [page-object (when-not (contains? outside-ids id)
                                                                   (pages/page-of page-layer id))]
                                            (when-let [position (:position page-object)]
                                              {:id id
@@ -352,13 +387,12 @@
           directory-visuals)))
 
 (defn- edge-ends
-  "Function from namespace id to where its page's edges start this frame,
-  as {:position :radius :presence :color}, worked out once per page."
+  "(fn [namespace-id]) giving {:position :radius :presence :color} this frame."
   [app display-mode]
-  (let [found (volatile! {})]
+  (let [found (js/Map.)]
     (fn [namespace-id]
-      (if-let [[_ ends] (find @found namespace-id)]
-        ends
+      (if (.has found namespace-id)
+        (.get found namespace-id)
         (let [ends (when-let [page-object (pages/page-of (:page-layer app) namespace-id)]
                      (when-let [position (when-not (:clip page-object) (:position page-object))]
                        (let [{:keys [width height]} (pages/shape page-object display-mode)]
@@ -366,7 +400,7 @@
                           :radius (* 0.5 (min width height))
                           :presence (min 1 (* 1.4 (:opacity page-object 0)))
                           :color (:accent page-object)})))]
-          (vswap! found assoc namespace-id ends)
+          (.set found namespace-id ends)
           ends)))))
 
 (defn- maybe-tick-playback! [app now]
@@ -380,8 +414,7 @@
                            (dispatch! app [:playback-tick])))))))
 
 (defn- save-view-state!
-  "Remembers the camera every few seconds when it has moved, so reopening
-  the cloud returns to the same view."
+  "Every few seconds while the camera moves, so reopening returns to the same view."
   [app now]
   (let [save-interval 2500
         {:keys [last-view-save saved-view]} @(:frame app)]
@@ -398,8 +431,7 @@
             (save! view)))))))
 
 (defn- pages-in-view
-  "Ids of the pages on screen and solid enough to read, the largest
-  first."
+  "Largest first, and solid enough to read."
   [app]
   (let [least-opacity 0.12]
     (->> (pages/all-pages (:page-layer app))
@@ -409,8 +441,7 @@
          (map :id))))
 
 (defn- report-focus!
-  "Tells the host what the person is looking at, about once a second
-  while it changes, for agents asking about the person's view."
+  "For agents that ask. Once a second while it changes."
   [app now]
   (let [report-interval 1000
         {:keys [last-focus-report reported-focus]} @(:frame app)]
@@ -431,9 +462,8 @@
              :last-push now))))
 
 (defn- advance-clock!
-  "Advances the clock and the light, returning {:elapsed :time :motion
-  :night :ink :theme-key}. Reduced motion stops time and turns the light
-  at once."
+  "{:elapsed :time :motion :night :ink :theme-key}. Reduced motion stops
+  time and turns the light at once."
   [app now]
   (let [frame @(:frame app)
         state @(:state app)
@@ -452,9 +482,8 @@
     {:elapsed elapsed :time clock :motion motion :night night :ink ink :theme-key theme-key}))
 
 (defn- draw-pages!
-  "Places, fades, and draws every page, and asks the host for the source
-  text that pages want. A frame drawn at rest spends longer drawing text
-  and minimaps, since fewer frames come then."
+  "Also asks for the source text pages want. A frame at rest spends longer
+  on text and minimaps."
   [app now {:keys [elapsed motion ink theme-key] clock :time}]
   (let [state @(:state app)
         moving-build-milliseconds 4
@@ -480,7 +509,7 @@
                                          :code-colors (display-settings/shown-code-colors state)
                                          :device-pixel-ratio (.getPixelRatio ^js (:renderer app))
                                          :source-of (source-lookup app)
-                                         :source-key-of (drawn-source-keys app (:snapshot state))
+                                         :source-key-of (drawn-key-lookup app (:snapshot state))
                                          :build-budget (if (:resting? @(:frame app))
                                                          resting-build-milliseconds
                                                          moving-build-milliseconds)
@@ -490,19 +519,22 @@
                                          :lifted-ids (flights/lifted-ids app)
                                          :examined-id (:examined-id @(:frame app))
                                          :pinned (grid/pinned-pages app)
-                                         :grid-area (:grid-area @(:frame app))})]
+                                         :grid-area (grid/shown-area app)})]
     (request-wanted-sources! app now wanted-ids)))
 
 (defn- draw-folder-clouds!
-  "Gathers each folder's pages in a cloud while the arrangement keeps
-  folders together, and remembers where the clouds fall on screen."
+  "Remembers where they fall on screen."
   [app {:keys [elapsed motion night] clock :time}]
   (let [{:keys [arrangement active-layers layer-registry tint-clouds?] :as state} @(:state app)
         folder-clouds? (arrangement/shows-folder-clouds? arrangement)
         presence (folder-cloud-presence! app folder-clouds? elapsed)
         least-presence 0.01
+        shown? (> presence least-presence)
+        outside-ids (ids-outside-folders app)
+        {:keys [directory-visuals visuals]} @(:frame app)
         extents (folders/update-folders! (:folder-layer app)
-                                         {:folders (if (> presence least-presence) (folder-members app) {})
+                                         {:folders-of #(if shown? (folder-members app outside-ids) {})
+                                          :pages-key [directory-visuals visuals outside-ids (pages/placing (:page-layer app))]
                                           :tint (when-not (layers/colored-alone? layer-registry active-layers)
                                                   (layers/cloud-tint active-layers tint-clouds?))
                                           :presence presence
@@ -512,10 +544,7 @@
                                           :look (:folders (display-settings/shown-environment state))})]
     (swap! (:frame app) assoc :folder-screens (if folder-clouds? (overlay/folder-screens app extents) {}))))
 
-(defn- draw-edges-and-backdrop!
-  "Moves the dependency edges with their pages and turns the backdrop with
-  the camera."
-  [app {:keys [elapsed motion night ink] clock :time}]
+(defn- draw-edges-and-backdrop! [app {:keys [elapsed motion night ink] clock :time}]
   (let [{:keys [width height]} (camera/viewport app)
         ^js camera (:camera app)
         pixel-ratio (.getPixelRatio ^js (:renderer app))]
@@ -533,10 +562,7 @@
                                {:time clock :night night :dusk (sky-state/dusk-amount night) :motion motion
                                 :elapsed elapsed :viewport-height height :pixel-ratio pixel-ratio})))
 
-(defn- update-editing!
-  "Draws the caret and the selection on the page being edited and keeps
-  the keyboard's text area beside the caret."
-  [app now theme-key]
+(defn- update-editing! [app now theme-key]
   (let [{:keys [editing buffers]} @(:state app)
         buffer (get buffers (:path editing))
         page-object (when editing (pages/page-of (:page-layer app) (:namespace-id editing)))]
@@ -552,11 +578,7 @@
     (when-let [point (and page-object buffer (editing-view/caret-screen-point page-object buffer))]
       (typing/place! (:input app) point (:pixels-per-unit page-object)))))
 
-(defn- update-overlay!
-  "Refreshes what floats over the scene: the hovered thing, the inspect
-  key's lights, labels, the caret, evaluation results, where agents work,
-  the definition preview, the tooltip, and the dive ring."
-  [app now theme-key]
+(defn- update-overlay! [app now theme-key]
   (when (or (navigation/flying? (:controller app)) (placement/spacing-moving? app))
     (swap! (:frame app) assoc-in [:pointer :moved?] true))
   (overlay/refresh-hover! app)
@@ -586,12 +608,12 @@
                                               :code-colors (display-settings/shown-code-colors state)})))
 
 (defn- render!
-  "Draws the backdrop and the cloud, then each grid cell over them, then
-  the windows below the canvas."
+  "The cloud, then the grid's cells over it, then the windows below the canvas."
   [app]
   (let [^js renderer (:renderer app)
         {backdrop-scene :scene backdrop-camera :camera} (:backdrop app)]
     (grid/assign-layers! app)
+    (pages/draw-bodies! (:page-layer app) (windows/hole-depths (:windows app) app))
     (.setClearColor renderer 0x000000 1)
     (.clear renderer)
     (.render renderer backdrop-scene backdrop-camera)
@@ -614,6 +636,7 @@
     (flights/frame-when-settled! app)
     (flights/advance-arrival! app now)
     (flights/advance-waiting-flight! app)
+    (flights/advance-line-to-keep! app)
     (maybe-tick-playback! app now)
     (update-overlay! app now (:theme-key clock))
     (save-view-state! app now)
@@ -621,8 +644,7 @@
     (render! app)))
 
 (defn- report-frame-error!
-  "Logs a failed frame to the console, and to the host once per distinct
-  message."
+  "Tells the host once for each message."
   [app error]
   (let [message (str "A frame of the cloud failed: " (or (.-message error) error))]
     (js/console.error error)
@@ -631,9 +653,7 @@
       ((get-in app [:transport :send!]) (protocol/message :view/log {:message message})))))
 
 (defn- moving?
-  "True while anything the next frame shows moves: the pointer, a drag or
-  carry, a selection, a flight, pages moving, fading, or drawing their text,
-  or the layout settling."
+  "Something will look different next frame."
   [app]
   (let [{:keys [pointer drag carried selecting arrival waiting-flight]} @(:frame app)]
     (boolean (or (:moved? pointer) drag carried selecting arrival waiting-flight
@@ -643,8 +663,7 @@
                  (placement/spacing-moving? app)))))
 
 (defn- camera-moved!
-  "True when the camera stands, looks, or sees differently than at the last
-  frame, which keeps the frames coming while it glides to rest."
+  "Keeps frames coming while the camera glides to rest."
   [app]
   (let [^js camera (:camera app)
         {:keys [^js seen-world ^js seen-projection]} @(:frame app)
@@ -658,21 +677,19 @@
     moved?))
 
 (defn- resting?
-  "True when frames cost enough to spare, nothing moves, and nothing the
-  cloud draws changed for a moment."
+  "Frames are costly, and nothing has changed for a moment."
   [app now]
   (let [{:keys [busy-until frame-cost] :or {busy-until 0 frame-cost 0}} @(:frame app)
         costly-milliseconds 6]
     (and (> frame-cost costly-milliseconds) (> now busy-until) (not (moving? app)))))
 
 (defn- frame-due?
-  "True when a frame is due: at the environment's rate, or for a large
-  resting cloud only so often that drawing takes a fifth of the time, yet at
-  least once a second, and a third of the time while minimaps wait."
+  "A large cloud at rest draws only as often as takes a fifth of the time,
+  or a third while minimaps wait, and at least once a second."
   [app now resting]
   (let [{:keys [drawn-at frame-cost] :or {drawn-at 0 frame-cost 0}} @(:frame app)
-        ;; A frame arriving this much early still counts, so a 30 frame
-        ;; limit on a 60 Hz display draws every second frame.
+        ;; A frame this early still counts, so a limit of 30 on a 60 Hz
+        ;; display draws every second one.
         early-milliseconds 4
         drawing-share 0.2
         building-share 0.35
@@ -687,15 +704,13 @@
     (>= (- now drawn-at) (max environment-wait resting-wait))))
 
 (defn- frame!
-  "Draws one frame when one is due and asks for the next, even when this
-  one failed, so one bad frame never stops the cloud. What the frame cost
-  sets how often a still cloud draws."
+  "Asks for the next frame even when this one fails."
   [app now]
   (let [resting (resting? app now)]
     (when (frame-due? app now resting)
       (swap! (:frame app) assoc :drawn-at now :resting? resting)
       (let [started (js/performance.now)
-            ;; How much the latest frame counts against those before it.
+            ;; The latest frame's weight against those before it.
             latest-weight 0.25]
         (try
           (draw-frame! app now)
@@ -730,8 +745,7 @@
       (swap! (:frame app) assoc :restored-view? true :saved-view view-state))))
 
 (defn- measure-editor-font!
-  "Measures the editor font's character width once the font is ready, and
-  relays out the pages when it changed."
+  "Once the font is ready. Lays the pages out again when the width changed."
   [app]
   (let [width (text/character-width (camera/editor-font @(:state app)))]
     (when (not= width (:character-width @(:frame app)))
@@ -740,8 +754,7 @@
         (sync-view! app state state)))))
 
 (defn- settle-sky!
-  "Shows the sky that the host's first settings ask for at once, with no
-  easing from the sky shown before they arrived."
+  "Without easing, for the host's first settings."
   [app]
   (let [state @(:state app)
         night (sky-state/night-amount (:light (display-settings/shown-environment state)) (:theme-kind state) (local-hour))
@@ -750,9 +763,8 @@
     (hud/apply-theme! (:hud app) theme-key)))
 
 (defn- on-host-message!
-  "Takes a host message into the view's state, learning the init's languages
-  first. A terminal's output goes straight to its terminal, so a busy
-  program costs the cloud nothing."
+  "A terminal's output goes straight to its terminal, so a busy program
+  costs the cloud nothing."
   [app message]
   (when (= :host/init (:type message))
     (catalog/learn-editor-languages! (:editor-languages message)))
@@ -768,15 +780,13 @@
           (.then measure! measure!)))))
 
 (defn- first-guess-night
-  "Night amount to show before the host says anything. VS Code marks a
-  webview's body with the kind of the editor's theme."
+  "Until the host says. VS Code marks a webview's body with the theme's kind."
   []
   (if (some-> js/document .-body .-classList (.contains "vscode-light")) 0.0 1.0))
 
 (defn- create-renderer
-  "A WebGL renderer drawing into `container`, clearing only when told, since
-  the sky, cloud, and grid cells draw in passes. Its canvas has alpha, so
-  windows below show through its holes."
+  "Clears only when told, since the frame draws in passes. The canvas has
+  alpha for the windows below."
   [^js container]
   (let [^js renderer (three/WebGLRenderer. #js {:antialias true :alpha true :powerPreference "high-performance"})]
     (set! (.-autoClear renderer) false)
@@ -785,10 +795,7 @@
     (.appendChild container (.-domElement renderer))
     renderer))
 
-(defn- initial-frame
-  "What the frame loop knows before the first frame, showing the sky for
-  `night`."
-  [night]
+(defn- initial-frame [night]
   {:night night
    :theme-key (palette/theme-key (sky-state/ink-amount night))
    :character-width 0.5
@@ -798,16 +805,14 @@
    :reduced-motion? (reduced-motion?)})
 
 (defn- start-frames!
-  "Starts the frame loop once the labels' font has loaded, or failed to,
-  so the first labels are measured in the right font."
+  "Waits for the labels' font, so labels are measured in it."
   [app]
   (let [begin! #(js/requestAnimationFrame (fn [now] (frame! app now)))]
     (-> (.load (.-fonts js/document) (str "700 16px " text/label-font-family))
         (.then begin! begin!))))
 
 (defn start!
-  "Starts the cloud view in `container`, talking to the host through
-  `transport`. Returns the app map."
+  "Returns the app map."
   [^js container transport]
   (let [renderer (create-renderer container)
         near-plane 0.5
@@ -829,7 +834,7 @@
              :backdrop (backdrop/create-backdrop)
              :folder-layer (folders/create-layer scene)
              :edge-layer (edges/create-layer scene)
-             :page-layer (pages/create-layer scene)
+             :page-layer (pages/create-layer scene renderer)
              :labels label-layer
              :results (results/create-layer (:root label-layer))
              :presence (presence-view/create-layer (:root label-layer) dispatch-to-app!)
@@ -848,7 +853,7 @@
              :state (atom ui-state/initial-state)
              :frame (atom frame)}]
     (reset! app-holder app)
-    (reset! (:app window-layer) app)
+    (swap! (:state window-layer) assoc :app app)
     (hud/apply-theme! hud-instance (:theme-key frame))
     (resize! app)
     (.observe (js/ResizeObserver. #(resize! app)) container)

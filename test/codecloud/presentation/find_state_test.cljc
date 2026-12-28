@@ -4,12 +4,12 @@
             [codecloud.presentation.find-state :as find-state]))
 
 (defn- find-of
-  "The find for `query`, with `switches` such as :case? true."
+  "`switches` such as :case? true."
   [query & {:as switches}]
   (merge find-state/initial {:query query} switches))
 
 (defn- spans
-  "Each match of `find` in `lines` as [from to]."
+  "[[from to]]."
   [lines find-session language]
   (mapv (juxt :from :to) (find-state/matches lines find-session language)))
 

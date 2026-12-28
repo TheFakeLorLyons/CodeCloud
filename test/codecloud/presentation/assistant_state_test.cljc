@@ -1,13 +1,11 @@
 (ns codecloud.presentation.assistant-state-test
-  "Checks the assistant pane's state as it opens beside the other side
-  panes, asks with and without a model, takes the conversation the host
-  sends, and finds the places an answer names among the cloud's files."
   (:require [clojure.test :refer [deftest is testing]]
             [codecloud.presentation.assistant-state :as assistant-state]
+            [codecloud.presentation.event-runs :as event-runs]
             [codecloud.presentation.ui-state :as ui-state]))
 
 (defn- run-events [state events]
-  (ui-state/handle-all state events))
+  (event-runs/handle-all state events))
 
 (defn- sent [effects]
   (keep (fn [[effect-kind message]] (when (= :send effect-kind) message)) effects))

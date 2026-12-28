@@ -1,14 +1,11 @@
 (ns codecloud.vscode.api
-  "The VS Code API slice CodeCloud uses, as functions over Clojure data,
-  split by area under codecloud.vscode.api. Only these namespaces touch
-  the vscode module. This one holds the module, VS Code's folder and
-  version, disposables, files, URIs, and positions, commands, and the MCP
-  servers VS Code's own agents are offered.")
+  "The part of VS Code's API that CodeCloud uses, over Clojure data. Only
+  this namespace and those under it touch the vscode module.")
 
 (def ^js vscode (js/require "vscode"))
 
 (defn app-root
-  "The folder VS Code runs from, where its own modules are."
+  "Where VS Code's own modules are."
   []
   (.. vscode -env -appRoot))
 
@@ -16,13 +13,13 @@
   (.-version vscode))
 
 (defn disposable
-  "A VS Code disposable that runs `dispose!` once."
+  "Runs `dispose!` once."
   [dispose!]
   (let [Disposable (.-Disposable vscode)]
     (Disposable. dispose!)))
 
 (defn dispose!
-  "Disposes every disposable given, skipping nils."
+  "Skips nils."
   [disposables]
   (doseq [^js item disposables]
     (when item (.dispose item))))
@@ -30,11 +27,14 @@
 (defn file-uri [file-path]
   (.file (.-Uri vscode) file-path))
 
+(defn parsed-uri [uri-text]
+  (.parse (.-Uri vscode) uri-text true))
+
 (defn uri-path [^js uri]
   (.-fsPath uri))
 
 (defn on-disk?
-  "True when a URI names a file that Node can read directly."
+  "Node can read it."
   [^js uri]
   (= "file" (.-scheme uri)))
 
@@ -42,16 +42,12 @@
   (.apply (.. vscode -Uri -joinPath) nil (into-array (cons base segments))))
 
 (defn position
-  "A position at `line` and `column` counted from one, as an editor shows
-  them."
+  "`line` and `column` count from one."
   [line column]
   (let [Position (.-Position vscode)]
     (Position. (max 0 (dec line)) (max 0 (dec column)))))
 
-(defn zero-based-position
-  "A position at `line` and `column` counted from zero, as VS Code's
-  language features take them."
-  [line column]
+(defn zero-based-position [line column]
   (let [Position (.-Position vscode)]
     (Position. line column)))
 
@@ -68,15 +64,13 @@
 ;; VS Code's own agents
 
 (defn mcp-servers-supported?
-  "True when this VS Code lets extensions offer MCP servers to its agents,
-  which it does from 1.101."
+  "Since VS Code 1.101."
   []
   (boolean (some-> vscode .-lm .-registerMcpServerDefinitionProvider)))
 
 (defn offer-mcp-server!
-  "Offers VS Code's agents an MCP server under `provider-id`, which
-  `describe` returns as {:label :url :headers :version}. Returns
-  {:disposable :changed!}, or nil when VS Code cannot take it."
+  "`describe` returns {:label :url :headers :version}. Returns {:disposable
+  :changed!}, or nil when VS Code can't take it."
   [provider-id describe]
   (when (mcp-servers-supported?)
     (let [EventEmitter (.-EventEmitter vscode)

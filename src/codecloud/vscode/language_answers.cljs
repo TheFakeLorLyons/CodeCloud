@@ -1,13 +1,11 @@
 (ns codecloud.vscode.language-answers
-  "VS Code's language feature results as the answers the protocol's intents
-  name. Lines and columns count from zero, except symbol lines, which count
-  from one as definitions' do."
+  "VS Code's results as the answers the protocol names. Zero-based, except
+  the lines of symbols."
   (:require [clojure.string :as string]
             [codecloud.io.files :as files]))
 
 (defn symbols
-  "Document symbols, nested or flat, as definitions {:name :kind :line
-  :end-line}, `kind-name` naming a symbol kind number, such as Class."
+  "[{:name :kind :line :end-line}]. `kind-name` names a symbol kind's number."
   [found-symbols kind-name]
   (vec (mapcat (fn [^js found]
                  (let [^js span (or (.-range found) (.. found -location -range))]
@@ -19,9 +17,8 @@
                found-symbols)))
 
 (defn tokens
-  "Semantic tokens from their packed numbers, five to a token, each line
-  and start relative to the token before, as [line column length type
-  modifiers] by `legend`'s names."
+  "[[line column length type modifiers]]. `packed` has five numbers for
+  each token, relative to the one before."
   [^js legend ^js packed]
   (let [types (vec (.-tokenTypes legend))
         modifier-names (vec (.-tokenModifiers legend))
@@ -40,8 +37,7 @@
         (persistent! decoded)))))
 
 (defn hover-markdown
-  "The Markdown of hovers' contents, plain or marked strings, separated by
-  rules, or nil when they say nothing."
+  "nil when the hovers say nothing."
   [hovers]
   (let [texts (for [^js hover hovers
                     ^js content (.-contents hover)
@@ -54,11 +50,12 @@
     (when (seq texts) (string/join "\n\n---\n\n" texts))))
 
 (defn location
-  "A location or location link as {:path :line :column}, the path as the
-  view names files."
+  "{:path :line :column}. A place in no file on disk, as inside a jar, also
+  has its :uri, the only way to open it."
   [root-directory ^js found]
   (let [^js target (or (.-targetUri found) (.-uri found))
-        ^js span (or (.-targetSelectionRange found) (.-targetRange found) (.-range found))]
-    {:path (files/relative-path root-directory (.-fsPath target))
-     :line (.. span -start -line)
-     :column (.. span -start -character)}))
+        ^js span (or (.-targetSelectionRange found) (.-targetRange found) (.-range found))
+        place {:line (.. span -start -line) :column (.. span -start -character)}]
+    (if (= "file" (.-scheme target))
+      (assoc place :path (files/relative-path root-directory (.-fsPath target)))
+      (assoc place :path (.-path target) :uri (.toString target)))))

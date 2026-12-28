@@ -1,5 +1,5 @@
 (ns codecloud.agents.cloud-tools.cloud-view
-  "The cloud_view tool, what the person's filter shows."
+  "The cloud_view tool: what the person's filter shows."
   (:require [clojure.string :as string]
             [codecloud.agents.cloud-tools.common :as common]
             [codecloud.counting :refer [counted]]
@@ -9,7 +9,7 @@
 ;; cloud_view
 
 (defn- filter-words
-  "What the filter hides, in words, or nil when it hides nothing."
+  "nil when it hides nothing."
   [{:keys [active-views only hidden hidden-languages]}]
   (let [parts (remove nil? [(when (seq active-views)
                               (str (if (= 1 (count active-views)) "the view " "the views ")

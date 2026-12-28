@@ -1,7 +1,5 @@
 (ns codecloud.render.hud.coworkers
-  "The Coworkers pane: connected agents with their status, task, place, and
-  subagents, the pins they left, and recent activity, each a way to fly
-  there."
+  "The Coworkers pane: connected agents, their pins, and recent activity."
   (:require [codecloud.agents.presence :as agent-presence]
             [codecloud.counting :refer [ago]]
             [codecloud.presentation.color :as color]
@@ -33,8 +31,7 @@
             (filter #(and (:parent %) (not (contains? parent-ids (:parent %)))) agents))))
 
 (def ^:private status-icons
-  "A mark for each way an agent stands, each its own shape so none relies on
-  color alone."
+  "Each a shape of its own, so none relies on color."
   (let [mark (fn [& shapes]
                (into [:svg {:viewBox "0 0 16 16" :width 14 :height 14 :fill "none" :stroke "currentColor"
                             :stroke-width 1.6 :stroke-linecap "round" :stroke-linejoin "round" :aria-hidden "true"}]
@@ -205,8 +202,7 @@
       (.getAttribute active "data-focus"))))
 
 (defn- build!
-  "Builds the pane anew from `state`, keeping its scroll and the control
-  that had the keyboard."
+  "Keeps the scroll and the focus."
   [^js root dispatch state]
   (let [;; The overlay takes its colors from the sky drawn now.
         theme-key (if (= "day" (.getAttribute (.-documentElement js/document) "data-sky")) :day :night)
@@ -223,21 +219,19 @@
   {:id :coworkers
    :mount (fn [dispatch]
             (let [root (dom/element [:aside.hud-coworkers {:aria-label "Coworkers"}])
-                  shown-state (atom nil)
-                  ;; An agent counts as working for a minute after it last
-                  ;; did something, so a look every quarter minute keeps its
-                  ;; status and the times right.
+                  shown (atom {})
+                  ;; An agent counts as working for a minute, so the pane
+                  ;; looks again every quarter of one.
                   refresh-milliseconds 15000]
-              (js/setInterval #(when (and (.contains (.-classList root) "is-open") @shown-state)
-                                 (build! root dispatch @shown-state))
+              (js/setInterval #(when (and (.contains (.-classList root) "is-open") (:state @shown))
+                                 (build! root dispatch (:state @shown)))
                               refresh-milliseconds)
-              {:root root :dispatch dispatch :built (atom nil) :shown-state shown-state}))
-   :update (fn [{:keys [^js root dispatch built shown-state]} {:keys [agents presence] :as state}]
+              {:root root :shown shown}))
+   :update (fn [{:keys [^js root dispatch shown]} {:keys [agents presence] :as state}]
              (let [open? (:pane-open? presence)
-                   theme-key (.getAttribute (.-documentElement js/document) "data-sky")
-                   build-key [agents (dissoc presence :pane-open? :noticed-through) theme-key]]
-               (reset! shown-state state)
+                   theme-key (.getAttribute (.-documentElement js/document) "data-sky")]
+               (swap! shown assoc :state state)
                (dom/toggle-class! root "is-open" open?)
-               (when (and open? (not= build-key @built))
-                 (reset! built build-key)
-                 (build! root dispatch state))))})
+               (when open?
+                 (dom/on-change! shown :content [agents (dissoc presence :pane-open? :noticed-through) theme-key]
+                                 #(build! root dispatch state)))))})

@@ -1,14 +1,15 @@
 (ns codecloud.vscode.session
-  "One open cloud, its panel, and its lifetime; panels on one cloud file
-  share an analyzer. Namespaces under this one add the view's message
-  handlers to codecloud.vscode.session.common/handle-message."
+  "One open cloud: its panel, analyzer, and lifetime. Namespaces under this
+  one add methods to codecloud.vscode.session.common/handle-message."
   (:require [clojure.string :as string]
             [codecloud.io.analyzer :as analyzer]
+            [codecloud.io.commit-reads :as commit-reads]
+            [codecloud.io.files :as files]
             [codecloud.io.task :as task]
             [codecloud.model.config :as config]
             [codecloud.model.ignored :as ignored]
             [codecloud.model.source :as source]
-            [codecloud.model.workspace :as workspace]
+            [codecloud.presentation.switches :as switches]
             [codecloud.protocol :as protocol]
             [codecloud.vscode.api :as api]
             [codecloud.vscode.api.configuration :as configuration]
@@ -43,14 +44,12 @@
   (str "codecloud." (name preference) ":" (clouds/comparison-path cloud-file)))
 
 (def ^:private cloud-preferences
-  "Preferences remembered for each cloud file, since each codebase may be
-  best seen its own way."
+  "Remembered for each cloud."
   [:view-filter :arrangement :header-mode :color-layers :color-overrides :spread :windows :grid :shown-ignored])
 
 (def ^:private viewer-preferences
-  "Preferences remembered for every cloud, as how the viewer likes to work."
-  [:display-mode :totals-open? :title-summary-hidden? :auto-hide-bars? :tint-clouds? :committed-hides-new? :inspector-minimized?
-   :inspector-hidden? :repl-geometry :dock])
+  "Remembered for every cloud."
+  (into [:display-mode :repl-geometry :left-repl-geometry :dock :left-dock] (keys switches/starting)))
 
 (defn- viewer-preference-key [preference]
   (str "codecloud." (name preference)))
@@ -65,38 +64,28 @@
                                         :toolbar-colors (settings/toolbar-colors)
                                         :page-commands (settings/page-commands)
                                         :featured-commands (command-messages/featured-commands)
-                                        ;; Brackets come in pairs in the cloud as in
-                                        ;; VS Code's Clojure editors, Calva's settings included.
+                                        ;; As in VS Code's Clojure editors, Calva's
+                                        ;; settings included.
                                         :pairs-brackets? (not= "never" (theme/editor-setting "clojure" "autoClosingBrackets"
                                                                                              "languageDefined"))}
                              :theme-kind (theme/theme-kind)
                              :sky-mode (settings/sky-mode described-spaces)
                              :simple-color (settings/simple-color)
                              :spaces described-spaces
-                             :display-mode (or (configuration/remembered (:global-state host) (viewer-preference-key :display-mode)) :code)
-                             :totals-open? (configuration/remembered (:global-state host) (viewer-preference-key :totals-open?))
-                             :title-summary-hidden? (configuration/remembered (:global-state host) (viewer-preference-key :title-summary-hidden?))
-                             :auto-hide-bars? (configuration/remembered (:global-state host) (viewer-preference-key :auto-hide-bars?))
-                             :tint-clouds? (configuration/remembered (:global-state host) (viewer-preference-key :tint-clouds?))
-                             :committed-hides-new? (configuration/remembered (:global-state host) (viewer-preference-key :committed-hides-new?))
-                             :inspector-minimized? (configuration/remembered (:global-state host) (viewer-preference-key :inspector-minimized?))
-                             :inspector-hidden? (configuration/remembered (:global-state host) (viewer-preference-key :inspector-hidden?))
-                             :repl-geometry (configuration/remembered (:global-state host) (viewer-preference-key :repl-geometry))
-                             :dock (configuration/remembered (:global-state host) (viewer-preference-key :dock))
-                             :cloud-name (workspace/cloud-name (string/replace cloud-file "\\" "/") config/cloud-file-name)
+                             :cloud-name (clouds/cloud-name cloud-file)
                              :editor-font (theme/editor-font (or (editors/editor-language-id) "clojure"))
                              :sessions (repl-messages/session-tabs session)
                              :intents capabilities/intents
                              :editor-languages (editor-languages/view-languages)}
-                            (map (fn [preference]
-                                   [preference (configuration/remembered (:workspace-state host) (preference-key cloud-file preference))]))
-                            cloud-preferences))))
+                            (concat (for [preference viewer-preferences]
+                                      [preference (configuration/remembered (:global-state host) (viewer-preference-key preference))])
+                                    (for [preference cloud-preferences]
+                                      [preference (configuration/remembered (:workspace-state host) (preference-key cloud-file preference))]))))))
 
 ;; Editor colors
 
 (defn- send-code-colors!
-  "Reads the code colors of the editor's theme and sends them to the
-  view. Only the latest of overlapping reads counts."
+  "Only the latest of overlapping reads counts."
   [{:keys [state] :as session}]
   (let [read-number (:code-color-reads (swap! state update :code-color-reads (fnil inc 0)))]
     (task/then (editor-theme/read-code-colors (or (editors/editor-language-id) "clojure"))
@@ -104,36 +93,27 @@
                  (when (= read-number (:code-color-reads @state))
                    (common/post! session (protocol/message :host/editor-colors {:code-colors code-colors})))))))
 
-(defn resend-init!
-  "Sends settings and preferences again, for example after a command
-  changed the view filter."
-  [session]
+(defn resend-init! [session]
   (when (:ready? @(:state session))
     (common/post! session (init-message session))))
 
 (defn deliver-arrival!
-  "Starts the view at a line the viewer zoomed out of, now or once the view
-  is ready."
+  "Waits until the view is ready."
   [{:keys [state] :as session} arrival]
   (if (:ready? @state)
     (common/post! session (protocol/message :host/arrive arrival))
     (swap! state assoc :pending-arrival arrival)))
 
 (defn- cloud-problems
-  "The problems VS Code knows of in the files below the cloud's folder,
-  by path relative to it."
+  "{relative-path problems}."
   [{:keys [root-directory]}]
   (into {}
         (keep (fn [[file-path problems]]
-                (let [relative (string/replace (path/relative root-directory file-path) "\\" "/")]
-                  (when-not (or (string/starts-with? relative "..") (path/isAbsolute relative))
-                    [relative problems]))))
+                (when-let [relative (files/path-within root-directory file-path)]
+                  [relative problems])))
         (folders/diagnostics)))
 
-(defn- post-problems!
-  "Sends the view the problems in the cloud's files when they differ from
-  those it has."
-  [{:keys [state] :as session}]
+(defn- post-problems! [{:keys [state] :as session}]
   (let [problems (cloud-problems session)]
     (when (and (:ready? @state) (not= problems (:posted-problems @state)))
       (swap! state assoc :posted-problems problems)
@@ -142,11 +122,11 @@
 ;; Messages from the view
 
 (defmethod common/handle-message :view/ready [{:keys [state host] :as session} _message]
-  ;; A view starting afresh knows no document's epoch, so each starts over.
+  ;; A new view knows no epochs, so each starts over.
   (swap! state #(-> %
                     (assoc :ready? true)
-                    (dissoc :view-snapshot)
-                    (update :edits (fn [edits] (into {} (map (fn [[path entry]] [path (dissoc entry :epoch :sent-at)])) edits)))))
+                    (dissoc :held-snapshots)
+                    (update :edits update-vals (fn [entry] (dissoc entry :epoch :sent-at)))))
   (common/post! session (init-message session))
   (send-code-colors! session)
   (doseq [tab (keys @(:repls session))]
@@ -171,8 +151,22 @@
   (swap! state dissoc :posted-problems)
   (post-problems! session))
 
-(defmethod common/handle-message :view/open-location [{:keys [root-directory panel] :as session} {:keys [path line column]}]
-  (-> (editors/show-text-document! (path/resolve root-directory path) (or line 1) (or column 1) (panels/panel-view-column panel))
+(defn- location-uri
+  "Promise of what the editor opens. Falls back to the file as it is now,
+  and says so."
+  [{:keys [root-directory] :as session} {:keys [path uri snapshot-id]}]
+  (let [uri-now (if uri (api/parsed-uri uri) (api/file-uri (path/resolve root-directory path)))]
+    (if snapshot-id
+      (task/then (folders/git-api)
+                 (fn [git]
+                   (or (folders/uri-at-commit git uri-now snapshot-id)
+                       (do (common/post-notice! session "This is the file as it is now. VS Code's Git extension opens earlier versions, and it is off or does not know this folder.")
+                           uri-now))))
+      (task/resolved uri-now))))
+
+(defmethod common/handle-message :view/open-location [{:keys [panel] :as session} {:keys [path line column] :as location}]
+  (-> (location-uri session location)
+      (task/then #(editors/show-document-at! % (or line 1) (or column 1) (panels/panel-view-column panel)))
       (task/then (fn [_] (editor-zoom/hint-way-back!)))
       (task/recover (fn [error] (common/post-notice! session (str "CodeCloud could not open " path ": " (task/error-text error)))))))
 
@@ -210,25 +204,18 @@
 ;; Lifetime
 
 (defn- follow-problems!
-  "Sends the view the problems in the cloud's files as linters and
-  compilers report them, gathering reports that come together. Returns
-  the disposable that stops following."
+  "Gathers reports that come together. Returns a disposable."
   [session]
   (let [settle-milliseconds 250]
     (folders/on-diagnostics-change! #(common/debounce! session :problems settle-milliseconds (fn [] (post-problems! session))))))
 
 (defn- analyzer-for
-  "The analyzer of a cloud file, shared by every panel showing it, with the
-  grammars and the analysis threads' script shipped beside the extension's
-  bundle."
-  [{:keys [analyzers git-executable extension-uri]} cloud-file root-directory]
-  (let [cloud-key (clouds/comparison-path cloud-file)]
-    (or (get @analyzers cloud-key)
-        (let [created (analyzer/create-analyzer {:root-directory root-directory
-                                                 :git-executable @git-executable
-                                                 :bundle-directory (api/uri-path (api/child-uri extension-uri "dist"))})]
-          (swap! analyzers assoc cloud-key created)
-          created))))
+  "Shared by every panel on the cloud file."
+  [{:keys [sessions git extension-uri]} cloud-file root-directory]
+  (or (some :analyzer (get @sessions (clouds/comparison-path cloud-file)))
+      (analyzer/create-analyzer {:root-directory root-directory
+                                 :git-executable (folders/git-path @git)
+                                 :bundle-directory (api/uri-path (api/child-uri extension-uri "dist"))})))
 
 (defn- register! [{:keys [host cloud-file] :as session}]
   (let [cloud-key (clouds/comparison-path cloud-file)]
@@ -237,23 +224,13 @@
       (swap! (:pending-arrivals host) dissoc cloud-key)
       (deliver-arrival! session arrival))))
 
-(defn- unregister!
-  "Forgets a closed session. The last session of a cloud takes the cloud's
-  analyzer and its caches with it."
-  [{:keys [host cloud-file] :as session}]
-  (let [cloud-key (clouds/comparison-path cloud-file)
-        remaining (disj (get @(:sessions host) cloud-key #{}) session)]
-    (if (seq remaining)
-      (swap! (:sessions host) assoc cloud-key remaining)
-      (do (swap! (:sessions host) dissoc cloud-key)
-          (swap! (:analyzers host) dissoc cloud-key)))
-    (when (= session @(:active-session host))
-      (reset! (:active-session host) nil))))
+(defn- unregister! [{:keys [host cloud-file] :as session}]
+  (swap! (:sessions host) update (clouds/comparison-path cloud-file) disj session)
+  (when (= session @(:active-session host))
+    (reset! (:active-session host) nil)))
 
 (defn stop!
-  "Ends a session when its panel closes, with its REPL connections, lets
-  go of its shells' terminals, and keeps its conversation with the
-  assistant for the cloud's next tab."
+  "Keeps the assistant's conversation for the cloud's next tab."
   [{:keys [host cloud-file chat state disposables] :as session}]
   (swap! state assoc :disposed? true)
   (doseq [[_ timer] (:timers @state)] (js/clearTimeout timer))
@@ -273,16 +250,14 @@
   (= (clouds/comparison-path first-path) (clouds/comparison-path second-path)))
 
 (defn- take-kept-conversation!
-  "The conversation the cloud's last tab left, taken so no other tab of the
-  cloud shares it."
+  "Only one tab gets it."
   [{:keys [conversations]} cloud-file]
   (let [cloud-key (clouds/comparison-path cloud-file)
         [kept] (swap-vals! conversations dissoc cloud-key)]
     (get kept cloud-key)))
 
 (defn start!
-  "Starts a session for a cloud file shown in `panel`, a webview panel VS
-  Code created for the custom editor."
+  "`panel` is the webview panel VS Code made."
   [host document panel]
   (let [cloud-file (documents/document-path document)
         root-directory (path/dirname cloud-file)
@@ -292,6 +267,7 @@
                  :cloud-file cloud-file
                  :root-directory root-directory
                  :analyzer (analyzer-for host cloud-file root-directory)
+                 :commit-reads (commit-reads/create)
                  :state (atom {:ready? false :timers {} :visible? true
                                :shown-ignored (ignored/chosen-paths
                                                (configuration/remembered (:workspace-state host) (preference-key cloud-file :shown-ignored)))})
@@ -321,8 +297,8 @@
                                                (when (panels/panel-active? changed-panel)
                                                  (reset! (:active-session host) session)
                                                  (panels/keep-preview-tab! changed-panel document))
-                                               ;; Coming back into view after the cloud opened a
-                                               ;; file, the view draws back from that file's page.
+                                               ;; Back in view after the cloud opened a file,
+                                               ;; the view draws back from that page.
                                                (let [visible? (panels/panel-visible? changed-panel)]
                                                  (when (and visible? (not (:visible? @(:state session))))
                                                    (common/post! session (protocol/message :host/shown {})))
@@ -352,13 +328,12 @@
                                                              #(snapshots/load-configuration! session))))))
     (when-let [git @(:git host)]
       (add! (folders/watch-head! git
-                                 (fn [repository-root]
-                                   (let [relative (path/relative repository-root root-directory)]
-                                     (not (or (string/starts-with? relative "..") (path/isAbsolute relative)))))
+                                 (fn [repository-root] (some? (files/path-within repository-root root-directory)))
                                  #(common/debounce! session :history settle-milliseconds
                                                     (fn []
                                                       (snapshots/load-history! session)
-                                                      ;; A commit leaves the files alone but settles their changes.
+                                                      ;; A commit leaves the files alone but settles
+                                                      ;; their changes.
                                                       (when (:configuration @(:state session))
                                                         (snapshots/analyze! session)))))))
     (when (panels/panel-active? panel)

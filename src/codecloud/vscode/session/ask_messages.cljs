@@ -1,6 +1,5 @@
 (ns codecloud.vscode.session.ask-messages
-  "The view's questions by intent, answered through
-  codecloud.vscode.capabilities."
+  "The view's questions, answered by codecloud.vscode.capabilities."
   (:require [codecloud.io.task :as task]
             [codecloud.protocol :as protocol]
             [codecloud.vscode.capabilities :as capabilities]

@@ -1,7 +1,5 @@
 (ns codecloud.render.hud.inspector
-  "Details of the lifted page or folder, from its measurements, colors,
-  dependencies, cycles, and parse errors to its notable definitions and
-  its files."
+  "Details of the lifted page or folder."
   (:require [clojure.string :as string]
             [codecloud.counting :as counting]
             [codecloud.model.selection :as selection]
@@ -10,7 +8,6 @@
             [codecloud.presentation.layers :as layers]
             [codecloud.presentation.page :as page]
             [codecloud.presentation.scene :as scene]
-            [codecloud.presentation.shown :as shown]
             [codecloud.presentation.wording :as wording]
             [codecloud.render.dom :as dom]
             [codecloud.render.hud.swatches :as swatches]
@@ -18,7 +15,7 @@
             [codecloud.render.icons :as icons]))
 
 (defn- namespace-chip
-  "A button that brings a page closer, showing it again when hidden."
+  "Shows a hidden page again."
   [dispatch {:keys [snapshot visible-ids]} namespace-id]
   (let [node (get-in snapshot [:namespaces namespace-id])
         hidden? (not (contains? visible-ids namespace-id))]
@@ -27,40 +24,31 @@
                         :on-click #(dispatch [:visit-namespace namespace-id])}
           (words/name-heading (scene/label-parts node))]]))
 
-(defn- chip-section
-  "Chips for the shown pages `namespace-ids`, with a count of any hidden
-  ones."
-  [dispatch state heading namespace-ids hidden-count]
+(defn- chip-section [dispatch state heading namespace-ids hidden-count]
   [:section.inspector-section
    [:h3 heading]
    (when (seq namespace-ids)
      [:ul.chip-list (map #(namespace-chip dispatch state %) namespace-ids)])
    (cond
      (pos? (or hidden-count 0)) [:p.quiet (str (if (seq namespace-ids) "+" "") hidden-count " hidden")]
-     (empty? namespace-ids) [:p.quiet "None"]
-     :else nil)])
+     (empty? namespace-ids) [:p.quiet "None"])])
 
-(defn- header
-  "The panel's header: the name, which shows minimized details again, and
-  buttons that minimize them, hide the panel until I shows it, and set the
-  page or folder back."
-  [dispatch name-parts]
+(defn- header [dispatch name-parts]
   [:header.inspector-header
    [:h2.inspector-name {:on-click (fn [^js event]
                                     (when (.closest (.-target event) ".is-minimized")
-                                      (dispatch [:toggle-inspector])))}
+                                      (dispatch [:toggle :inspector-minimized?])))}
     (words/name-heading name-parts)]
    [:span.inspector-tools
-    [:button.icon-button.minimize-button {:on-click #(dispatch [:toggle-inspector])} icons/chevron-up]
+    [:button.icon-button.minimize-button {:on-click #(dispatch [:toggle :inspector-minimized?])} icons/chevron-up]
     [:button.icon-button.hide-inspector-button {:aria-label "Hide the inspector" :title "Hide the inspector (I)"
-                                                :on-click #(dispatch [:toggle-inspector-hidden])}
+                                                :on-click #(dispatch [:toggle :inspector-hidden?])}
      icons/eye-off]
     [:button.icon-button {:aria-label "Set it back" :title "Set it back (Esc)" :on-click #(dispatch [:click-empty])}
      icons/close]]])
 
 (defn- complection-reasons
-  "Why a definition scores, as measurements past their thresholds and
-  flags."
+  "Measurements past their thresholds, and flags."
   [{:keys [lines branches nesting asynchronous state flags]}]
   (string/join ", "
                (concat (remove nil?
@@ -77,10 +65,7 @@
    [:span.definition-name definition-name]
    [:span.definition-count detail]])
 
-(defn- complection-section
-  "The most complected definitions with scores and reasons. A click flies
-  to one."
-  [dispatch namespace-id {:keys [hotspots metrics]}]
+(defn- complection-section [dispatch namespace-id {:keys [hotspots metrics]}]
   (let [listed 6]
     (when (seq hotspots)
       [:section.inspector-section
@@ -103,8 +88,7 @@
                                   (if (pos? inbound-count) (counting/counted inbound-count "use" "uses") ""))])]])))
 
 (defn- ranking-line
-  "A page's place on a ranked wall, such as \"#3 of 61 in Longest files,
-  with 812 lines\"."
+  "As #3 of 61 in Longest files, with 812 lines."
   [{:keys [rank total label value unit]}]
   (let [[singular plural] unit]
     [:p.inspector-rank (str "#" rank " of " total " in " label ", with " (counting/counted value singular plural))]))
@@ -129,9 +113,7 @@
                              :title (if historical? (str "Open " path " as it is now") (str "Open " path))}
       icons/open-file [:span (str "Open " (source/file-name path))]])])
 
-(defn- outside-line
-  "What a page reaches outside the cloud, such as libraries, or nil."
-  [node]
+(defn- outside-line [node]
   (let [outside (:external-requires node)
         listed 6]
     (when (seq outside)
@@ -140,9 +122,7 @@
             (when (> (count outside) listed) (str ", and " (- (count outside) listed) " more")))])))
 
 (defn- color-section
-  "What each layer turned on gives the page, with the blend by the
-  heading, a click on a layer's dot choosing that color, or, for a page
-  shown though ignored, why it is gray."
+  "What each layer gives the page, or why it is gray."
   [dispatch {:keys [layer-registry layer-contexts active-layers page-colors]} namespace-id node]
   (let [rows (layers/breakdown layer-registry layer-contexts active-layers node)]
     (cond
@@ -225,12 +205,12 @@
        icons/eye [:span "Show only this folder"]]])))
 
 (defn- ranking-of
-  "A page's place among those shown on a ranked wall, or nil."
+  "Its place on a ranked wall, or nil."
   [state namespace-id]
-  (let [{:keys [metric label unit]} (arrangement/arrangement (:arrangement state))]
+  (let [{arrangement-key :key :keys [metric label unit]} (arrangement/arrangement (:arrangement state))]
     (when metric
       (let [snapshot (:visible-snapshot state)
-            ranked (arrangement/ranked-ids snapshot (shown/visible-ids state) metric)
+            ranked (arrangement/ranked-ids snapshot (:visible-ids state) arrangement-key)
             place (first (keep-indexed (fn [index id] (when (= id namespace-id) index)) ranked))]
         (when place
           {:rank (inc place)
@@ -239,10 +219,7 @@
            :unit unit
            :value (arrangement/metric-value (get-in snapshot [:namespaces namespace-id]) metric)})))))
 
-(defn- show-minimized!
-  "Marks the panel minimized or not, and words its minimize button to
-  match."
-  [^js root minimized?]
+(defn- show-minimized! [^js root minimized?]
   (dom/toggle-class! root "is-minimized" minimized?)
   (when-let [^js button (dom/find-in root ".minimize-button")]
     (let [label (if minimized? "Show the details" "Minimize the details")]
@@ -252,30 +229,25 @@
 
 (def panel
   {:id :inspector
-   :mount (fn [dispatch]
-            {:root (dom/element [:aside.hud-inspector {:aria-label "Details"}])
-             :dispatch dispatch
-             :shown (atom nil)})
+   :mount (fn [_dispatch]
+            {:root (dom/element [:aside.hud-inspector {:aria-label "Details"}])})
    :update (fn [{:keys [root dispatch shown]} {:keys [focused-id lifted-folder visible-snapshot arrangement
                                                       page-colors layer-contexts active-layers inspector-minimized?
                                                       inspector-hidden?]
                                                :as state}]
-             (let [shown-key [focused-id lifted-folder visible-snapshot arrangement page-colors layer-contexts active-layers
-                              inspector-hidden?]]
-               (when (not= shown-key @shown)
-                 (reset! shown shown-key)
-                 (cond
-                   inspector-hidden? (dom/toggle-class! root "is-open" false)
+             (dom/on-change! shown :content [focused-id lifted-folder visible-snapshot arrangement page-colors layer-contexts
+                                             active-layers inspector-hidden?]
+                             (fn []
+                               (let [content (cond
+                                               inspector-hidden? nil
 
-                   (and focused-id (get-in visible-snapshot [:namespaces focused-id]))
-                   (do (dom/replace-children! root (namespace-inspector dispatch state focused-id
-                                                                        (not= :working-tree (:id visible-snapshot))
-                                                                        (ranking-of state focused-id)))
-                       (dom/toggle-class! root "is-open" true))
+                                               (and focused-id (get-in visible-snapshot [:namespaces focused-id]))
+                                               (namespace-inspector dispatch state focused-id
+                                                                    (not= :working-tree (:id visible-snapshot))
+                                                                    (ranking-of state focused-id))
 
-                   (and lifted-folder visible-snapshot)
-                   (do (dom/replace-children! root (folder-inspector dispatch state lifted-folder))
-                       (dom/toggle-class! root "is-open" true))
-
-                   :else (dom/toggle-class! root "is-open" false)))
-               (show-minimized! root inspector-minimized?)))})
+                                               (and lifted-folder visible-snapshot)
+                                               (folder-inspector dispatch state lifted-folder))]
+                                 (when content (dom/replace-children! root content))
+                                 (dom/toggle-class! root "is-open" (some? content)))))
+             (show-minimized! root inspector-minimized?))})

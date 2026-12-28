@@ -1,23 +1,19 @@
 (ns codecloud.model.importance
-  "An importance score from 0 to 1 for each page, which by default gives
-  the page strongest in functions, uses, and length a 1.")
+  "How large a page's name is drawn, from 0 to 1.")
 
 (def default-weights
-  "Relative influence of each measurement on importance. A cloud file's
-  :weights may add any other measurement."
+  "A cloud file's :weights may name any other measurement too."
   {:functions 1.0
    :references 1.0
    :lines 1.0})
 
 (defn- log-scaled
-  "A count on a log scale, which keeps one enormous file or heavily used
-  namespace from flattening every other score."
+  "Keeps one huge file from flattening every other score."
   [value]
   (Math/log (inc value)))
 
 (defn scores
-  "Id to importance, the weighted mean of log-scaled metrics over their
-  maxima, rescaled so the top scores 1. Negative weights count as zero."
+  "{id importance}, the weighted mean of the scaled metrics, with the top at 1."
   [metrics-by-id weights]
   (let [weighted-metrics (keys weights)
         weight-of (fn [metric-key] (max 0 (get weights metric-key 0)))
@@ -38,8 +34,6 @@
                                         weighted-metrics))
                          total-weight)
                       0))
-        raw-scores (into {} (map (fn [[id metrics]] [id (raw-score metrics)])) metrics-by-id)
+        raw-scores (update-vals metrics-by-id raw-score)
         top-score (reduce max 0 (vals raw-scores))]
-    (into {}
-          (map (fn [[id score]] [id (if (pos? top-score) (/ score top-score) 0)]))
-          raw-scores)))
+    (update-vals raw-scores #(if (pos? top-score) (/ % top-score) 0))))

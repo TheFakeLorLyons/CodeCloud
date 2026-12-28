@@ -1,47 +1,36 @@
 (ns codecloud.presentation.editing-state
-  "Editing one file's text from the cloud. A buffer holds :lines, the :caret
-  and selection :anchor as zero-based [line column], and its undo history.
-  Changes are pure, each yielding the replacement the host applies."
+  "Editing one file's text. A buffer holds :lines, :caret and :anchor as
+  zero-based [line column], and its undo history."
   (:require [clojure.string :as string]
             [codecloud.languages.catalog :as catalog]
-            [codecloud.model.source :as source]
+            [codecloud.model.source :as source :refer [character-at character-code]]
             [codecloud.presentation.clojure-format :as clojure-format]
             [codecloud.presentation.highlight :as highlight]))
 
 ;; Text
-
-(defn- code-unit [text index]
-  #?(:clj (int (.charAt ^String text (int index)))
-     :cljs (.charCodeAt text index)))
-
-(defn- character-at [text index]
-  (when (< -1 index (count text))
-    (subs text index (inc index))))
 
 (defn- high-surrogate? [unit] (<= 0xD800 unit 0xDBFF))
 
 (defn- low-surrogate? [unit] (<= 0xDC00 unit 0xDFFF))
 
 (defn- previous-boundary
-  "The column one character left of `column`, stepping over both halves
-  of a character outside the basic plane."
+  "Steps over both halves of a surrogate pair."
   [text column]
   (if (and (>= column 2)
-           (low-surrogate? (code-unit text (dec column)))
-           (high-surrogate? (code-unit text (- column 2))))
+           (low-surrogate? (character-code text (dec column)))
+           (high-surrogate? (character-code text (- column 2))))
     (- column 2)
     (max 0 (dec column))))
 
 (defn- next-boundary [text column]
   (if (and (< (inc column) (count text))
-           (high-surrogate? (code-unit text column))
-           (low-surrogate? (code-unit text (inc column))))
+           (high-surrogate? (character-code text column))
+           (low-surrogate? (character-code text (inc column))))
     (+ column 2)
     (min (count text) (inc column))))
 
 (defn text-lines
-  "The lines of `text` as editors count them, with one empty line for an
-  empty file."
+  "One empty line for an empty file."
   [text]
   (let [lines (source/split-lines (source/normalize-text (or text "")))]
     (if (seq lines) lines [""])))
@@ -50,14 +39,12 @@
   (re-find #"^[ \t]*" line))
 
 (defn- whitespace-or-closer?
-  "True for a character before which a typed bracket brings its partner,
-  a space or a closing bracket."
+  "Before one of these, a typed bracket brings its partner."
   [character]
   (boolean (re-matches #"[\s)\]}]" character)))
 
 (defn visual-column
-  "Screen column of `column` in `line`, where a tab reaches the next
-  multiple of `tab-size`."
+  "The screen column, with tabs."
   [line column tab-size]
   (loop [index 0
          visual 0]
@@ -83,13 +70,11 @@
     [line-index (max 0 (min column (count (nth lines line-index))))]))
 
 (defn ordered
-  "The selection's [start end], earlier position first."
+  "[start end] of the selection."
   [{:keys [caret anchor]}]
   (if (neg? (compare anchor caret)) [anchor caret] [caret anchor]))
 
-(defn selected?
-  "True when the buffer selects some text."
-  [{:keys [caret anchor]}]
+(defn selected? [{:keys [caret anchor]}]
   (not= caret anchor))
 
 (defn- text-between [lines [from-line from-column] [to-line to-column]]
@@ -104,8 +89,7 @@
     (text-between lines start end)))
 
 (defn- replaced-lines
-  "`lines` with the text from `from` to `to` replaced by `text`, and the
-  position just after the inserted text."
+  "[lines end], `end` being just after the new text."
   [lines [from-line from-column] [to-line to-column] text]
   (let [inserted (string/split text #"\n" -1)
         before (subs (nth lines from-line) 0 from-column)
@@ -123,9 +107,8 @@
      [end-line end-column]]))
 
 (defn with-edits
-  "`lines` with `edits` made, each {:range [line column end-line
-  end-column] :text} counted from zero, as a formatter returns them, with
-  no two overlapping and each range read in the lines before any edit."
+  "`edits` are zero-based {:range :text} read in the lines before any edit,
+  as formatters return them. None overlap."
   [lines edits]
   (reduce (fn [current {[line column end-line end-column] :range :keys [text]}]
             (first (replaced-lines current (clamp-position current [line column]) (clamp-position current [end-line end-column])
@@ -148,18 +131,14 @@
   {:lines lines :caret caret :anchor anchor})
 
 (defn- remembered
-  "The buffer's history with its state before a change of `kind` added,
-  unless the change continues the typing just before it."
+  "Typing on joins the change just before it."
   [{:keys [caret last-change undo] :as current} kind]
   (let [undo-depth 200]
     (if (and (= :typing kind) (= :typing (:kind last-change)) (= caret (:caret last-change)))
       undo
       (take undo-depth (conj undo (snapshot-of current))))))
 
-(defn- changed
-  "The buffer after replacing its text from `from` to `to` with `text`,
-  the caret after the new text, as a change of `kind`."
-  [{:keys [lines] :as current} from to text kind]
+(defn- changed [{:keys [lines] :as current} from to text kind]
   (let [[new-lines end] (replaced-lines lines from to text)]
     (assoc current
            :lines new-lines
@@ -170,16 +149,12 @@
            :redo ()
            :last-change {:kind kind :caret end})))
 
-(defn insert
-  "The buffer with `text` in place of the selection. Typing one character
-  at a time joins the run before it in the history."
-  [current text kind]
+(defn insert [current text kind]
   (let [[start end] (ordered current)]
     (changed current start end (source/normalize-text text) kind)))
 
 (defn rewritten
-  "The buffer holding `new-lines` as one change of `kind`, which undo
-  takes back whole, with the caret at `caret`."
+  "One change to undo."
   [current new-lines caret kind]
   (assoc current
          :lines new-lines
@@ -190,9 +165,7 @@
          :redo ()
          :last-change {:kind kind :caret caret}))
 
-(defn undo
-  "The buffer as it was before its last change, or unchanged."
-  [{:keys [redo] undo-stack :undo :as current}]
+(defn undo [{:keys [redo] undo-stack :undo :as current}]
   (if-let [previous (first undo-stack)]
     (merge current previous {:undo (rest undo-stack)
                              :redo (conj redo (snapshot-of current))
@@ -200,9 +173,7 @@
                              :last-change nil})
     current))
 
-(defn redo
-  "The buffer with its last undone change made again, or unchanged."
-  [{redo-stack :redo undo-stack :undo :as current}]
+(defn redo [{redo-stack :redo undo-stack :undo :as current}]
   (if-let [following (first redo-stack)]
     (merge current following {:undo (conj undo-stack (snapshot-of current))
                               :redo (rest redo-stack)
@@ -211,9 +182,8 @@
     current))
 
 (defn rebase
-  "The buffer holding `text`, which the file now holds after a change
-  from elsewhere, with the caret kept as near its place as the text
-  allows. Positions in the history no longer fit, so it is dropped."
+  "Takes `text` from outside, with the caret as near as it can stay. Drops
+  the history, whose positions no longer fit."
   [{:keys [caret anchor] :as current} text]
   (let [lines (text-lines text)]
     (assoc current
@@ -230,22 +200,19 @@
 (defn- common-prefix [first-text second-text]
   (let [limit (min (count first-text) (count second-text))]
     (loop [index 0]
-      (if (and (< index limit) (= (code-unit first-text index) (code-unit second-text index)))
+      (if (and (< index limit) (= (character-code first-text index) (character-code second-text index)))
         (recur (inc index))
         index))))
 
 (defn- common-suffix [first-text second-text limit]
   (loop [length 0]
     (if (and (< length limit)
-             (= (code-unit first-text (- (count first-text) length 1))
-                (code-unit second-text (- (count second-text) length 1))))
+             (= (character-code first-text (- (count first-text) length 1))
+                (character-code second-text (- (count second-text) length 1))))
       (recur (inc length))
       length)))
 
-(defn- position-in
-  "Position `offset` characters into `lines` joined by newlines, counted
-  from the start of line `first-line`."
-  [lines first-line offset]
+(defn- position-in [lines first-line offset]
   (loop [line-index 0
          remaining offset]
     (let [length (count (nth lines line-index))]
@@ -254,9 +221,8 @@
         [(+ first-line line-index) remaining]))))
 
 (defn change-between
-  "The one replacement that turns `before` lines into `after` lines, as
-  {:range [line column end-line end-column] :text :replaced} in the
-  coordinates of `before`, or nil when both hold the same text."
+  "{:range :text :replaced} turning `before` into `after`, or nil when they
+  are the same."
   [before after]
   (let [before-count (count before)
         after-count (count after)
@@ -269,8 +235,8 @@
                                 (= (nth before (- before-count length 1)) (nth after (- after-count length 1))))
                          (recur (inc length))
                          length))
-            ;; When one side's changed lines are empty, a neighboring line
-            ;; joins both, so the change has a place to stand.
+            ;; When one side has no changed lines, a neighboring line joins
+            ;; both, so the change has a place.
             [first-line end-length] (cond
                                       (and (< same-start (- before-count same-end))
                                            (< same-start (- after-count same-end))) [same-start same-end]
@@ -292,27 +258,18 @@
 
 (defn- lisp? [language] (:lisp? (catalog/language language)))
 
-(defn- character-class
-  "What a character counts as when moving by words, one of :space, :word,
-  and :punctuation. Lisp names hold most punctuation."
-  [character language]
+(defn- character-class [character language]
   (cond
     (nil? character) nil
     (re-matches #"\s" character) :space
     (lisp? language) (if (re-matches #"[,()\[\]{}\"';@^~#`\\]" character) :punctuation :word)
-    (or (re-matches #"[A-Za-z0-9_$]" character) (> (code-unit character 0) 127)) :word
+    (or (re-matches #"[A-Za-z0-9_$]" character) (> (character-code character 0) 127)) :word
     :else :punctuation))
 
-(defn word-character?
-  "True for a character that belongs to a word as `language` reads words,
-  Lisp names holding most punctuation."
-  [character language]
+(defn word-character? [character language]
   (= :word (character-class character language)))
 
-(defn- word-end
-  "Column after the next word or run of punctuation right of `column`,
-  past any spaces before it."
-  [line column language]
+(defn- word-end [line column language]
   (let [past-spaces (loop [index column]
                       (if (= :space (character-class (character-at line index) language)) (recur (inc index)) index))
         run-class (character-class (character-at line past-spaces) language)]
@@ -321,10 +278,7 @@
         (recur (inc index))
         index))))
 
-(defn- word-start
-  "Column of the start of the word or run of punctuation left of
-  `column`, past any spaces after it."
-  [line column language]
+(defn- word-start [line column language]
   (let [past-spaces (loop [index column]
                       (if (= :space (character-class (character-at line (dec index)) language)) (recur (dec index)) index))
         run-class (character-class (character-at line (dec past-spaces)) language)]
@@ -339,7 +293,7 @@
   (count (leading-whitespace line)))
 
 (defn- moved-position
-  "Where `motion` takes the caret, and the screen column up and down keep."
+  "Also gives the screen column that up and down keep."
   [{:keys [lines caret goal]} motion {:keys [language tab-size page-lines]}]
   (let [[line column] caret
         text (nth lines line)
@@ -366,9 +320,7 @@
       :file-end [[last-line (count (nth lines last-line))]])))
 
 (defn move
-  "The buffer with the caret moved by `motion`, extending the selection
-  when `extend?`. Without `extend?`, moving left or right from a selection
-  lands on its near end."
+  "Left or right from a selection lands on its near end."
   [current motion extend? options]
   (if (and (selected? current) (not extend?) (contains? #{:left :right} motion))
     (let [[start end] (ordered current)
@@ -381,10 +333,7 @@
              :goal (when (contains? #{:up :down :page-up :page-down} motion) goal)
              :last-change nil))))
 
-(defn place
-  "The buffer with the caret at `position`, extending the selection when
-  `extend?`."
-  [{:keys [lines] :as current} position extend?]
+(defn place [{:keys [lines] :as current} position extend?]
   (let [placed (clamp-position lines position)]
     (assoc current
            :caret placed
@@ -399,10 +348,7 @@
          :goal nil
          :last-change nil))
 
-(defn word-range
-  "[start end] of the word or run of punctuation at `position`, or of the
-  spaces there."
-  [{:keys [lines]} position language]
+(defn word-range [{:keys [lines]} position language]
   (let [[line column] (clamp-position lines position)
         text (nth lines line)
         here (or (character-class (character-at text column) language)
@@ -412,10 +358,7 @@
         end (loop [index column] (if (and (< index (count text)) (same? index)) (recur (inc index)) index))]
     [[line start] [line end]]))
 
-(defn line-range
-  "[start end] of the whole line at `position`, newline included where
-  there is a next line."
-  [{:keys [lines]} [line _]]
+(defn line-range [{:keys [lines]} [line _]]
   (let [line-index (max 0 (min line (dec (count lines))))]
     (if (< line-index (dec (count lines)))
       [[line-index 0] [(inc line-index) 0]]
@@ -427,22 +370,17 @@
 ;; Deleting
 
 (def ^:private pair-partners
-  "The closing partner of each opening bracket and quote typed in pairs."
+  "What each opening bracket and quote closes with."
   {"(" ")" "[" "]" "{" "}" "\"" "\""})
 
-(defn- empty-pair-at?
-  "True when the caret stands between an opening bracket or quote and its
-  partner, as one typed in a pair leaves it."
-  [{:keys [lines caret]}]
+(defn- empty-pair-at? [{:keys [lines caret]}]
   (let [[line column] caret
         text (nth lines line)
         partner (get pair-partners (character-at text (dec column)))]
     (boolean (and partner (= partner (character-at text column))))))
 
 (defn delete
-  "The buffer without its selection, or without the text between the
-  caret and where `motion` would take it. Deleting left between an empty
-  pair of brackets or quotes takes both."
+  "Between an empty pair of brackets or quotes, deletes both."
   [current motion options]
   (cond
     (selected? current) (insert current "" :delete)
@@ -466,9 +404,7 @@
   (map vector tokens (reductions + 0 (map (comp count second) tokens))))
 
 (defn- string-opening-column
-  "The column where the string holding the token at `column` of the last
-  of `token-lines` opened, or nil when the lines read hold no opening
-  quote."
+  "nil when the lines read hold no opening quote."
   [token-lines column text]
   (if (re-find #"^#?\"" text)
     column
@@ -478,9 +414,8 @@
           (rest (rseq token-lines)))))
 
 (defn- literal-at
-  "{:kind :string :column} inside a string, :column where it opened,
-  {:kind :comment} inside a comment, else nil. Clojure is read from where
-  a top-level form begins."
+  "{:kind :string :column} or {:kind :comment}, else nil. Clojure is read
+  from where a top-level form begins."
   [lines [line column] language]
   (let [lines-read-above 200 ; far enough up for a string or comment open at the caret, and cheap to read at each keystroke
         first-line (if (lisp? language) (clojure-format/form-start lines line) (max 0 (- line lines-read-above)))
@@ -489,16 +424,16 @@
         [[kind text] start] (some (fn [[[_ token-text] token-column :as entry]]
                                     (when (> (+ token-column (count token-text)) column) entry))
                                   (token-columns (peek token-lines)))]
-    (when (and start (< start column))
+    ;; At a line's first column the caret is before the literal.
+    (when (and start (pos? column))
       (case kind
         :comment {:kind :comment}
         :string {:kind :string :column (or (string-opening-column token-lines start text) 0)}
         nil))))
 
 (defn type-text
-  "The buffer after typing `text`. Brackets and quotes come in pairs, wrap
-  a selection, and step over their partner, while strings, comments, and
-  escaped characters take text as typed."
+  "Brackets and quotes come in pairs, wrap a selection, and step over their
+  partner, but not in strings and comments."
   [{:keys [lines caret] :as current} text language]
   (let [[line column] caret
         line-text (nth lines line)
@@ -535,9 +470,8 @@
 ;; Indenting
 
 (defn indent-unit
-  "The indentation one level adds in `lines`, a tab when tabs lead most
-  indented lines, else the narrowest indentation of two to eight spaces,
-  or the language's usual width when no line is indented."
+  "A tab when tabs lead most lines, else the narrowest indentation used,
+  else the language's usual."
   [lines language]
   (let [indents (keep #(let [leading (leading-whitespace %)] (when (seq leading) leading)) lines)
         tabbed (count (filter #(string/starts-with? % "\t") indents))
@@ -546,15 +480,12 @@
     (cond
       (> (* 2 tabbed) (count indents)) "\t"
       (seq widths) (apply str (repeat (reduce min widths) " "))
-      (= :python language) "    "
-      :else "  ")))
+      :else (:indent (catalog/language language) "  "))))
 
 (def ^:private openers {"(" ")" "[" "]" "{" "}"})
 
 (defn- lisp-open-bracket
-  "[character column] of the innermost bracket left open before
-  `position`, read from the nearest line above opening a form at its
-  first column, or nil."
+  "[character column] of the innermost open bracket."
   [lines [caret-line caret-column]]
   (let [form-start (or (some #(when (re-find #"^[(\[{]" (nth lines %)) %) (range caret-line -1 -1)) 0)]
     (loop [line form-start
@@ -583,8 +514,7 @@
               :else (recur line (inc column) stack false))))))))
 
 (defn- new-line-indentation
-  "Indentation for a line broken at the caret, and for the closing line
-  when the caret sits between a pair of brackets, as [inner outer]."
+  "[inner outer], `outer` for the closing line between a pair of brackets."
   [{:keys [lines caret]} language unit]
   (let [[line column] caret
         text (nth lines line)
@@ -597,7 +527,7 @@
                         (= "(" bracket) (+ bracket-column 2)
                         :else (inc bracket-column))]
         [(apply str (repeat width " ")) nil])
-      (let [opens? (or (re-find #"[(\[{]$" before) (and (= :python language) (string/ends-with? before ":")))
+      (let [opens? (or (re-find #"[(\[{]$" before) (some-> (:opens-block (catalog/language language)) (re-find before)))
             closes-pair? (and opens? (seq before) (seq after)
                               (= (get openers (subs before (dec (count before)))) (subs after 0 1)))]
         (cond
@@ -609,9 +539,7 @@
   (apply str (repeat width " ")))
 
 (defn- lisp-break
-  "The buffer with the selection replaced by a line break where cljfmt
-  indents it. Inside a string the new line lines up under the opening
-  quote, as docstrings do."
+  "Inside a string the new line lines up under the opening quote, as docstrings do."
   [{:keys [lines] :as current}]
   (let [[[start-line start-column :as start] [end-line end-column]] (ordered current)
         literal (literal-at lines start :clojure)]
@@ -627,9 +555,7 @@
                  (str "\n" (spaces width)) :line-break)))))
 
 (defn break-line
-  "The buffer with the selection replaced by a line break indented for
-  `language`. Outside Clojure, a break between a pair of brackets puts
-  the closing one on a line of its own."
+  "Outside Clojure, a break between brackets puts the closing one on its own line."
   [current language unit]
   (if (lisp? language)
     (lisp-break current)
@@ -642,9 +568,7 @@
         broken))))
 
 (defn reformatted
-  "The buffer holding `new-lines`, the same text reindented, as one change
-  undo takes back, the caret kept on the same code. A caret left on a
-  blank line moves to where cljfmt begins it."
+  "`new-lines` is the same text reindented. The caret stays on the same code."
   [{:keys [lines caret] :as current} new-lines language]
   (let [[moved-line :as moved] (clojure-format/caret-after-change lines new-lines caret)
         fill (when (and (lisp? language) (not (selected? current)) (string/blank? (nth new-lines moved-line)))
@@ -662,10 +586,7 @@
              :redo ()
              :last-change {:kind :format :caret final-caret}))))
 
-(defn format-range
-  "[first last] lines of the top-level Clojure forms the buffer's
-  selection or caret touches."
-  [{:keys [lines] :as current}]
+(defn format-range [{:keys [lines] :as current}]
   (let [[[start-line] [end-line]] (ordered current)]
     (clojure-format/top-level-lines lines start-line end-line)))
 
@@ -684,9 +605,8 @@
       found)))
 
 (defn bracket-pair
-  "{:open :open-width :close :matched?} for the bracket beside `caret`,
-  the one before it first, and its partner within `reach` lines, or nil.
-  Brackets of two kinds do not match."
+  "{:open :open-width :close :matched?} for the bracket beside the caret,
+  or nil when its partner isn't within `reach` lines."
   [token-lines [line column] reach]
   (let [here (line-brackets (get token-lines line))
         beside (or (some (fn [[text start]] (when (= column (+ start (count text))) [text start])) here)
@@ -734,16 +654,13 @@
              :matched? (= (get bracket-partners open-text) close-text)}))))))
 
 (defn- selected-lines
-  "Indexes of the lines a selection covers; a selection ending at the
-  start of a line leaves that line out."
+  "Leaves out a line the selection only reaches the start of."
   [current]
   (let [[[start-line] [end-line end-column]] (ordered current)]
     (range start-line (inc (if (and (> end-line start-line) (zero? end-column)) (dec end-line) end-line)))))
 
 (defn- edited-lines
-  "The buffer with each selected line rewritten by `rewrite`, from its
-  index and text to its new text or nil to keep it, keeping the selection
-  on the same text."
+  "`rewrite` takes a line's index and text, and returns nil to keep it."
   [{:keys [lines caret anchor] :as current} rewrite kind]
   (let [indexes (selected-lines current)
         rewritten-lines (reduce (fn [all index]
@@ -766,8 +683,7 @@
              :last-change {:kind kind :caret (shifted caret)}))))
 
 (defn indent
-  "The buffer one level further in, with spaces or a tab at the caret, or
-  every selected line indented when the selection spans lines."
+  "Puts spaces or a tab at the caret, or indents every selected line."
   [{:keys [lines caret] :as current} unit tab-size]
   (let [[[start-line] [end-line]] (ordered current)]
     (if (= start-line end-line)
@@ -777,9 +693,7 @@
         (insert current indent-text :indent))
       (edited-lines current #(when (seq %) (str unit %)) :indent))))
 
-(defn outdent
-  "The buffer one level further out on every selected line."
-  [current unit]
+(defn outdent [current unit]
   (edited-lines current
                 (fn [text]
                   (let [leading (leading-whitespace text)
@@ -790,8 +704,7 @@
                 :indent))
 
 (defn toggle-comment
-  "The buffer with the selected lines commented with `marker`, or
-  uncommented when every one of them already is."
+  "Uncomments when every selected line already is one."
   [{:keys [lines] :as current} marker]
   (let [indexes (selected-lines current)
         written (remove string/blank? (map #(nth lines %) indexes))

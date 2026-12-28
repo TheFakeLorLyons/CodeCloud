@@ -1,23 +1,16 @@
 (ns codecloud.render.zoom-control
-  "The control in a grid cell's header that sets how large the cell draws
-  what it shows, with a step smaller, a slider, a step larger, and the
-  percent typed in. Built once and kept in step with the zoom in place, so
-  a drag or the typing keeps its focus."
+  "The zoom control in a grid cell's header: two buttons, a slider, and the
+  percent. Changes in place, so it keeps the focus."
   (:require [clojure.string :as string]
             [codecloud.presentation.zoom :as zoom]
             [codecloud.render.dom :as dom]
             [codecloud.render.icons :as icons]))
 
-(defn- typed-percent
-  "The percent typed in `input`, or nil when it reads as no number."
-  [^js input]
+(defn- typed-percent [^js input]
   (let [typed (js/parseFloat (string/replace (.-value input) "%" ""))]
     (when-not (js/isNaN typed) typed)))
 
-(defn- choose-typed!
-  "Sets the zoom typed in `input`, or shows the zoom again when the text
-  reads as no number."
-  [^js input dispatch {:keys [on-set]} shown-percent]
+(defn- choose-typed! [^js input dispatch {:keys [on-set]} shown-percent]
   (if-let [typed (typed-percent input)]
     (let [chosen (zoom/bounded-percent typed)]
       (set! (.-value input) (str chosen))
@@ -25,9 +18,7 @@
     (set! (.-value input) (str shown-percent))))
 
 (defn element
-  "The control named `label`. `on-step`, `on-slide`, and `on-set` make the
-  events for a step of the buttons, a slider moving, and a zoom chosen, the
-  last two given a percent of the editor's size."
+  "`on-step`, `on-slide`, and `on-set` make events. The last two take a percent."
   [dispatch label {:keys [on-step on-slide on-set] :as events}]
   (let [{:keys [least usual most]} zoom/magnification-percents
         slider-step 5
@@ -49,8 +40,7 @@
       [:input.zoom-input {:type "text" :inputmode "numeric" :autocomplete "off" :spellcheck "false"
                           :aria-label (str label " in percent")
                           :on-keydown (fn [^js event]
-                                        ;; Digits and signs typed here are
-                                        ;; the zoom's, never the cloud's keys.
+                                        ;; Typing here must not reach the cloud's keys.
                                         (.stopPropagation event)
                                         (case (.-key event)
                                           "Enter" (do (.preventDefault event)
@@ -64,8 +54,7 @@
       [:span.zoom-unit "%"]]]))
 
 (defn show!
-  "Brings the control at `root` in line with `percent`, leaving the
-  slider while it is dragged and the box while it is typed in."
+  "Leaves the slider alone while it is dragged, and the box while it is typed in."
   [^js root percent]
   (when root
     (let [{:keys [least most]} zoom/magnification-percents

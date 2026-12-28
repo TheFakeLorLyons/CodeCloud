@@ -1,7 +1,6 @@
 (ns codecloud.render.hud.title
-  "The title block: the cloud's name, the snapshot, totals, any unusual
-  arrangement, layers, or filter, the jump trail's steps, and the agent
-  followed."
+  "The title block: the cloud's name, totals, anything unusual about the
+  view, the jump trail, and the agent followed."
   (:require [clojure.string :as string]
             [codecloud.counting :as counting]
             [codecloud.languages.catalog :as catalog]
@@ -20,7 +19,7 @@
             [codecloud.render.typing :as typing]))
 
 (defn- language-rows
-  "[label pages lines] for each language of a snapshot, most pages first."
+  "[[label pages lines]], most pages first."
   [snapshot]
   (->> (vals (:namespaces snapshot))
        (group-by page/language-of)
@@ -30,10 +29,7 @@
                (reduce + 0 (map #(get-in % [:metrics :lines] 0) nodes))]))
        (sort-by (fn [[label page-count]] [(- page-count) label]))))
 
-(defn- totals-table
-  "Pages and lines for each language, with a sum when there are several,
-  then the cycles, import loops, and parse errors present."
-  [{:keys [totals] :as snapshot}]
+(defn- totals-table [{:keys [totals] :as snapshot}]
   (let [[_ plural] (wording/unit-words snapshot)
         rows (language-rows snapshot)
         row (fn [label & cells] [:tr [:th {:scope "row"} label] (map (fn [cell] [:td cell]) cells)])
@@ -52,8 +48,7 @@
       (counted-row "Parse errors" (:parse-errors totals))]]))
 
 (defn- arrangement-caption
-  "Placement and color layers joined with plus signs when either differs
-  from the usual, or nil."
+  "nil when both are the usual."
   [{:keys [arrangement layer-registry active-layers] :as state}]
   (let [placement (when-not (= :folders arrangement) (:label (arrangement/arrangement arrangement)))
         colors (when-not (layer-coloring/colored-by-default? state)
@@ -63,17 +58,10 @@
     (when (or placement colors)
       (string/join ", " (remove nil? [placement colors])))))
 
-(defn- place-description
-  "A place on the trail of jumps in words, the definition holding it with
-  its file and line, or the file and line alone."
-  [{definition-name :name :keys [path line]}]
+(defn- place-description [{definition-name :name :keys [path line]}]
   (str (when definition-name (str definition-name " in ")) (source/file-name path) ", line " line))
 
-(defn- show-trail!
-  "Shows the steps back and forward along the trail of jumps, each named
-  for the place it goes to, and hides the trail while no step is there to
-  take."
-  [^js root trail]
+(defn- show-trail! [^js root trail]
   (let [back (jump-trail/back-place trail)
         forward (jump-trail/forward-place trail)
         alt-name (if (typing/mac?) "Option" "Alt")
@@ -90,9 +78,8 @@
     (show-step! ".trail-forward" forward "Forward to" "Right")))
 
 (defn- publish-bottom!
-  "Tells the stylesheet where the title ends in its place, whether or not
-  it has slid away to hide, so the legend and the grid below it leave the
-  title, its totals, and its filter in view."
+  "As a CSS variable, for the legend and the grid below. The same whether
+  or not the title has slid away."
   [^js root]
   (.setProperty (.-style (.-documentElement js/document)) "--title-bottom"
                 (str (js/Math.ceil (+ (.-offsetTop root) (.-offsetHeight root))) "px")))
@@ -106,7 +93,7 @@
                          [:p.snapshot-caption ""]
                          [:button.arrangement-caption {:title "Arrange the cloud (A)"
                                                        :on-click #(dispatch [:toggle-arrange-panel])}]
-                         [:button.totals-toggle {:aria-expanded "false" :on-click #(dispatch [:toggle-totals])}
+                         [:button.totals-toggle {:aria-expanded "false" :on-click #(dispatch [:toggle :totals-open?])}
                           icons/disclosure [:span "Totals"]]
                          [:div.totals ""]
                          [:div.filter-chip
@@ -123,13 +110,11 @@
                           [:button.trail-step.trail-forward {:type "button" :on-click #(dispatch [:go-forward])}
                            [:span.trail-name ""] icons/go-forward]]])]
               (.observe (js/ResizeObserver. #(publish-bottom! root)) root)
-              {:root root :shown (atom nil) :shown-trail (atom nil)}))
-   :update (fn [{:keys [root shown shown-trail]}
+              {:root root}))
+   :update (fn [{:keys [root shown]}
                 {:keys [cloud-name view-filter totals-open? title-summary-hidden? jump-trail presence] snapshot :visible-snapshot
                  :as state}]
-             (when (not= jump-trail @shown-trail)
-               (reset! shown-trail jump-trail)
-               (show-trail! root jump-trail))
+             (dom/on-change! shown :trail jump-trail #(show-trail! root jump-trail))
              (dom/set-text! (dom/find-in root ".cloud-name") (or cloud-name "CodeCloud"))
              (dom/set-text! (dom/find-in root ".snapshot-caption") (words/snapshot-caption state))
              (let [caption (arrangement-caption state)
@@ -143,9 +128,8 @@
                (dom/toggle-class! toggle "is-open" open?)
                (.setAttribute toggle "aria-expanded" (str open?))
                (dom/toggle-class! totals "is-open" open?)
-               (when (and open? (not= snapshot @shown))
-                 (reset! shown snapshot)
-                 (dom/replace-children! totals (totals-table snapshot))))
+               (when open?
+                 (dom/on-change! shown :totals snapshot #(dom/replace-children! totals (totals-table snapshot)))))
              (let [description (when-not title-summary-hidden? (visibility/describe view-filter))]
                (dom/toggle-class! (dom/find-in root ".filter-chip") "is-open" (some? description))
                (dom/set-text! (dom/find-in root ".filter-text") (or description "")))

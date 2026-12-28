@@ -1,13 +1,12 @@
 (ns codecloud.assistant.providers
-  "The model providers the assistant talks to, kept pure: the Anthropic
-  Messages API and OpenAI-style chat completions, as OpenAI, OpenRouter,
-  Ollama, and LM Studio speak. JSON stays maps with string keys."
+  "Requests to model providers and how to read their answers, for
+  Anthropic's Messages API and OpenAI-style chat completions. JSON has
+  string keys."
   (:require [clojure.string :as string]))
 
 (def presets
-  "The providers offered when one is added, in the order offered. :key
-  says whether the provider needs an API key, takes one if given, or
-  needs none, and a preset without :base-url asks for one."
+  "In menu order. :key says whether one is needed, optional, or not used.
+  Without a :base-url the person is asked for it."
   [{:preset :anthropic :kind :anthropic :label "Anthropic" :base-url "https://api.anthropic.com" :key :required}
    {:preset :openai :kind :openai-chat :label "OpenAI" :base-url "https://api.openai.com/v1" :key :required}
    {:preset :openrouter :kind :openai-chat :label "OpenRouter" :base-url "https://openrouter.ai/api/v1" :key :required}
@@ -15,17 +14,14 @@
    {:preset :lm-studio :kind :openai-chat :label "LM Studio on this computer" :base-url "http://localhost:1234/v1" :key :none}
    {:preset :custom :kind :openai-chat :label "Another OpenAI-compatible server" :key :optional}])
 
-(def anthropic-version
-  "The version of the Messages API the requests ask for."
+(def ^:private anthropic-version
+  "Of the Messages API."
   "2023-06-01")
 
 (defn- without-trailing-slashes [url]
   (string/replace (str url) #"/+$" ""))
 
-(defn- headers-for
-  "The headers of every request to a provider of `kind` holding
-  `api-key`, which a local server may lack."
-  [kind api-key]
+(defn- headers-for [kind api-key]
   (case kind
     :anthropic (cond-> {"anthropic-version" anthropic-version "content-type" "application/json"}
                  (seq api-key) (assoc "x-api-key" api-key))
@@ -35,8 +31,7 @@
 ;; Models
 
 (defn models-request
-  "The request listing the models `provider` offers: {:method :url
-  :headers}."
+  "{:method :url :headers}."
   [{:keys [kind base-url]} api-key]
   (let [most-listed 100]
     {:method "GET"
@@ -46,15 +41,11 @@
      :headers (headers-for kind api-key)}))
 
 (def ^:private other-than-chat
-  "Ids of the models an OpenAI-style list mixes in that cannot hold a
-  conversation, such as those for embeddings, speech, transcription,
-  images, and moderation."
+  "Ids in an OpenAI-style list that can't hold a conversation."
   #"(?i)embed|whisper|tts|transcribe|dall-e|moderation|image")
 
 (defn model-list
-  "The models a models request for `provider` answered with, as [{:id
-  :label}], Anthropic's newest first as it lists them and an OpenAI-style
-  list by name, without its other kinds of model."
+  "[{:id :label}], Anthropic's in its order, others by name."
   [{:keys [kind]} answer]
   (let [listed (filter #(string? (get % "id")) (get answer "data"))]
     (case kind
@@ -69,9 +60,7 @@
 ;; Turns
 
 (defn- anthropic-messages
-  "A turn as Anthropic messages, carrying the person's text, the
-  assistant's text and tool uses, or tool results, which travel in a user
-  message. An assistant turn with nothing in it is left out."
+  "Tool results go in a user message. An empty assistant turn is left out."
   [{:keys [role text tool-calls results]}]
   (case role
     :user [{"role" "user" "content" text}]
@@ -85,9 +74,7 @@
                                error? (assoc "is_error" true))))}]))
 
 (defn- openai-messages
-  "A turn as OpenAI chat messages, carrying the person's text, the
-  assistant's text with its tool calls, their arguments sent back as the
-  model wrote them, or one tool message for each result."
+  "Each tool result is a message of its own."
   [{:keys [role text tool-calls results]}]
   (case role
     :user [{"role" "user" "content" text}]
@@ -102,9 +89,7 @@
                  {"role" "tool" "tool_call_id" id "content" text}))))
 
 (defn reply-request
-  "The streamed request for `model`'s next reply to `turns`, as {:method
-  :url :headers :body}, `tools` being {:name :description :schema}.
-  Anthropic caches the conversation for `cache-lifetime`, 5m or 1h."
+  "{:method :url :headers :body}. `cache-lifetime` is 5m or 1h, for Anthropic."
   [{:keys [kind base-url]} api-key model {:keys [system turns tools max-tokens cache-lifetime]}]
   (case kind
     :anthropic
@@ -136,8 +121,7 @@
 ;; Streamed replies
 
 (defn- event-of
-  "One server-sent event from its lines, as {:event :data}, or nil when
-  it carries no data."
+  "{:event :data}, or nil without data."
   [block]
   (let [{:keys [event data]} (reduce (fn [found line]
                                        (cond
@@ -150,28 +134,21 @@
       {:event event :data (string/join "\n" data)})))
 
 (defn sse-events
-  "[events rest] from streamed `text`, each complete server-sent event as
-  {:event :data}, and the unfinished text left to join the next chunk."
+  "[events rest], `rest` going before the next chunk."
   [text]
   (let [parts (string/split (string/replace text "\r\n" "\n") #"\n\n" -1)]
     [(into [] (keep event-of) (butlast parts)) (last parts)]))
 
 (def empty-reply
-  "A reply before any of its stream arrives, with room for its text, the
-  tool calls still arriving by their index, why it stopped, what went
-  wrong, and the tokens it used, as the provider counts them."
+  "Tool calls are kept by index while they arrive."
   {:text "" :calls {} :stop nil :error nil :usage nil})
 
 (defn- text-block-started
-  "`text` as a new block of text begins with `opening`, a blank line set
-  between the blocks when the text before ends mid-line."
+  "A blank line parts it from text that ends mid-line."
   [text opening]
   (str (if (and (seq text) (not (re-find #"\s$" text))) (str text "\n\n") text) opening))
 
-(defn anthropic-event
-  "The reply after one event of an Anthropic stream, `data` its parsed
-  JSON."
-  [reply data]
+(defn anthropic-event [reply data]
   (let [index (get data "index")]
     (case (get data "type")
       "message_start" (assoc reply :usage (get-in data ["message" "usage"]))
@@ -192,9 +169,7 @@
       reply)))
 
 (defn openai-chunk
-  "The reply after one chunk of an OpenAI-style stream, `data` its
-  parsed JSON. Tool calls arrive in pieces by index, the first piece
-  carrying the call's id and name."
+  "Tool calls come in pieces by index, the first with the call's id and name."
   [reply data]
   (if-let [problem (get data "error")]
     (assoc reply :error (or (when (map? problem) (get problem "message")) (str problem)))
@@ -216,9 +191,7 @@
         finish (assoc :stop finish)))))
 
 (defn completed
-  "A streamed reply once its stream ended, as {:text :tool-calls :stop
-  :error :usage} with each tool call {:id :name :input-json} in the order
-  the model gave them, a call without an id given one from its place."
+  "{:text :tool-calls :stop :error :usage}, a call being {:id :name :input-json}."
   [{:keys [text calls stop error usage]}]
   {:text text
    :tool-calls (vec (for [[index {:keys [id input-json] tool-name :name}] (sort-by key calls)
@@ -231,9 +204,8 @@
    :usage usage})
 
 (defn whole-reply
-  "A reply that came back whole, from a server that does not stream, as
-  `completed` makes one; an Anthropic tool use carries its :input
-  already parsed."
+  "For servers that don't stream. As `completed`, but an Anthropic call has
+  its :input parsed."
   [kind body]
   (case kind
     :anthropic (let [content (get body "content")]
@@ -255,8 +227,7 @@
                    :error (some-> (get body "error") (get "message"))})))
 
 (defn usage-words
-  "What a reply's Anthropic `usage` counted, in words for the log, or nil
-  without a count."
+  "For the log, or nil."
   [usage]
   (when (map? usage)
     (let [tokens #(or (get usage %) 0)]
@@ -266,8 +237,7 @@
            (tokens "output_tokens") " out"))))
 
 (defn error-message
-  "What a provider's error answer says, its status and the message in its
-  parsed body, where there is one."
+  "The status, and the message in `body` when there is one."
   [status body]
   (let [detail (cond
                  (string? (get-in body ["error" "message"])) (get-in body ["error" "message"])

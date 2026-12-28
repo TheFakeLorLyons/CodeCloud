@@ -1,7 +1,6 @@
 (ns codecloud.render.safe-html
-  "HTML from outside, such as a language server's hover, rebuilt from
-  harmless elements and attributes, so no script, style, frame, or handler
-  reaches the page. Links lead only to web pages."
+  "Rebuilds HTML from outside with harmless elements and attributes only.
+  No scripts, styles, frames, or handlers, and links only to web pages."
   (:require [clojure.string :as string]))
 
 (def ^:private kept-elements
@@ -10,8 +9,8 @@
     "samp" "small" "span" "strong" "sub" "summary" "sup" "table" "tbody" "td" "tfoot" "th" "thead" "tr" "u" "ul"})
 
 (def ^:private dropped-elements
-  "Elements left out with everything inside them; any other unknown
-  element gives way to what it holds."
+  "Left out with their contents. Other unknown elements leave their
+  contents behind."
   #{"script" "style" "iframe" "frame" "object" "embed" "link" "meta" "base" "template" "noscript" "form" "svg" "math"})
 
 (def ^:private kept-attributes
@@ -19,7 +18,7 @@
     "width"})
 
 (defn- markdown-classes
-  "The classes Markdown renderers give, which never name the cloud's own."
+  "Those Markdown renderers give, never the cloud's own."
   [classes]
   (->> (string/split (or classes "") #"\s+")
        (filter #(re-matches #"code-line|language-[\w-]+|task-list-item(-checkbox)?|contains-task-list" %))
@@ -30,7 +29,7 @@
   (when (re-matches #"(?i)https?://\S+" (string/trim address)) (string/trim address)))
 
 (defn- image-address
-  "Where an image loads from, `image-source` placing a relative address."
+  "`image-source` places a relative address."
   [image-source address]
   (when-let [placed (image-source address)]
     (when (re-find #"(?i)^(https?:|blob:|data:image/)" placed) placed)))
@@ -54,9 +53,7 @@
                   (.setAttribute target "disabled" ""))
       nil)))
 
-(defn- rebuilt
-  "Safe copies of `node`'s contents, as a sequence of nodes."
-  [^js node image-source]
+(defn- rebuilt [^js node image-source]
   (mapcat (fn [^js child]
             (condp = (.-nodeType child)
               js/Node.TEXT_NODE
@@ -76,8 +73,6 @@
               []))
           (array-seq (.-childNodes node))))
 
-(defn nodes
-  "Safe nodes for the body of `html`, images placed by `image-source`."
-  [html image-source]
+(defn nodes [html image-source]
   (let [^js parsed (.parseFromString (js/DOMParser.) (str html) "text/html")]
     (rebuilt (.-body parsed) image-source)))

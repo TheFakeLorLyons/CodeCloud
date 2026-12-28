@@ -63,9 +63,7 @@
     (check! "a click on a tab shows it" (some? shown))
     (check! "a tab's × takes the page out of the grid" (some? closed))))
 
-(defn- first-zoom-becomes!
-  "The first cell's zoom once it passes `wanted?`, or nil."
-  [page wanted?]
+(defn- first-zoom-becomes! [page wanted?]
   (wait/until #(p/let [found (cells page)]
                  (let [zoom (:zoom (first found))]
                    (when (wanted? zoom) zoom)))
@@ -126,12 +124,15 @@
 
 (def ^:private harvest-path "src/orchard/harvest.clj")
 
-(defn- previewed
-  "{:preview-zoom :pixels} of the preview the inspect key opens over
-  `round-to` on line 4 of the harvest page, its zoom and the font size of
-  its code, once the key is let go and the preview closes."
+(defn- name-point
+  "Of round-to on line 4 of harvest."
   [page]
-  (p/let [[x y] (harness/point-of page "orchard.harvest" harvest-path 4 10)
+  (harness/point-of page "orchard.harvest" harvest-path 4 10))
+
+(defn- previewed
+  "{:preview-zoom :pixels} for the name."
+  [page]
+  (p/let [[x y] (name-point page)
           _ (.move (.-mouse page) x y)
           _ (.down (.-keyboard page) "Control")
           pixels (wait/until #(p/let [names (dom/texts page ".hud-preview .preview-name")]
@@ -144,13 +145,14 @@
     {:preview-zoom preview-zoom :pixels pixels}))
 
 (defn- previewing
-  "The harvest page, alone in cell 1 since its other tab closed, previews
-  `round-to` at the cell's zoom."
+  "Harvest is alone in cell 1 by now."
   [page]
   (p/let [usual (previewed page)
+          point-before (name-point page)
           _ (harness/dispatch! page [:set-cell-zoom 1 1.5])
           _ (wait/until #(p/let [found (cells page)] (= 1.5 (:zoom (get found 1)))) 5000)
-          _ (wait/pause 300)
+          ;; The page is drawn at its new zoom some frames later.
+          _ (wait/until #(p/let [point (name-point page)] (not= point-before point)) 5000)
           zoomed (previewed page)
           _ (harness/dispatch! page [:set-cell-zoom 1 1])]
     (check! "a preview opened in a cell takes the cell's zoom" (= 1.5 (:preview-zoom zoomed)) zoomed)

@@ -1,30 +1,25 @@
 (ns codecloud.assistant.conversation
-  "One conversation with CodeCloud's assistant, kept pure: the turns sent to
-  the model, the entries the pane shows, the system prompt, and the hub's
-  tools. Each entry's :version counts its changes for redrawing."
+  "One conversation with the assistant: the turns for the model, and the
+  entries the pane shows. An entry's :version counts its changes, for
+  redrawing."
   (:require [clojure.string :as string]))
 
 (def most-rounds
-  "Rounds of tool calls one question may take before the assistant stops
-  to let the person decide whether to go on."
+  "Rounds of tool calls before the assistant stops and lets the person decide."
   24)
 
 (def most-result-characters
-  "The longest tool result passed to the model, in characters; longer
-  results are cut, saying so."
+  "Longer tool results are cut, and say so."
   20000)
 
 (def reply-token-cap
-  "The longest reply asked for, in tokens, where an API asks for a cap."
+  "For APIs that ask for a cap."
   4096)
 
-(def empty-conversation
-  "A conversation before the first question."
-  {:turns [] :entries [] :next-id 1})
+(def empty-conversation {:turns [] :entries [] :next-id 1})
 
 (defn system-prompt
-  "The assistant's instructions, on where it works, how to read the
-  codebase through the hub's tools, and how to answer."
+  "`pins?` when the hub lets agents pin notes."
   [hub-instructions cloud-name pins?]
   (string/join
    "\n\n"
@@ -41,8 +36,7 @@
                  "in Markdown.")])))
 
 (defn tool-definitions
-  "The tools the hub lists, as the assistant offers them to a model:
-  {:name :title :description :schema}."
+  "[{:name :title :description :schema}]."
   [hub-tools]
   (mapv (fn [tool]
           {:name (get tool "name")
@@ -52,9 +46,7 @@
         hub-tools))
 
 (defn tool-target
-  "What a tool call is about, for its entry, naming the file, page, or
-  name the call names with its line, or with the line counted from 0 that
-  wavescope takes as its center, or nil when it names none."
+  "What the call is about, for the pane, or nil."
   [input]
   (let [target (some #(let [value (get input %)] (when (and (string? value) (seq value)) value))
                      ["file" "page" "name" "from" "folder" "directory" "intent"])
@@ -65,13 +57,9 @@
            (when (seq (get input "to")) (str " to " (get input "to")))
            (cond
              (number? line) (str ":" line)
-             (number? center) (str ":" (inc center))
-             :else nil)))))
+             (number? center) (str ":" (inc center)))))))
 
-(defn clipped-result
-  "A tool result's text as the model receives it, cut at
-  `most-result-characters`."
-  [text]
+(defn clipped-result [text]
   (if (> (count text) most-result-characters)
     (str (subs text 0 most-result-characters) "\n\n[The result went on; ask for less to see the rest.]")
     text))
@@ -96,20 +84,15 @@
       first))
 
 (defn reply-begun
-  "[conversation id] with an empty answer entry the reply streams into."
+  "[conversation id]."
   [conversation]
   (with-entry conversation {:kind :answer :text "" :streaming? true}))
 
-(defn reply-streamed
-  "The conversation with answer entry `id` showing `text`, the reply so
-  far."
-  [conversation id text]
+(defn reply-streamed [conversation id text]
   (revise-entry conversation id #(assoc % :text text)))
 
 (defn replied
-  "The conversation after the reply streamed into entry `id` ended as
-  `reply`, {:text :tool-calls}, each call with its parsed :input. The
-  entry goes when the reply said nothing."
+  "`reply` is {:text :tool-calls}. The entry goes when it said nothing."
   [conversation id {:keys [text tool-calls]}]
   (let [ended (if (string/blank? text)
                 (update conversation :entries (fn [entries] (filterv #(not= id (:id %)) entries)))
@@ -118,8 +101,7 @@
       (or (seq text) (seq tool-calls)) (update :turns conj {:role :assistant :text text :tool-calls (vec tool-calls)}))))
 
 (defn tool-begun
-  "[conversation id] with a running tool entry for `call`, titled by
-  `title`, what the tool's listing calls it."
+  "[conversation id]."
   [conversation {tool-name :name :keys [input]} title]
   (with-entry conversation {:kind :tool :name tool-name :title (or title tool-name) :target (tool-target input) :status :running}))
 
@@ -127,8 +109,7 @@
   (revise-entry conversation id #(assoc % :status (if error? :failed :done) :result text)))
 
 (defn tools-answered
-  "The conversation after the tools answered `results`, {:id :name :text
-  :error?}, in the order the model called them."
+  "`results` are {:id :name :text :error?}, in the order of the calls."
   [conversation results]
   (update conversation :turns conj {:role :tool :results (vec results)}))
 
@@ -136,7 +117,7 @@
   (first (with-entry conversation {:kind :notice :text text})))
 
 (defn shown
-  "The entries as the pane receives them, a tool's result cut short."
+  "For the pane, with tool results cut short."
   [{:keys [entries]}]
   (let [most-shown-characters 4000]
     (mapv (fn [{:keys [result] :as entry}]

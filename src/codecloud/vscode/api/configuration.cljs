@@ -1,6 +1,5 @@
 (ns codecloud.vscode.api.configuration
-  "Settings, and the state VS Code stores for CodeCloud between
-  sessions."
+  "Settings, and what VS Code remembers for CodeCloud."
   (:require [cljs.reader :as reader]
             [codecloud.vscode.api :as api]))
 
@@ -9,14 +8,12 @@
     (if (nil? value) fallback value)))
 
 (defn data-setting
-  "Value of a setting holding JSON, such as a map of customizations, as
-  Clojure data with string keys, or nil."
+  "A JSON setting as data with string keys, or nil."
   [section setting-key]
   (some-> (setting section setting-key nil) js/JSON.stringify js/JSON.parse js->clj))
 
 (defn update-setting!
-  "Changes a setting where it is currently defined, in the workspace when
-  the workspace sets it and otherwise for the user."
+  "Where it is set now: in the workspace, or else for the user."
   [section setting-key value]
   (let [^js configuration (.getConfiguration (.-workspace api/vscode) section)
         ^js inspection (.inspect configuration setting-key)
@@ -27,15 +24,12 @@
                (.-Global targets)))))
 
 (defn on-settings-change!
-  "Calls `handler` with a predicate telling whether a settings section
-  changed."
+  "`handler` takes a predicate for whether a section changed."
   [handler]
   (.onDidChangeConfiguration (.-workspace api/vscode)
                              (fn [^js event] (handler (fn [section] (.affectsConfiguration event section))))))
 
-(defn remembered
-  "Value stored under `memory-key` in an extension memento, or nil."
-  [^js memento memory-key]
+(defn remembered [^js memento memory-key]
   (try
     (some-> (.get memento memory-key) reader/read-string)
     (catch :default _error nil)))

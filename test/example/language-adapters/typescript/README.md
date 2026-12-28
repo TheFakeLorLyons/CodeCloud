@@ -11,7 +11,7 @@ npm install --no-save typescript @types/node && npx tsc -p .   # strict type che
 | File | Shows |
 | --- | --- |
 | `tsconfig.json` | Strict checks over Node's module resolution, with `.ts` extensions in imports |
-| `src/types.ts` | Aliases, a labeled tuple, an enum, interfaces, unions, a template literal type, a mapped type, and a type guard |
+| `src/types.ts` | Aliases, a labeled tuple, a const enum, interfaces, unions, a template literal type, a mapped type, and a type guard |
 | `src/rng.ts` | A class implementing an interface, a generic method, and an assertion function |
 | `src/maze.ts` | `as const satisfies`, a generic class with parameter properties, and a subclass of it |
 | `src/themes.ts` | An enum keying a `Record`, and a namespace |

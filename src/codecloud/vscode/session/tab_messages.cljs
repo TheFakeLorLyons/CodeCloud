@@ -1,6 +1,5 @@
 (ns codecloud.vscode.session.tab-messages
-  "Sends VS Code's editor tabs to the view, and opens a tab's file in VS
-  Code when the cloud cannot show it."
+  "VS Code's editor tabs, for the view."
   (:require [codecloud.io.files :as files]
             [codecloud.protocol :as protocol]
             [codecloud.vscode.api.editors :as editors]
@@ -10,8 +9,7 @@
             ["path" :as path]))
 
 (defn send-tabs!
-  "Sends the view the files VS Code's tabs show, each with the window that
-  shows it when one can."
+  "Each with the kind of window that can show it."
   [{:keys [root-directory] :as session}]
   (common/post! session
                 (protocol/message :host/tabs
@@ -20,9 +18,7 @@
                                                 (cond-> (assoc tab :path (files/relative-path root-directory tab-path))
                                                   window (assoc :window window))))})))
 
-(defn follow-tabs!
-  "Sends the tabs again as they change. Returns a disposable."
-  [session]
+(defn follow-tabs! [session]
   (let [settle-milliseconds 300]
     (editors/on-tabs-change! #(common/debounce! session :tabs settle-milliseconds (fn [] (send-tabs! session))))))
 

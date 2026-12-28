@@ -1,6 +1,5 @@
 (ns codecloud.agents.cloud-tools.viewer-focus
-  "The viewer_focus tool, where the person's caret is and what shows
-  on their screen."
+  "The viewer_focus tool: where the person's caret is, and what is on their screen."
   (:require [clojure.string :as string]
             [codecloud.agents.cloud-tools.common :as common]
             [codecloud.counting :refer [ago counted]]))
@@ -8,16 +7,12 @@
 ;; viewer_focus
 
 (defn- caret-path
-  "The path, relative to the cloud's folder, of the file holding `caret`,
-  or nil when it lies outside the cloud."
+  "nil outside the cloud."
   [{:keys [root] :as context} caret]
   (when (and root (:file caret))
     (first (common/cloud-paths (assoc context :workspace-roots []) (:file caret)))))
 
-(defn- caret-lines
-  "Where `caret` is, in words, with the definition around it and the code
-  under it or the lines it selects."
-  [{:keys [snapshot texts now] :as context} caret]
+(defn- caret-lines [{:keys [snapshot texts now] :as context} caret]
   (let [most-selected-lines 30
         longest-code 200
         relative (caret-path context caret)

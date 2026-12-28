@@ -1,7 +1,6 @@
 (ns codecloud.render.hud.find-bar
-  "The find bar: the query and its switches, the match count, previous and
-  next, and the replace row. Keys typed in the bar stay in it; Escape closes
-  it, and chords the bar does not answer reach VS Code."
+  "The find bar. Keys typed in it stay in it, except chords it doesn't
+  answer, which reach VS Code."
   (:require [clojure.string :as string]
             [codecloud.counting :as counting]
             [codecloud.presentation.find-state :as find-state]
@@ -10,7 +9,7 @@
             [codecloud.render.typing :as typing]))
 
 (defn- option-button
-  "A switch beside the query, `face` its label."
+  "`face` is its label."
   [dispatch option face words keys-text]
   [:button.find-option {:type "button" :data-option (name option) :aria-pressed "false"
                         :title (str words " (" (typing/shortcut keys-text) ")") :aria-label words
@@ -54,13 +53,12 @@
         icons/replace-all]]])))
 
 (defn- key-action
-  "The event a key pressed in the bar asks for, or nil for keys that type
-  or that buttons answer themselves."
+  "An event, or nil for keys that type."
   [^js event]
   (let [mac? (typing/mac?)
         command? (if mac? (.-metaKey event) (.-ctrlKey event))
-        ;; The switches' keys: Alt with the letter, or on macOS, where
-        ;; Option types letters of its own, Cmd and Option with it.
+        ;; Alt with the letter, or Cmd and Option on macOS, where Option alone
+        ;; types.
         switch? (if mac? (and (.-metaKey event) (.-altKey event)) (and (.-altKey event) (not (.-ctrlKey event))))
         classes (.. event -target -classList)
         in-query? (.contains classes "find-query")
@@ -85,9 +83,7 @@
       (and plain-command? (not (.-shiftKey event)) (= "s" typed)) [:save-file])))
 
 (defn- on-key!
-  "Answers the bar's own keys and keeps every other key typed in the bar
-  from the cloud and VS Code, except chords with Ctrl, or Cmd on macOS,
-  which go on to VS Code's keybindings, such as the command palette's."
+  "Lets chords through to VS Code, such as the command palette's."
   [dispatch ^js event]
   (let [action (key-action event)
         chord? (if (typing/mac?) (.-metaKey event) (.-ctrlKey event))]
@@ -97,10 +93,7 @@
       (.preventDefault event)
       (dispatch action))))
 
-(defn- count-text
-  "How many matches there are and which is current, as an editor's find
-  says it."
-  [find-session matches current]
+(defn- count-text [find-session matches current]
   (cond
     (find-state/invalid? find-session) "Not a regular expression"
     (string/blank? (:query find-session)) ""
@@ -109,21 +102,17 @@
     :else (counting/counted (count matches) "match" "matches")))
 
 (defn- show-value!
-  "Sets an input's value only when it differs, so its caret stays put while
-  it is typed in."
+  "Only when it differs, so the caret stays put."
   [^js input value]
   (when (not= value (.-value input))
     (set! (.-value input) value)))
 
-(defn update-bar!
-  "Shows or hides the bar, and brings its fields, switches, and count in
-  line with the find and the file being edited."
-  [{:keys [^js root found-cache]} {:keys [editing buffers] find-session :find}]
+(defn- update-bar! [{:keys [^js root shown]} {:keys [editing buffers] find-session :find}]
   (let [buffer (get buffers (:path editing))
         open? (boolean (and (:open? find-session) buffer))]
     (dom/toggle-class! root "is-open" open?)
     (when open?
-      (let [matches (find-state/remembered-matches found-cache buffer find-session)
+      (let [matches (find-state/remembered-matches shown buffer find-session)
             current (find-state/current-index matches buffer)
             none? (empty? matches)]
         (show-value! (dom/find-in root ".find-query") (:query find-session))
@@ -140,8 +129,7 @@
           (set! (.-disabled (dom/find-in root selector)) none?))))))
 
 (defn focus!
-  "Gives the keyboard to the bar's query field, or its replace field for
-  `target` :replacement, with the field's text selected."
+  "`target` is :query or :replacement."
   [{:keys [^js root]} target]
   (when-let [^js input (dom/find-in root (if (= :replacement target) ".find-replacement" ".find-query"))]
     (.focus input #js {:preventScroll true})
@@ -152,5 +140,5 @@
    :mount (fn [dispatch]
             (let [root (dom/element (into [:div.hud-find {:role "search" :aria-label "Find in the file"}] (bar-content dispatch)))]
               (.addEventListener root "keydown" #(on-key! dispatch %))
-              {:root root :found-cache (atom nil)}))
+              {:root root}))
    :update update-bar!})

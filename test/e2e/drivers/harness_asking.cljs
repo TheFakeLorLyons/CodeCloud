@@ -1,7 +1,5 @@
 (ns harness-asking
-  "Asking the host by intent, the harness answering as language features and
-  grammars would, on Java files, a language the host learned, a README, and
-  VS Code's tabs."
+  "Asking the host by intent, on files with and without an adapter."
   (:require [clojure.string :as string]
             [codecloud.e2e.browser :as browser]
             [codecloud.e2e.check :as check :refer [check!]]
@@ -10,8 +8,8 @@
             [codecloud.e2e.wait :as wait]
             [promesa.core :as p]))
 
-(def main-path "src/app/Main.java")
-(def greeter-path "src/app/Greeter.java")
+(def main-path "src/app/Main.kt")
+(def greeter-path "src/app/Greeter.kt")
 
 (defn- answering [page]
   (p/let [definitions (wait/until #(p/let [found (harness/state-at page [:snapshot :namespaces greeter-path :definitions])]
@@ -20,7 +18,7 @@
           tokens (wait/until #(p/let [found (harness/state-at page [:editor-answers :semantic-tokens main-path :value])]
                                 (when (seq found) found))
                              15000)]
-    (check! "the host's symbols become a Java page's definitions" (= #{"Greeter" "greet"} definitions) definitions)
+    (check! "the host's symbols become a Kotlin page's definitions" (= #{"Greeter" "greet"} definitions) definitions)
     (check! "and its semantic tokens arrive to color the page" (some? tokens))))
 
 (def nimbus-path "src/app/greeting.nimbus")
@@ -29,7 +27,7 @@
   (p/let [_ (harness/dispatch! page [:toggle-views-panel])
           label (wait/until #(dom/text page ".visibility-section li:has(input[data-language='nimbus'])") 5000)
           _ (harness/dispatch! page [:toggle-views-panel])
-          _ (harness/fly-to! page nimbus-path "greeting")
+          _ (harness/lift-page! page nimbus-path "greeting")
           marks (wait/until #(p/let [found (harness/state-at page [:editor-answers :syntax-tokens nimbus-path :value])]
                                (when (seq found) found))
                             15000)
@@ -41,16 +39,16 @@
     (check! "the grammar's tokens arrive to color its comment, string, and number"
             (= #{:comment :string :number} (set (map #(nth % 3) marks)))
             marks)
-    (check! "and the editor's symbols reach it, as they reach a Java page" (= #{"Greeting"} definitions) definitions)))
+    (check! "and the editor's symbols reach it, as they reach a Kotlin page" (= #{"Greeting"} definitions) definitions)))
 
 (defn- hovering [page]
-  (p/let [_ (harness/fly-to! page main-path "Main")
+  (p/let [_ (harness/lift-page! page main-path "Main")
           [x y] (harness/point-of page main-path main-path 5 10)
           _ (.move (.-mouse page) x y)
           _ (.down (.-keyboard page) "Control")
           hover (wait/until #(p/let [shown (dom/present? page ".hud-editor-hover.is-shown")
                                      text (dom/text page ".hud-editor-hover")]
-                               (when (and shown (string/includes? (str text) "System")) text))
+                               (when (and shown (string/includes? (str text) "println")) text))
                             5000)
           handlers (dom/count-of page ".hud-editor-hover [onerror], .hud-editor-hover script")
           _ (.up (.-keyboard page) "Control")
@@ -60,7 +58,7 @@
     (check! "letting the key go closes the hover" closed)))
 
 (defn- jumping [page]
-  (p/let [point (harness/point-of page main-path main-path 4 10)
+  (p/let [point (harness/point-of page main-path main-path 4 24)
           _ (harness/click-holding! page point ["Control"])
           _ (wait/until #(harness/flying? page) 3000 50)
           _ (harness/still! page)
@@ -71,8 +69,8 @@
             {:screen greeter :asked asked})))
 
 (defn- listing-uses [page]
-  (p/let [_ (harness/fly-to! page main-path "Main")
-          point (harness/point-of page main-path main-path 5 37)
+  (p/let [_ (harness/lift-page! page main-path "Main")
+          point (harness/point-of page main-path main-path 5 25)
           _ (harness/click-holding! page point ["Control" "Shift"])
           menu (wait/until #(p/let [kind (harness/state-at page [:menu :kind])
                                     choices (harness/state-at page [:menu :choices])]
@@ -80,6 +78,52 @@
                            5000)
           _ (.press (.-keyboard page) "Escape")]
     (check! "Ctrl+Shift+click offers the places the host says use the name" (= #{main-path greeter-path} menu) menu)))
+
+(def lantern-path "src/app/lantern.py")
+(def welcome-path "src/app/welcome.py")
+
+(defn- jump-from-welcome!
+  "Resolves to the path and line it went to, and how many definitions were
+  asked for."
+  [page line column]
+  (p/let [_ (harness/lift-page! page welcome-path "welcome")
+          jumps-before (harness/state-at page [:jump-trail :jumps])
+          asked-before (harness/asked page)
+          point (harness/point-of page welcome-path welcome-path line column)
+          _ (harness/click-holding! page point ["Control"])
+          jump (wait/until #(p/let [jumps (harness/state-at page [:jump-trail :jumps])]
+                              (when (> (count jumps) (count jumps-before)) (:to (last jumps))))
+                           5000)
+          _ (harness/still! page)
+          asked-after (harness/asked page)]
+    {:place (select-keys jump [:path :line])
+     :asked (count (filter #{:definition} (drop (count asked-before) asked-after)))}))
+
+(defn- adapter-page
+  "A Python page, which has both an adapter and an extension here."
+  [page]
+  (p/let [imported (jump-from-welcome! page 5 12)
+          through-value (jump-from-welcome! page 4 13)
+          _ (harness/lift-page! page welcome-path "welcome")
+          [x y] (harness/point-of page welcome-path welcome-path 4 6)
+          _ (.move (.-mouse page) x y)
+          _ (.down (.-keyboard page) "Control")
+          hover (wait/until #(p/let [shown (dom/present? page ".hud-editor-hover.is-shown")] (when shown (dom/text page ".hud-editor-hover")))
+                            5000)
+          _ (.up (.-keyboard page) "Control")
+          point (harness/point-of page welcome-path welcome-path 5 12)
+          _ (harness/click-holding! page point ["Control" "Shift"])
+          uses (wait/until #(p/let [kind (harness/state-at page [:menu :kind])
+                                    choices (harness/state-at page [:menu :choices])]
+                              (when (= :references kind) (set (map :path choices))))
+                           5000)
+          _ (.press (.-keyboard page) "Escape")]
+    (check! "on a Python page an imported name flies to its definition with nothing asked"
+            (= {:place {:path lantern-path :line 1} :asked 0} imported) imported)
+    (check! "a method on a value flies where the host says" (and (= {:path lantern-path :line 2} (:place through-value)) (pos? (:asked through-value)))
+            through-value)
+    (check! "a local shows the host's hover" (string/includes? (str hover) "lantern,") hover)
+    (check! "and Ctrl+Shift+click offers the uses the host gives" (= #{welcome-path lantern-path} uses) uses)))
 
 (defn- tabs [page]
   (p/let [_ (harness/dispatch! page [:toggle-windows-menu])
@@ -125,6 +169,7 @@
            (hovering page)
            (jumping page)
            (listing-uses page)
+           (adapter-page page)
            (tabs page)
            (file-types page)
            (check! "the page threw no errors" (empty? (harness/errors page)) (harness/errors page))))))

@@ -14,7 +14,7 @@ The unit tests call CodeCloud's code directly, with no editor or browser. Every 
 | `example` | One program written in each language CodeCloud reads, which the `language-adapters` job runs and reads: see [example/README.md](example/README.md) |
 | `e2e` | The whole suite, with the browser harness and a real VS Code: see [e2e/README.md](e2e/README.md) |
 
-The fixture projects in `test-resources` are `orchard` in Clojure, `polyglot` in nine languages, `c-family`, editor `themes`, `windows` with Markdown, a PDF, and an HTML page, and `features` with two Java files whose symbols, colors, hovers, and jumps come from the editor and a file in Nimbus, a language only the e2e provider extension declares. The harness reads `orchard`, `polyglot`, and `features` as bundles in `dev/data`, which `node dist/cli.js bundle` writes again after a fixture changes, `features` with `--languages test-resources/editor-languages.edn` so the bundle reads Nimbus as VS Code would.
+The fixture projects in `test-resources` are `orchard` in Clojure, `polyglot` in twelve languages, `c-family`, editor `themes`, `windows` with Markdown, a PDF, and an HTML page, and `features` with two Kotlin files whose symbols, colors, hovers, and jumps come from the editor, two Python files whose adapter leaves some names to it, and a file in Nimbus, a language only the e2e provider extension declares. The harness reads `orchard`, `polyglot`, and `features` as bundles in `dev/data`, which `node dist/cli.js bundle` writes again after a fixture changes, `features` with `--languages test-resources/editor-languages.edn` so the bundle reads Nimbus as VS Code would.
 
 ```shell
 clojure -M:build test            # every test on Node

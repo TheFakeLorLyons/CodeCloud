@@ -15,7 +15,7 @@
         (.move (.-mouse page) 640 600)))
 
 (def edge
-  "A strip along the left edge, where the cloud leaves the backdrop bare."
+  "Where the cloud leaves the backdrop bare."
   {:x 10 :y 250 :width 160 :height 300})
 
 (defn- backdrop-after-settling [page]

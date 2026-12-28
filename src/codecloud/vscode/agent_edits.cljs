@@ -1,7 +1,7 @@
 (ns codecloud.vscode.agent-edits
-  "Changes no person made, handed to the agent hub to credit to an agent:
-  edits to open documents from no typing, undo, redo, save formatting, or
-  cloud, and disk writes no save explains, found by comparing lines."
+  "Finds file changes no person made, and hands them to the agent hub to
+  credit. They are edits without typing, undo, saving, or a cloud behind
+  them, and disk writes no save explains."
   (:require [clojure.string :as string]
             [codecloud.agents.presence :as presence]
             [codecloud.io.files :as files]
@@ -15,28 +15,20 @@
             ["path" :as path]))
 
 (def ^:private most-texts
-  "Files whose text CodeCloud keeps for finding what changed in them."
+  "Files whose text is kept, to compare with what they become."
   600)
 
-(defn create
-  "The host's record of file changes, the text last known of each file,
-  when documents began and finished saving, disk changes waiting to
-  settle, and files being read."
-  []
+(defn create []
   (atom {:texts {} :order #queue [] :saving {} :saved {} :waiting {} :learning #{}}))
 
-(defn- path-key
-  "How the texts known are keyed: a path compared the way the file system
-  compares it."
-  [file-path]
+(defn- path-key [file-path]
   (clouds/comparison-path (path/normalize file-path)))
 
 (defn- known-text [tracker file-path]
   (get-in @tracker [:texts (path-key file-path)]))
 
 (defn- remember!
-  "Keeps `text` as the text last known of the file at `file-path`; past
-  `most-texts` files, the one known longest goes."
+  "Forgets the file known longest past `most-texts`."
   [tracker file-path text]
   (let [text-key (path-key file-path)]
     (swap! tracker (fn [{:keys [texts order] :as current}]
@@ -56,18 +48,14 @@
                          (update :order #(into #queue [] (remove #{text-key}) %)))))))
 
 (defn remember-texts!
-  "Keeps the texts a cloud read, each [absolute-path text], of files whose
-  text CodeCloud does not know yet. A file it knows keeps the text its
-  changes left, so a change still on its way is not lost."
+  "Files already known keep their text, or a change still on its way would be lost."
   [{:keys [agent-edits]} path-texts]
   (doseq [[file-path text] path-texts
           :when (and (string? text) (nil? (known-text agent-edits file-path)))]
     (remember! agent-edits file-path text)))
 
 (defn- learn-touched-files!
-  "Reads the text of each file in `presence-summary` that an agent read or
-  works on and CodeCloud knows no text of, so a change an agent makes to
-  one next, often with tools of its own, is found by its lines."
+  "An agent often edits a file it has just read, with tools of its own."
   [{:keys [agent-edits]} presence-summary]
   (doseq [file-path (into #{}
                           (comp (mapcat (fn [{:keys [place reads]}] (cons (:path place) (map :path reads))))
@@ -87,9 +75,8 @@
   (string/split text #"\n" -1))
 
 (defn- change-between
-  "The change from `before` to `after` of `file-path` as
-  codecloud.agents.hub/note-change! takes it, its lines when `before` is
-  known, else the whole file, or nil."
+  "As codecloud.agents.hub/note-change! takes it, or nil. The whole file
+  when `before` isn't known."
   [file-path before after]
   (cond
     (nil? before) {:path file-path}
@@ -97,8 +84,7 @@
     :else (some-> (presence/line-change (text-lines before) (text-lines after)) (assoc :path file-path))))
 
 (defn- near-caret?
-  "True when an edit to `document` lies within two lines of a caret in the
-  focused window's active editor, where the person types."
+  "Within two lines of the person's caret."
   [document spans]
   (let [reach 2]
     (boolean
@@ -109,25 +95,20 @@
                   spans))))))
 
 (defn- saving?
-  "True while VS Code saves the file at `text-key`, when formatters and
-  other save actions edit it on the person's behalf."
+  "Formatters edit then, on the person's behalf."
   [tracker text-key now]
   (let [;; VS Code gives save actions a few seconds before it writes.
         save-allowance-milliseconds 5000]
     (when-let [began (get-in @tracker [:saving text-key])]
       (< (- now began) save-allowance-milliseconds))))
 
-(defn- saved-since?
-  "True when VS Code began saving the file at `text-key` at or after
-  `moment`, which it does only for a document left unsaved."
-  [tracker text-key moment]
+(defn- saved-since? [tracker text-key moment]
   (let [{:keys [saving saved]} @tracker]
     (boolean (some #(some-> (get % text-key) (>= moment)) [saving saved]))))
 
 (defn- document-edited!
-  "Sends the hub an edit to an open document that neither the person nor a
-  cloud made, while an agent is connected. VS Code marks a typed document
-  unsaved a moment after the keystroke, hence the wait."
+  "Waits a moment, since VS Code marks a typed document unsaved just after
+  the keystroke."
   [{:keys [agent-edits] :as host} cloud-editing? document {:keys [reason spans]}]
   (let [file-path (documents/document-path document)
         text-key (path-key file-path)
@@ -154,9 +135,7 @@
     (some #(when (= wanted (path-key (documents/document-path %))) %) (documents/open-documents))))
 
 (defn- follow-disk-change!
-  "Follows a settled change on disk to `file-path`. A save or reload
-  explains it, a write under unsaved changes covers the whole file, and
-  any other goes to the hub while an agent is connected."
+  "A save or a reload explains it, and anything else goes to the hub."
   [{:keys [agent-edits] :as host} file-path]
   (let [text-key (path-key file-path)
         recent-save-milliseconds 3000
@@ -180,9 +159,7 @@
                            (when change (agents/note-change! host change))))))))
 
 (defn disk-changed!
-  "Notes that the file at `file-path`, which a cloud shows, changed on
-  disk. Writes come in bursts, a file emptied before it is filled, so the
-  change counts once the file is quiet for a moment."
+  "Waits until the file is quiet, since writers empty a file before they fill it."
   [{:keys [agent-edits] :as host} file-path]
   (let [text-key (path-key file-path)
         settle-milliseconds 200]
@@ -194,9 +171,7 @@
                           settle-milliseconds))))
 
 (defn activate!
-  "Learns the text of open documents and of files agents touch, and
-  follows documents from now on, returning the disposables.
-  `cloud-editing?` tells whether a cloud is applying an edit to a path."
+  "`cloud-editing?` takes a path. Returns disposables."
   [{:keys [agent-edits presence-summary] :as host} cloud-editing?]
   (let [learn! (fn [document]
                  (remember! agent-edits (documents/document-path document) (source/normalize-text (documents/document-text document))))]

@@ -1,12 +1,10 @@
 (ns codecloud.languages.scopes
-  "The cloud's token kinds for the scopes TextMate grammars give text, so a
-  page colored by VS Code's grammar matches a lexed one. The innermost scope
-  with a known prefix decides, and the longest prefix wins."
+  "Token kinds for TextMate scopes, so a page VS Code's grammar colors
+  matches a lexed one."
   (:require [clojure.string :as string]))
 
 (def ^:private scope-kinds
-  "Scope prefixes, as grammars name text, and the kind each gives. Text
-  under keyword.operator stays plain, as themes keep operators."
+  "The longest prefix wins. keyword.operator stays plain, as in most themes."
   {"comment" :comment
    "punctuation.definition.comment" :comment
    "string" :string
@@ -45,7 +43,6 @@
               (get scope-kinds)))))
 
 (defn kind-of
-  "The kind of text whose scopes, outermost first, are `scope-names`, or
-  nil when no prefix names any of them."
+  "The innermost known scope decides. `scope-names` are outermost first."
   [scope-names]
   (some scope-kind (reverse scope-names)))

@@ -1,10 +1,8 @@
 (ns codecloud.presentation.presence-state-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.test :refer [deftest is testing]]
             [codecloud.presentation.presence-state :as presence-state]))
 
-(def ^:private minute
-  "A minute in milliseconds."
-  60000)
+(def ^:private minute 60000)
 
 (def ^:private snapshot
   {:id :working-tree
@@ -24,11 +22,7 @@
    :changes [{:path "src/app/db.clj" :start 4 :end 5 :added 2 :removed 1 :at (* 3 minute) :credited? true}]})
 
 (deftest paths-lead-to-pages
-  (is (= {"src/app/core.clj" "app.core" "src/app/db.clj" "app.db"} (presence-state/page-index snapshot)))
-  (is (= {:namespace-id "app.db" :path "src/app/db.clj" :line 4}
-         (presence-state/place-location (presence-state/page-index snapshot) {:path "src/app/db.clj" :line 4})))
-  (is (nil? (presence-state/place-location (presence-state/page-index snapshot) {:path "notes.txt" :line 1}))
-      "a file no page holds is nowhere to fly"))
+  (is (= {"src/app/core.clj" "app.core" "src/app/db.clj" "app.db"} (presence-state/page-index snapshot))))
 
 (deftest the-followed-agent-stays-while-present
   (let [following (presence-state/received (assoc presence-state/initial :following "session-2") {:agents [claude opencode] :pins []})]
@@ -167,3 +161,40 @@
            (presence-state/page-changes both (presence-state/page-index snapshot) (* 5 minute))))
     (is (empty? (presence-state/page-changes both (presence-state/page-index snapshot) (+ (* 4 minute) presence-state/change-lifetime)))
         "changes past their lifetime count no more")))
+
+(deftest an-agent-is-linked-to-the-shell-tab-that-started-it
+  (let [arrival (assoc claude :id "session-9" :since (* 4 minute))
+        none-yet (presence-state/received presence-state/initial {:agents [] :pins []})
+        waiting (presence-state/launched none-yet "Claude Code" (* 4 minute) "tab-2")]
+    (is (= "tab-2" (get-in waiting [:awaiting :tab])) "the wait remembers the tab")
+    (is (= {"tab-2" "session-9"} (:tab-agents (presence-state/received waiting {:agents [arrival] :pins []})))
+        "the agent that connects is the tab's")
+    (testing "an agent connected before the command's report came is linked at once"
+      (let [connected (presence-state/received presence-state/initial {:agents [arrival] :pins []})
+            launched (presence-state/launched connected "Claude Code" (+ (* 4 minute) 1000) "tab-2")]
+        (is (= {"tab-2" "session-9"} (:tab-agents launched)))
+        (is (= "session-9" (:following launched)))))
+    (testing "a command no tab ran links nothing"
+      (is (= {} (:tab-agents (presence-state/received (presence-state/launched none-yet "Claude Code" (* 4 minute))
+                                                      {:agents [arrival] :pins []})))))))
+
+(deftest where-the-agent-asked-for-is-at-work
+  (let [received (fn [presence agents] (presence-state/received presence {:agents agents :pins []}))
+        second-claude (assoc claude :id "session-4" :since (* 4 minute))
+        first-claude (assoc claude :since minute)]
+    (is (nil? (presence-state/at-work presence-state/initial "Claude Code")) "none connected, none awaited")
+    (testing "an agent connected from no shell tab of the cloud"
+      (is (= {:agent first-claude} (presence-state/at-work (received presence-state/initial [first-claude]) "Claude Code"))))
+    (testing "an agent a shell tab started comes with its tab, even when another connected later"
+      (let [started (-> (received presence-state/initial [first-claude])
+                        (presence-state/launched "Claude Code" (+ minute 1000) "tab-3")
+                        (received [first-claude second-claude]))]
+        (is (= {:agent first-claude :tab "tab-3"} (presence-state/at-work started "Claude Code")))))
+    (testing "an agent a command started is at work on its way to connect"
+      (let [waiting (presence-state/launched presence-state/initial "Claude Code" minute "tab-3")]
+        (is (= {:tab "tab-3"} (presence-state/at-work waiting "Claude Code")))
+        (is (nil? (presence-state/at-work (assoc-in waiting [:awaiting :overdue?] true) "Claude Code"))
+            "one that has not come in time is not at work")
+        (is (nil? (presence-state/at-work waiting "opencode")) "nor is a wait for another program's agent")))
+    (testing "another agent's presence says nothing of Claude Code"
+      (is (nil? (presence-state/at-work (received presence-state/initial [opencode]) "Claude Code"))))))

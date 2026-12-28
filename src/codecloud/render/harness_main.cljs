@@ -1,13 +1,14 @@
 (ns codecloud.render.harness-main
-  "The browser harness standing in for VS Code: it loads a bundle from `node
-  dist/cli.js bundle`, plays the host, and exposes window hooks such as
-  codecloudDispatch for scripts."
+  "The view in a browser, for tests. Loads a bundle from node dist/cli.js
+  bundle and plays the host. Scripts use window.codecloudDispatch and the
+  other hooks."
   (:require [cljs.reader :as reader]
             [clojure.string :as string]
             [codecloud.model.ignored :as ignored]
             [codecloud.model.line-changes :as line-changes]
             [codecloud.model.metrics :as metrics]
             [codecloud.model.new-file :as new-file]
+            [codecloud.model.snapshot-difference :as snapshot-difference]
             [codecloud.model.source :as source]
             [codecloud.presentation.clojure-format :as clojure-format]
             [codecloud.presentation.code-colors :as code-colors]
@@ -16,10 +17,13 @@
             [codecloud.presentation.forms-state :as forms-state]
             [codecloud.presentation.page-commands :as page-commands]
             [codecloud.presentation.shown :as shown]
+            [codecloud.presentation.switches :as switches]
             [codecloud.render.app :as app]
             [codecloud.render.backdrop :as backdrop]
             [codecloud.render.dom :as dom]
             [codecloud.render.editing-view :as editing-view]
+            [codecloud.render.flights :as flights]
+            [codecloud.render.gestures :as gestures]
             [codecloud.render.harness-intents :as harness-intents]
             [codecloud.render.navigation :as navigation]
             [codecloud.render.pages :as pages]
@@ -29,7 +33,7 @@
   (.get (js/URLSearchParams. (.-search js/location)) parameter-name))
 
 (defn- show-toast!
-  "Shows what the extension would have done, since the harness has no editor."
+  "What VS Code would have done."
   [message]
   (let [^js toast (dom/element [:p {:style {:position "fixed" :left "50%" :bottom "96px"
                                             :transform "translateX(-50%)" :padding "8px 14px"
@@ -59,8 +63,7 @@
   (js/setTimeout #(deliver! reply) milliseconds))
 
 (def ^:private sample-theme
-  "A dark editor theme standing in for the editor's, its colors invented
-  for the harness."
+  "Made up."
   {:theme-id "Harness Night"
    :dark? true
    :colors {"editor.background" "#141a24" "editor.foreground" "#d8dee9" "editorLineNumber.foreground" "#5c6a80"}
@@ -73,9 +76,7 @@
    :bracket-pairs? true})
 
 (def ^:private demo-spaces
-  "Two spaces written as the codecloud.spaces setting holds them, one room
-  and one maze, for trying described spaces with the spaces parameter set
-  to demo."
+  "For spaces=demo."
   [{"name" "Greenhouse" "layout" "room" "light" "day" "folders" "discs"
     "walls" {"color" "#dbe9d3" "pattern" "grid" "patternColor" "#9dbb94"}
     "floor" {"color" "#6d5a45" "pattern" "checks" "patternColor" "#5b4a39"}
@@ -88,9 +89,7 @@
     "lamps" "#ffffff" "haze" "#e8e4dc"}])
 
 (def ^:private demo-page-commands
-  "Commands for every page's right-click menu, written as the
-  codecloud.pageCommands setting holds them, for trying page commands
-  with the commands parameter set to demo."
+  "For commands=demo."
   (into []
         (keep page-commands/from-setting)
         [{"title" "Clay: show this file"
@@ -100,8 +99,7 @@
          {"title" "Note the place" "shell" "echo ${relativeFile}:${line}"}]))
 
 (def ^:private featured-commands
-  "The commands VS Code with Calva and Calva Power Tools installed would
-  feature, as the host sends them."
+  "As Calva and Calva Power Tools would have."
   [{:title "Calva: Load/Evaluate Current File and its Requires/Dependencies" :command "calva.loadFile"
     :places #{:clojure}}
    {:title "Calva Power Tools: Clay Make File" :command "calva-power-tools.clayMakeFile" :places #{:clojure}}
@@ -109,55 +107,44 @@
     :args {:connectSequence {:projectType "${projectType}" :projectRootPath ["${folder}"]}}}])
 
 (defn- init-message
-  "The settings and preferences the extension would send first, from the
-  query string and what this browser remembers."
+  "From the query string and what this browser remembers."
   [bundle]
   (let [spaces (environments/spaces-from-setting (when (= "demo" (query-parameter "spaces")) demo-spaces))]
-    {:type :host/init
-     :intents harness-intents/intents
-     :editor-languages (:editor-languages bundle)
-     :settings {:zoom-out-threshold 150
-                :editor-colors? (or (= "on" (query-parameter "editor-colors")) (true? (remembered :editor-colors?)))
-                :definition-preview? (not (or (= "off" (query-parameter "preview")) (false? (remembered :definition-preview?))))
-                :toolbar-colors (case (query-parameter "toolbar")
-                                  "plain" :plain
-                                  "white" {"all" "#ffffff"}
-                                  (or (remembered :toolbar-colors) :colored))
-                :page-commands (when (= "demo" (query-parameter "commands")) demo-page-commands)
-                :featured-commands featured-commands}
-     :theme-kind (if (= "light" (query-parameter "theme")) :light :dark)
-     :sky-mode (environments/chosen-id (or (query-parameter "sky") (some-> (remembered :sky-mode) name) "auto") spaces)
-     :simple-color (remembered :simple-color)
-     :spaces spaces
-     :display-mode (keyword (or (query-parameter "display") "code"))
-     :view-filter (remembered :view-filter)
-     :arrangement (or (some-> (query-parameter "arrange") keyword) (remembered :arrangement))
-     :header-mode (or (some-> (query-parameter "headers") keyword) (remembered :header-mode))
-     :color-layers (or (layers-parameter) (remembered :color-layers))
-     :color-overrides (remembered :color-overrides)
-     :totals-open? (or (= "open" (query-parameter "totals")) (remembered :totals-open?))
-     :title-summary-hidden? (remembered :title-summary-hidden?)
-     :auto-hide-bars? (remembered :auto-hide-bars?)
-     :windows (remembered :windows)
-     :grid (remembered :grid)
-     :shown-ignored (remembered :shown-ignored)
-     :tint-clouds? (remembered :tint-clouds?)
-     :committed-hides-new? (remembered :committed-hides-new?)
-     :inspector-minimized? (remembered :inspector-minimized?)
-     :inspector-hidden? (remembered :inspector-hidden?)
-     :repl-geometry (remembered :repl-geometry)
-     :dock (remembered :dock)
-     :spread (or (some-> (query-parameter "spread") js/parseFloat) (remembered :spread))
-     :cloud-name (:root-name bundle)
-     :editor-font {:family nil :size 14 :line-height 0}
-     :sessions []}))
+    (merge (into {}
+                 (map (juxt identity remembered))
+                 (into [:simple-color :view-filter :color-overrides :windows :grid :shown-ignored
+                        :repl-geometry :left-repl-geometry :dock :left-dock]
+                       (keys switches/starting)))
+           {:type :host/init
+            :intents harness-intents/intents
+            :editor-languages (:editor-languages bundle)
+            :settings {:zoom-out-threshold 150
+                       :editor-colors? (or (= "on" (query-parameter "editor-colors")) (true? (remembered :editor-colors?)))
+                       :definition-preview? (not (or (= "off" (query-parameter "preview")) (false? (remembered :definition-preview?))))
+                       :toolbar-colors (case (query-parameter "toolbar")
+                                         "plain" :plain
+                                         "white" {"all" "#ffffff"}
+                                         (or (remembered :toolbar-colors) :colored))
+                       :page-commands (when (= "demo" (query-parameter "commands")) demo-page-commands)
+                       :featured-commands featured-commands}
+            :theme-kind (if (= "light" (query-parameter "theme")) :light :dark)
+            :sky-mode (environments/chosen-id (or (query-parameter "sky") (some-> (remembered :sky-mode) name) "auto") spaces)
+            :spaces spaces
+            :display-mode (keyword (or (query-parameter "display") "code"))
+            :arrangement (or (some-> (query-parameter "arrange") keyword) (remembered :arrangement))
+            :header-mode (or (some-> (query-parameter "headers") keyword) (remembered :header-mode))
+            :color-layers (or (layers-parameter) (remembered :color-layers))
+            :totals-open? (or (= "open" (query-parameter "totals")) (remembered :totals-open?))
+            :spread (or (some-> (query-parameter "spread") js/parseFloat) (remembered :spread))
+            :cloud-name (:root-name bundle)
+            :editor-font {:family nil :size 14 :line-height 0}
+            :sessions []})))
 
 (defonce ^:private made-files
   (atom {}))
 
 (def ^:private ignored-stand-in
-  "What the harness says the cloud leaves out, by folder, as the extension
-  would list it."
+  "By folder."
   {"" [{:path ".cpcache/" :folder? true :reason :cloud}
        {:path "target/" :folder? true :reason :git}
        {:path ".gitignore" :folder? false :reason :type}
@@ -169,8 +156,7 @@
   "(ns orchard.generated)\n\n(defn built\n  \"Made by the build, so git ignores it.\"\n  []\n  :at-build-time)\n")
 
 (defn- generated-node
-  "The page of target/generated.clj, a file git ignores, as the analyzer
-  reads it once the viewer chooses to see it."
+  "target/generated.clj, which git ignores."
   []
   (let [lines (string/split-lines generated-text)
         node {:definitions [{:name "built" :kind :function :private? false :line 3 :end-line 6
@@ -185,10 +171,7 @@
     (assoc node :metrics (metrics/namespace-metrics node))))
 
 (def ^:private demo-committed-texts
-  "What `changes=demo` says three orchard files held at the last commit:
-  harvest a line since changed, a definition since removed, and one since
-  added; core a function since added and a line since changed; and util a
-  function since removed."
+  "For changes=demo."
   {"src/orchard/harvest.clj"
    "(ns orchard.harvest\n  (:require [orchard.util :as util]))\n\n(defn basket [x]\n  (util/round x))\n\n(def picked-by :hand)\n\n(defn season [x]\n  (util/round-to x))\n"
    "src/orchard/core.clj"
@@ -197,54 +180,60 @@
    "(ns orchard.util\n  (:require [clojure.string :as str]))\n\n(defn clamp [x]\n  (str/trim (str x)))\n\n(defn squash [x]\n  (str/lower-case (str x)))\n\n(defn normalize [x]\n  (str/trim (str x)))\n\n(defn label [x]\n  (str/trim (str x)))\n\n(defn slug [x]\n  (str/trim (str x)))\n\n(defn ratio [x]\n  (str/trim (str x)))\n\n(defn spread [x]\n  (str/trim (str x)))\n\n(defn jitter [x]\n  (str/trim (str x)))\n\n(defn round-to [x]\n  (str/trim (str x)))\n"})
 
 (defn- demo-changes
-  "The uncommitted changes `changes=demo` acts out, as the analyzer reads
-  them from git, or none without it."
+  "None without changes=demo."
   [bundle]
   (if (= "demo" (query-parameter "changes"))
     (into {}
           (keep (fn [[path committed-text]]
                   (when-let [text (some #(when (= path (:path %)) (:text %)) (apply concat (vals (:sources bundle))))]
-                    [path {:changed-lines (line-changes/changed-line-count (source/split-lines committed-text)
-                                                                           (source/split-lines text))
-                           :base-key "demo"
-                           :base-text committed-text}])))
+                    [path (assoc (line-changes/change-counts (source/split-lines committed-text) (source/split-lines text))
+                                 :base-key "demo"
+                                 :base-text committed-text)])))
           demo-committed-texts)
     {}))
 
 (defn- generated-shown? []
   ((ignored/shown-predicate (ignored/chosen-paths (remembered :shown-ignored))) "target/generated.clj"))
 
-(defn- working-snapshot
-  "The bundle's working tree with the pages of the files made since, the
-  page of the ignored file once the viewer chooses to see it, and the
-  changes `changes=demo` acts out."
-  [bundle]
+(defn- working-snapshot [bundle]
   (cond-> (update (:snapshot bundle) :namespaces merge (update-vals @made-files :node))
     (generated-shown?) (assoc-in [:namespaces "orchard.generated"] (generated-node))
     :always (line-changes/with-uncommitted-changes (demo-changes bundle))))
 
+(def ^:private earlier-texts
+  "{path text} of a page that differs in the sample's earlier commits. The
+  bundle only holds the working tree's text."
+  {"src/orchard/harvest.clj" (string/join "\n" ["(ns orchard.harvest"
+                                                "  (:require [orchard.trees :as trees]"
+                                                "            [orchard.util :as util]))"
+                                                ""
+                                                "(defn basket [x]"
+                                                "  (util/round-to x))"
+                                                ""
+                                                "(defn yield [x]"
+                                                "  (trees/plant x))"
+                                                ""
+                                                "(defn season [x]"
+                                                "  (util/round-to x))"
+                                                ""])})
+
 (defn- source-files
-  "A page's files for `source-key`. The bundle holds only working-tree
-  text, so other snapshots come back empty."
   [bundle namespace-id source-key]
   (let [working-files (or (:files (get @made-files namespace-id))
                           (when (= "orchard.generated" namespace-id) [{:path "target/generated.clj" :text generated-text}])
                           (get-in bundle [:sources namespace-id] []))]
     (if (= source-key (shown/source-key (working-snapshot bundle) namespace-id))
       working-files
-      (mapv #(assoc % :text "") working-files))))
+      (mapv #(assoc % :text (get earlier-texts (:path %) "")) working-files))))
 
 (defmulti ^:private answer!
-  "Replies to one view message from the loaded bundle, the way the
-  extension would."
+  "Replies to one of the view's messages."
   (fn [_bundle message _deliver!] (:type message)))
 
 (defmethod answer! :default [_bundle _message _deliver!]
   nil)
 
-(def ^:private present-agents
-  "The agents the harness acts out as connected."
-  (atom []))
+(def ^:private present-agents (atom []))
 
 (def ^:private reporting-level (atom :full))
 
@@ -259,14 +248,10 @@
    :wavescope-bands @wavescope-bands
    :problem nil})
 
-(def ^:private acted-presence
-  "Where the harness's pretend agents work."
-  (atom {:agents [] :pins []}))
+(def ^:private acted-presence (atom {:agents [] :pins []}))
 
 (defn- demo-presence
-  "Two agents at work in the orchard as of `now`, Claude Code reading
-  core.clj with a pin on it, and opencode having changed clamp in
-  util.clj, a change credited by CodeCloud's guess."
+  "Claude Code reads core.clj and pins it, and opencode has changed util.clj."
   [now]
   (let [seconds 1000]
     {:agents [{:id "session-1" :name "Claude Code" :client "claude-code" :initials "CC" :hue 235
@@ -286,14 +271,13 @@
 (defn- presence-message []
   (assoc @acted-presence :type :host/presence))
 
-;; An assistant stand-in, acting out one answer the way the extension
-;; streams a real one: a word of opening, two tools, then the answer.
+;; A stand-in for the assistant. It streams an answer as the extension does: a
+;; word, two tools, then the answer.
 
 (def ^:private stand-in-model "stand-in from the harness")
 
 (def ^:private acted-assistant
-  "The conversation the harness acts out, with the timers of the answer
-  under way."
+  "With the timers of the answer under way."
   (atom {:entries [] :next-id 1 :running? false :model stand-in-model :ready? true :hub? true :timers []}))
 
 (defn- assistant-message []
@@ -301,8 +285,7 @@
       (assoc :type :host/assistant)))
 
 (defn- with-entry
-  "The acted conversation with `entry` in place of the entry holding its
-  id, its version counted up, or added after the rest."
+  "Replaces the entry with that id, or adds it."
   [acted {:keys [id] :as entry}]
   (update acted :entries
           (fn [entries]
@@ -323,9 +306,7 @@
        "```clojure\n(trees/prune (util/normalize (soil/moisture x)))\n```"))
 
 (defn- answer-steps
-  "The steps of the acted answer to `question`, each [pause change], its
-  entries numbered from `first-id`. With `tools?` the answer opens with
-  a word and two tools; without them it answers at once."
+  "[[pause change]]."
   [question first-id tools?]
   (let [[question-id opening-id overview-id read-id answer-id] (range first-id (+ first-id 5))
         opening "Let me look at the cloud first."
@@ -351,8 +332,7 @@
      [[60 #(-> % (with-entry {:id answer-id :kind :answer :text scripted-answer :streaming? false}) (assoc :running? false :timers []))]])))
 
 (defn- act-out!
-  "Plays `steps`, each [pause change], handing the view the conversation
-  after each."
+  "Hands over the conversation after each step."
   [steps deliver!]
   (let [timers (second (reduce (fn [[at timers] [pause change]]
                                  (let [step-at (+ at pause)]
@@ -365,8 +345,7 @@
     (swap! acted-assistant assoc :timers timers)))
 
 (defn- halted
-  "The acted conversation with its answer stopped where it was, nothing
-  streaming and a tool still running failed."
+  "As when the person stops the answer."
   [acted]
   (run! js/clearTimeout (:timers acted))
   (-> acted
@@ -406,10 +385,7 @@
   (swap! acted-presence update :pins (fn [pins] (filterv #(not= pin-id (:id %)) pins)))
   (later! deliver! 60 (presence-message)))
 
-(defn- tabs-message
-  "VS Code's tabs as the harness stands in for them: the bundle's first two
-  files, a Markdown file a window shows, and a file outside the cloud."
-  [bundle]
+(defn- tabs-message [bundle]
   (let [listed 2
         file-paths (take listed (sort (map :path (apply concat (vals (:sources bundle))))))]
     {:type :host/tabs
@@ -419,6 +395,19 @@
                                    file-paths))
                  [{:label "guide.md" :path "guide.md" :window {:kind :markdown :source "guide.md"}}
                   {:label "settings.json" :path "/home/harness/.config/Code/User/settings.json"}])}))
+
+(defonce ^:private held-snapshots (atom {}))
+
+(defn- snapshot-later!
+  "As a difference when it can be, as the extension sends it."
+  [deliver! milliseconds snapshot]
+  (js/setTimeout (fn []
+                   (let [difference (snapshot-difference/from-held @held-snapshots snapshot)]
+                     (swap! held-snapshots snapshot-difference/holding snapshot)
+                     (deliver! (if difference
+                                 (assoc difference :type :host/snapshot-patch)
+                                 {:type :host/snapshot :snapshot snapshot}))))
+                 milliseconds))
 
 (defmethod answer! :view/ready [bundle _message deliver!]
   (deliver! (init-message bundle))
@@ -440,18 +429,18 @@
   (deliver! {:type :host/views :views (:views bundle {}) :color-layers (:color-layers bundle [])})
   (deliver! {:type :host/status :message "Reading the codebase" :progress 0.6})
   (later! deliver! 150 {:type :host/history :commits (:commits bundle) :available? (boolean (seq (:commits bundle)))})
-  (later! deliver! 200 {:type :host/snapshot :snapshot (working-snapshot bundle)})
+  (snapshot-later! deliver! 200 (working-snapshot bundle))
   (later! deliver! 260 {:type :host/status :message nil})
   (when-let [arrival (query-parameter "arrive")]
     (let [[path line] (string/split arrival #":")
           arrival-delay (or (some-> (query-parameter "arrive-after") (js/parseInt 10)) 1600)]
       (later! deliver! arrival-delay {:type :host/arrive :path path :line (js/parseInt line 10) :text-scale 0.67}))))
 
-(defmethod answer! :view/select-snapshot [bundle {:keys [snapshot-id]} deliver!]
-  (later! deliver! 120 {:type :host/snapshot
-                        :snapshot (if (= :working-tree snapshot-id)
-                                    (working-snapshot bundle)
-                                    (get-in bundle [:commit-snapshots snapshot-id]))}))
+(defmethod answer! :view/select-snapshot [bundle {:keys [snapshot-id whole?]} deliver!]
+  (when whole? (reset! held-snapshots {}))
+  (snapshot-later! deliver! 120 (if (= :working-tree snapshot-id)
+                                  (working-snapshot bundle)
+                                  (get-in bundle [:commit-snapshots snapshot-id]))))
 
 (defmethod answer! :view/request-sources [bundle {:keys [snapshot-id namespaces]} deliver!]
   (later! deliver! 60 {:type :host/sources
@@ -512,10 +501,7 @@
                                  (string/join "\n" (clojure-format/reindent lines first-line first-line last-line))
                                  text)})))
 
-(defn- made-node
-  "A page for a Clojure file just made at `path` holding `text`, as the
-  analyzer would read it."
-  [path namespace-name text]
+(defn- made-node [path namespace-name text]
   (let [lines (editing-state/text-lines text)
         line-count (count lines)]
     {:definitions [] :parse-error? false :name namespace-name :cycle-id nil :external-requires [] :hotspots []
@@ -544,7 +530,7 @@
           (do (swap! made-files assoc namespace-name {:node (made-node path namespace-name text)
                                                       :files [{:path path :text text}]})
               (later! deliver! 30 {:type :host/created :path path :line line :column column})
-              (later! deliver! 400 {:type :host/snapshot :snapshot (working-snapshot bundle)})))))))
+              (snapshot-later! deliver! 400 (working-snapshot bundle))))))))
 
 (defmethod answer! :view/save [_bundle {:keys [path]} deliver!]
   (show-toast! (str "The extension would save " path "."))
@@ -557,14 +543,13 @@
   (try (.setItem js/localStorage (str "codecloud:" (name preference)) (pr-str value))
        (catch :default _error nil))
   (when (= :shown-ignored preference)
-    (later! deliver! 300 {:type :host/snapshot :snapshot (working-snapshot bundle)})))
+    (snapshot-later! deliver! 300 (working-snapshot bundle))))
 
 (defmethod answer! :view/list-ignored [_bundle {folder :path} deliver!]
   (later! deliver! 80 {:type :host/ignored :path folder :entries (get ignored-stand-in folder []) :more 0}))
 
-;; A REPL stand-in. It evaluates a small part of Clojure in the browser,
-;; enough to show results and errors the way an nREPL server sends them.
-;; The repl parameter set to missing makes it a project without a server.
+;; A stand-in REPL. It evaluates a little Clojure in the browser, and replies
+;; as an nREPL server does. repl=missing makes it a project without a server.
 
 (defonce ^:private repl-namespace (atom "user"))
 
@@ -639,9 +624,7 @@
     :else form))
 
 (defn- harness-replies
-  "The replies an nREPL server would send evaluating `code` for request
-  `id` in namespace `ns`, with printed output and a value for each form,
-  or an error stopping at the form that failed, then done."
+  "Output and a value for each form, up to one that fails."
   [id code namespace-name]
   (when namespace-name (reset! repl-namespace namespace-name))
   (let [shown-items 100
@@ -690,7 +673,7 @@
                                 :message (str "Harness REPL on port " shown-port)})))))
 
 (defmethod answer! :view/focus [_bundle message _deliver!]
-  ;; The latest report stays on the window, where a test can read it.
+  ;; Tests read the latest report from the window.
   (set! (.-codecloudFocus js/window) (pr-str (dissoc message :protocol/version))))
 
 (defmethod answer! :view/connect-agent [_bundle _message deliver!]
@@ -716,7 +699,7 @@
 (defmethod answer! :view/repl-load-file [_bundle {:keys [tab id code]} deliver!]
   (let [replies (harness-replies id code nil)
         answered (butlast replies)]
-    ;; Loading a file answers with the value of its last form alone.
+    ;; Loading a file only answers with its last value.
     (deliver-replies! deliver! tab (concat (remove :value answered) (take-last 1 (filter :value answered)) [(last replies)]))))
 
 (defmethod answer! :view/repl-load-files [bundle {:keys [tab id paths]} deliver!]
@@ -731,10 +714,9 @@
                                            [{:id id :value (str "Loaded " (count loaded) " files")}
                                             {:id id :status ["done"]}]))))
 
-;; A terminal stand-in, for shell tabs drawn as terminals when the query
-;; string asks for shells=terminal: it echoes the keys typed, answers a
-;; few commands, and draws a menu chosen with the arrow keys, as a
-;; full-screen program such as Claude Code does.
+;; A stand-in terminal, for shells=terminal. It echoes keys, answers a few
+;; commands, and draws a menu for the arrow keys, as a full-screen program
+;; does.
 
 (defonce ^:private terminals (atom {}))
 
@@ -747,9 +729,7 @@
 (defn- write-terminal! [deliver! tab data]
   (later! deliver! 10 {:type :host/pty-output :tab tab :data data}))
 
-(defn- menu-lines
-  "The menu's choices, the chosen one marked and colored."
-  [chosen]
+(defn- menu-lines [chosen]
   (apply str (map-indexed (fn [index choice]
                             (str "\u001b[2K"
                                  (if (= index chosen)
@@ -758,9 +738,7 @@
                                  "\r\n"))
                           menu-choices)))
 
-(defn- run-in-terminal!
-  "Answers a command line typed into a terminal tab."
-  [deliver! tab line]
+(defn- run-in-terminal! [deliver! tab line]
   (let [command (string/trim line)]
     (case command
       "" (write-terminal! deliver! tab terminal-prompt)
@@ -770,15 +748,14 @@
                                                   "\u001b[0m\r\n" terminal-prompt))
       ("menu" "claude") (do (swap! terminals assoc-in [tab :menu] 0)
                             (when (= "claude" command)
-                              (later! deliver! 20 {:type :host/agent-launched :agent "Claude Code" :terminal "bash" :at (js/Date.now)}))
+                              (later! deliver! 20 {:type :host/agent-launched :agent "Claude Code" :tab tab :terminal "bash" :at (js/Date.now)}))
                             (write-terminal! deliver! tab (str "\u001b[1;38;5;174mClaude Code\u001b[0m \u001b[2m(harness stand-in)\u001b[0m\r\n"
                                                               "Do you trust the files in this folder?\r\n"
                                                               (menu-lines 0))))
       (write-terminal! deliver! tab (str "harness: " command ": command not found\r\n" terminal-prompt)))))
 
 (defn- type-into-terminal!
-  "Answers keys typed into a terminal tab: echoes them, ends a line with
-  Enter, and moves through the menu with the arrow keys."
+  "Arrow keys move through the menu."
   [deliver! tab data]
   (let [{:keys [line menu]} (get @terminals tab)]
     (cond
@@ -814,8 +791,7 @@
 (defmethod answer! :view/pty-ack [_bundle _message _deliver!]
   nil)
 
-;; A shell stand-in, answering commands the way a terminal's output
-;; arrives, without running anything.
+;; A stand-in shell. It runs nothing.
 
 (defmethod answer! :view/shell-open [_bundle {:keys [tab terminal start-agent?]} deliver!]
   (if (and (nil? terminal) (= "terminal" (query-parameter "shells")))
@@ -834,7 +810,7 @@
 
 (defmethod answer! :view/shell-run [_bundle {:keys [tab id command]} deliver!]
   (if (string/starts-with? command "read")
-    ;; A command reading a line asks for it and waits for the tab to send one.
+    ;; A command that reads a line waits for the tab to send one.
     (do (reset! reading-command id)
         (later! deliver! 120 {:type :host/shell-output :tab tab :id id :text "name? "}))
     (do (later! deliver! 120 {:type :host/shell-output :tab tab :id id
@@ -850,8 +826,7 @@
     (later! deliver! 160 {:type :host/shell-output :tab tab :id id :done? true :exit-code 0 :cwd "/home/harness/orchard"})))
 
 (def ^:private window-files
-  "Where the harness serves the files its windows show, relative to the
-  harness page, standing in for the cloud's folder."
+  "Relative to the harness page."
   "../test-resources/windows/")
 
 (defonce ^:private window-versions (atom {}))
@@ -915,15 +890,37 @@
      :deliver! deliver!
      :view-state nil}))
 
+(defn- ready-to-point-into?
+  "The page is where it comes to rest, and readable."
+  [app namespace-id]
+  (when-let [{:keys [position pixels-per-unit] :as page-object} (pages/page-of (:page-layer app) namespace-id)]
+    (let [closest-pixels 1
+          distance-left (apply js/Math.hypot (map - position (flights/settled-center app namespace-id)))]
+      (and (gestures/readable-code? {:kind :code :page page-object})
+           (< (* distance-left pixels-per-unit) closest-pixels)))))
+
+(defn- highlighting-counts
+  "An atom, {source-key times}, counting from now."
+  [page-layer]
+  (let [counts (atom {})]
+    (add-watch (:highlighted page-layer) ::counts
+               (fn [_watch-key _cache {entries-before :entries} {entries-after :entries}]
+                 (doseq [source-key (keys entries-after)
+                         :when (not (contains? entries-before source-key))]
+                   (swap! counts update source-key (fnil inc 0)))))
+    counts))
+
 (defn init! []
   (let [transport (harness-transport)
         started (app/start! (js/document.getElementById "codecloud") transport)
+        highlighted (highlighting-counts (:page-layer started))
         visitor-delay 1500]
     (set! (.-codecloudApp js/window) started)
     (set! (.-codecloudDispatch js/window) (fn [event-text] ((:dispatch! started) (reader/read-string event-text))))
     (set! (.-codecloudDeliver js/window) (fn [message-text]
                                             (let [message (reader/read-string message-text)]
-                                              ;; A script's presence becomes the harness's own, as a host's would.
+                                              ;; A script's presence becomes the harness's
+                                              ;; own.
                                               (when (= :host/presence (:type message))
                                                 (reset! acted-presence (select-keys message [:agents :pins])))
                                               ((:deliver! transport) message))))
@@ -936,6 +933,7 @@
           (fn [namespace-id path line visual-column]
             (when-let [page-object (pages/page-of (:page-layer started) namespace-id)]
               (some-> (editing-view/line-screen-point page-object path line visual-column) clj->js))))
+    (set! (.-codecloudReadyToPointInto js/window) (fn [namespace-id] (ready-to-point-into? started namespace-id)))
     (set! (.-codecloudFlying js/window) (fn [] (navigation/flying? (:controller started))))
     (set! (.-codecloudView js/window)
           (fn [] (clj->js (conj (navigation/target-position (:controller started)) (navigation/distance (:controller started))))))
@@ -943,8 +941,7 @@
           (fn [path-text] (pr-str (get-in @(:state started) (reader/read-string path-text)))))
     (set! (.-codecloudFindBoxes js/window)
           (fn []
-            ;; How many boxes mark the find's matches, and how many of them
-            ;; are drawn as strongly as the current match.
+            ;; [shown current], the current ones drawn stronger.
             (let [shown (filter #(.-visible ^js %) @(:fills (:find-layer started)))
                   current-strength 0.3]
               #js [(count shown) (count (filter #(> (.. ^js % -material -opacity) current-strength) shown))])))
@@ -953,12 +950,15 @@
     (set! (.-codecloudAsked js/window) (fn [] (pr-str @asked-intents)))
     (set! (.-codecloudDrawing js/window)
           (fn []
-            ;; What the last frame drew: draw calls, triangles, the
-            ;; objects in the scene, and whether any page changed.
+            ;; [draw-calls triangles objects changed?] of the last frame.
             (let [^js render-info (.. ^js (:renderer started) -info -render)
                   objects (volatile! 0)]
               (.traverse ^js (:scene started) (fn [_object] (vswap! objects inc)))
               #js [(.-calls render-info) (.-triangles render-info) @objects (pages/changed? (:page-layer started))])))
+    (set! (.-codecloudHighlighted js/window)
+          (fn [] #js [(count @highlighted) (reduce + (vals @highlighted))]))
+    (set! (.-codecloudMinimaps js/window)
+          (fn [] (into-array (keep #(when (:first-row (:minimap %)) (:id %)) (pages/all-pages (:page-layer started))))))
     (set! (.-codecloudLit js/window)
           (fn [] (pr-str (mapv (juxt :text :style) (:lights (:inspection @(:frame started)))))))
     (set! (.-codecloudTurn js/window)

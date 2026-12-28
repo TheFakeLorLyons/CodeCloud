@@ -1,13 +1,10 @@
 (ns codecloud.vscode.stand-ins
-  "What the host's tests share, a stand-in nREPL server answering as each
-  test asks and a wait for a condition."
   (:require ["net" :as net]
             [codecloud.io.nrepl :as nrepl]))
 
 (defn nrepl-server!
-  "Resolves to {:server :port :requests} for a stand-in nREPL server on a
-  free port, passing each request but a clone to `answer!` with a reply
-  function and the socket."
+  "Resolves to {:server :port :requests}. `answer!` takes a request, a
+  reply function, and the socket."
   [answer!]
   (js/Promise.
    (fn [fulfill _reject]
@@ -30,9 +27,7 @@
                 (fn [] (fulfill {:server server :port (.-port (.address server)) :requests requests})))))))
 
 (defn once
-  "Resolves to what `found` returns once it returns something, checking
-  every few milliseconds, or to nil after `patience` milliseconds when
-  given."
+  "Resolves to nil after `patience` milliseconds, when given."
   ([found] (once found nil))
   ([found patience]
    (let [started (js/Date.now)]

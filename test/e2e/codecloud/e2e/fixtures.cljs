@@ -1,6 +1,5 @@
 (ns codecloud.e2e.fixtures
-  "Copies of the fixture projects in the job's folder, each a git
-  repository with one commit, so the cloud has history to show."
+  "Copies of the fixture projects, each a git repository with one commit."
   (:require ["child_process" :as child-process]
             ["fs" :as fs]
             ["path" :as path]
@@ -24,15 +23,12 @@
   (git! directory "add" "-A")
   (git! directory "-c" "commit.gpgsign=false" "commit" "-q" "--allow-empty" "-m" message))
 
-(defn init!
-  "Makes `directory` a git repository with one commit of everything in it."
-  [directory]
+(defn init! [directory]
   (git! directory "init" "-q" "-b" "main")
   (commit! directory "fixture"))
 
 (defn copy!
-  "Copies the fixture at `source`, relative to the project, into the job's
-  folder and returns the copy's path."
+  "Returns the copy's path."
   ([source] (copy! source (path/basename source)))
   ([source folder-name]
    (let [target (path/join (job/work-directory) folder-name)]

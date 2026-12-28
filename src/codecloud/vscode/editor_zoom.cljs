@@ -1,7 +1,6 @@
 (ns codecloud.vscode.editor-zoom
-  "Zooming out of the editor into the cloud. The zoom keys step the font
-  zoom; past the threshold the font resets and the cloud opens on the
-  line in view, at the size last shown."
+  "Zooming out of the editor into the cloud. Past a threshold the editor's
+  font goes back and the cloud opens on the same line."
   (:require [codecloud.io.task :as task]
             [codecloud.model.workspace :as workspace]
             [codecloud.presentation.zoom :as zoom]
@@ -28,8 +27,7 @@
    :text-scale text-scale})
 
 (defn enter-cloud!
-  "Opens the cloud covering the active file at the line in view, or offers
-  to create one; without an editor, the workspace's cloud."
+  "Offers to create a cloud when there is none."
   [host text-scale]
   (let [editor (editors/active-editor-view)]
     (clouds/after-first-search
@@ -42,9 +40,8 @@
              (clouds/offer-new-cloud! host (:path editor) arrival (:view-column editor))))
          (clouds/choose-cloud! host nil))))))
 
-(defn zoom-out-key
-  "The key that zooms out of a source file toward the cloud, as written on
-  this platform."
+(defn- zoom-out-key
+  "As this platform writes it."
   []
   (let [platform (.-platform js/process)
         mac? (= "darwin" platform)]
@@ -54,10 +51,7 @@
       (= "linux" platform) "Ctrl+Shift+Alt+-"
       :else "Ctrl+Alt+-")))
 
-(defn hint-way-back!
-  "Says in the status bar how to zoom back out to the cloud, after the
-  cloud opened a file."
-  []
+(defn hint-way-back! []
   (let [hint-milliseconds 6000]
     (prompts/status-message! (str "$(cloud) " (zoom-out-key) " zooms back out to the cloud") hint-milliseconds)))
 
@@ -65,9 +59,7 @@
   (str (js/Math.round (* 100 share)) "%"))
 
 (defn zoom-out!
-  "One press of the zoom-out key, which shrinks the editor's text a step,
-  or past the threshold opens the cloud. Steps count at the press, so a
-  held key never outruns the count."
+  "Steps count at the press, so a held key never outruns them."
   [host]
   (let [steps @(:zoom-steps host)
         threshold (settings/zoom-out-threshold)
@@ -84,8 +76,7 @@
                  (fn [_] (enter-cloud! host text-scale))))))
 
 (defn zoom-in!
-  "Undoes one font zoom-out step, or zooms the window in when CodeCloud
-  has no step to undo."
+  "Zooms the window when CodeCloud has no step to undo."
   [host]
   (let [steps @(:zoom-steps host)]
     (if (pos? steps)

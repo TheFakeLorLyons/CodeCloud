@@ -1,27 +1,23 @@
 (ns codecloud.presentation.opacity
-  "How solid each page is drawn. Measured pages carry :depth,
-  :pixels-per-unit, and the screen rectangle :screen-x :screen-y
-  :half-width-pixels :half-height-pixels."
+  "How solid each page is drawn."
   (:require [codecloud.presentation.zoom :as zoom]))
 
 (defn- depth-fade
-  "Pages fade beyond the pivot, so the near cloud reads first, and well
-  before it, so they never hide what the camera zoomed toward."
+  "Fades pages beyond the pivot, and well before it, where they would hide it."
   [depth focus-distance]
   (let [ratio (/ depth (max 0.001 focus-distance))
-        ;; From 0.8 of the focus distance on, a page loses half its
-        ;; solidity for each further focus distance, keeping at least 0.3.
+        ;; Beyond 0.8 of the focus distance a page loses half its solidity for
+        ;; each further focus distance, down to 0.3.
         far-fade (max 0.3 (min 1 (- 1.4 (* 0.5 ratio))))
-        ;; Nearer than a fifth of the focus distance a page all but
-        ;; vanishes, and it returns by about half of it.
+        ;; Nearer than a fifth of the focus distance a page all but vanishes.
+        ;; It is back by about half.
         [vanished-ratio returned-ratio] [0.22 0.55]
         least-near 0.06
         near-fade (+ least-near (* (- 1 least-near) (zoom/smoothstep vanished-ratio returned-ratio ratio)))]
     (* far-fade near-fade)))
 
 (defn holding-pivot
-  "How surely a page holds the pivot at the screen's middle and focus
-  distance, 1 while the camera rests on it and falling to 0 as it leaves."
+  "1 while the camera rests on the page, falling to 0 as it leaves."
   [{:keys [depth screen-x screen-y half-width-pixels half-height-pixels on-screen?]}
    {:keys [focus-distance viewport]}]
   (if (and on-screen? (> half-width-pixels 0) (> half-height-pixels 0))
@@ -29,9 +25,9 @@
           depth-offset (Math/abs (- (/ depth (max 0.001 focus-distance)) 1))
           reach (max (/ (Math/abs (- (* 0.5 width) screen-x)) half-width-pixels)
                      (/ (Math/abs (- (* 0.5 height) screen-y)) half-height-pixels))
-          ;; Holding fades as the pivot leaves the page's plane by 4 to 12
-          ;; percent of the focus distance, or passes its edge by up to 30
-          ;; percent of its half size.
+          ;; Fades as the pivot leaves the page's plane by 4 to 12 percent of
+          ;; the focus distance, or passes its edge by up to 30 percent of its
+          ;; half size.
           [plane-near plane-far] [0.04 0.12]
           edge-reach 1.3]
       (* (- 1 (zoom/smoothstep plane-near plane-far depth-offset))
@@ -39,7 +35,7 @@
     0))
 
 (defn covered-share
-  "Share of the smaller of two pages that their overlap on screen covers."
+  "The share of the smaller page that the overlap covers."
   [first-page second-page]
   (let [extent (fn [{:keys [screen-x screen-y half-width-pixels half-height-pixels]}]
                  [(- screen-x half-width-pixels) (+ screen-x half-width-pixels)
@@ -55,8 +51,7 @@
       0)))
 
 (defn- clearing
-  "How far a page steps aside for the examined page, fully when nearer and
-  covering it, and not at all once the camera moves on."
+  "How far a page steps aside for the examined one."
   [{:keys [id depth] :as measured-page} examined]
   (let [nearer-share 0.97
         full-cover 0.2]
@@ -65,14 +60,13 @@
       0)))
 
 (defn page-opacity
-  "{:opacity :see-through?} of a page this frame. Pages fade from the
-  pivot, dim when unrelated to the lift, and step aside for a lifted page
-  behind them, letting the pointer through once mostly aside."
+  "{:opacity :see-through?}. The pointer goes through a page once it has
+  mostly stepped aside."
   [{:keys [id visual appearance depth pixels-per-unit] :as measured-page}
    {:keys [focus-distance lift-depth lifted-ids examined]}]
   (let [lifted? (contains? lifted-ids id)
         ;; Lines grow readable from about half a pixel to eight pixels tall,
-        ;; and a page firms from 0.62 to 0.92 solid as they do.
+        ;; and a page goes from 0.62 to 0.92 solid as they do.
         reading (zoom/smoothstep 0.6 8 pixels-per-unit)
         [distant-solidity reading-solidity] [0.62 0.3]
         nearer-share 0.97

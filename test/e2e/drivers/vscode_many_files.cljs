@@ -1,5 +1,4 @@
 (ns vscode-many-files
-  "A cloud of a generated folder of many files in a real VS Code."
   (:require [clojure.string :as string]
             [codecloud.e2e.check :as check :refer [check!]]
             [codecloud.e2e.dom :as dom]

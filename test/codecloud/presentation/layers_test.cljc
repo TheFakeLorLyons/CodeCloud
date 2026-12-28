@@ -1,5 +1,6 @@
 (ns codecloud.presentation.layers-test
   (:require [clojure.test :refer [deftest is testing]]
+            [codecloud.languages.catalog :as catalog]
             [codecloud.model.config :as config]
             [codecloud.presentation.color :as color]
             [codecloud.presentation.layers :as layers]
@@ -149,6 +150,17 @@
                                          (for [index (range 12)]
                                            (page (str "app.page" index) (str "src/app/page" index ".clj"))))))))))
 
+(deftest language-colors-stay-apart
+  (let [least-distance 0.16
+        ;; A cyan between Shell's teal and Python's blue can't keep that far.
+        least-cyan-distance 0.13]
+    (doseq [theme-name [:day :night]
+            :let [accents (into {} (keep (fn [{:keys [id accent]}] (when accent [id (get accent theme-name)]))) catalog/languages)]
+            [language accent] accents
+            [other other-accent] (dissoc accents language)]
+      (is (<= (if (some #{:csharp} [language other]) least-cyan-distance least-distance) (oklab-distance accent other-accent))
+          (str (name language) " and " (name other) " by " (name theme-name))))))
+
 (deftest a-language-family-shares-one-entry
   (let [native (snapshot-of (page "cpp/board.cpp" "cpp/board.cpp" :kind :module :language :cpp)
                             (page "cpp/ring.hpp" "cpp/ring.hpp" :kind :module :language :cpp)
@@ -161,28 +173,28 @@
 (deftest languages-without-an-adapter-are-unclassified
   (let [mixed (snapshot-of (page "app.core" "src/app/core.clj" :metrics {:lines 10 :complection 2})
                            (page "app.util" "src/app/util.clj" :metrics {:lines 20 :complection 6})
-                           (page "native/Board.java" "native/Board.java" :kind :module :language :java
+                           (page "native/Board.kt" "native/Board.kt" :kind :module :language :kotlin
                                  :metrics {:lines 900})
                            (page "native/board.go" "native/board.go" :kind :module :language :go :metrics {:lines 40}))
         contexts (layers/prepare layers/built-in mixed)
         node (fn [id] (get-in mixed [:namespaces id]))
         language-colors (colors-with [:language] mixed)]
     (testing "every language read only as text takes the one unclassified color"
-      (is (same-colors? palette/unclassified (get language-colors "native/Board.java")))
+      (is (same-colors? palette/unclassified (get language-colors "native/Board.kt")))
       (is (same-colors? palette/unclassified (get language-colors "native/board.go")))
-      (is (= ["Clojure" "Unclassified: Go and Java"]
+      (is (= ["Clojure" "Unclassified: Go and Kotlin"]
              (map :label ((:legend layers/language-layer) (:language contexts)))))
-      (is (= "Java, unclassified" ((:describe layers/language-layer) (:language contexts) (node "native/Board.java")))))
+      (is (= "Kotlin, unclassified" ((:describe layers/language-layer) (:language contexts) (node "native/Board.kt")))))
     (testing "measurements that need an adapter leave such pages unclassified and outside the range"
       (is (same-colors? palette/unclassified
-                        (layers/layer-color layers/complection-layer (:complection contexts) (node "native/Board.java"))))
-      (is (= "unclassified" ((:describe layers/complection-layer) (:complection contexts) (node "native/Board.java"))))
+                        (layers/layer-color layers/complection-layer (:complection contexts) (node "native/Board.kt"))))
+      (is (= "unclassified" ((:describe layers/complection-layer) (:complection contexts) (node "native/Board.kt"))))
       (is (same-color? (palette/color-of :day :complection-high)
                        (:day (layers/layer-color layers/complection-layer (:complection contexts) (node "app.util")))))
       (is (= palette/unclassified (:unclassified ((:legend layers/complection-layer) (:complection contexts))))))
     (testing "length measures every page"
       (is (same-color? (palette/color-of :day :length-high)
-                       (:day (layers/layer-color layers/length-layer (:length contexts) (node "native/Board.java")))))
+                       (:day (layers/layer-color layers/length-layer (:length contexts) (node "native/Board.kt")))))
       (is (nil? (:unclassified ((:legend layers/length-layer) (:length contexts))))))))
 
 (deftest heat-layers-run-from-least-to-most

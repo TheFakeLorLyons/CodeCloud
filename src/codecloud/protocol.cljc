@@ -1,15 +1,14 @@
 (ns codecloud.protocol
-  "Messages between the cloud view and its host. Each is an EDN map with a
-  :type key, sent as a string so keywords and sets survive the trip."
+  "Messages between the view and its host, maps with a :type sent as strings."
   (:require #?(:clj [clojure.edn :as edn]
-               :cljs [cljs.reader :as reader])))
+               :cljs [codecloud.packed :as packed])))
 
 (def message-types
-  "Every message type, with its direction and what it carries."
+  "Every message, with its direction and what it carries."
   {:view/ready "view to host: the view loaded and can receive data"
-   :view/select-snapshot "view to host: show :snapshot-id, a commit hash or :working-tree"
+   :view/select-snapshot "view to host: show :snapshot-id, a commit hash or :working-tree, and read :next-id ahead; with :whole? true, the view lost track of the snapshots it holds"
    :view/request-sources "view to host: send the source files of :namespaces, each {:namespace-id :source-key}, in :snapshot-id"
-   :view/open-location "view to host: open :path at :line and :column in a text editor"
+   :view/open-location "view to host: open :path, or :uri for a place in no file on disk, at :line and :column in a text editor, as it was at the commit :snapshot-id when given"
    :view/edit "view to host: in :path, replace :replaced at :range, [line column end-line end-column] from zero, with :text; :revision numbers the view's edits and :epoch the text they build on"
    :view/save "view to host: save :path"
    :view/save-preference "view to host: remember :key with :value for this viewer"
@@ -55,7 +54,8 @@
    :host/answer "host to view: the :value answering question :id, or nil where the host cannot help"
    :host/views "host to view: the cloud file's named :views and its :color-layers"
    :host/snapshot "host to view: a snapshot to draw"
-   :host/snapshot-patch "host to view: the working tree's new snapshot as its difference from the one the view holds, the pages :changed and :removed and the other :parts that differ, taken from the snapshot whose :time is :base-time"
+   :host/snapshot-unread "host to view: commit :snapshot-id could not be read"
+   :host/snapshot-patch "host to view: a snapshot to draw, as its difference from the one the view holds with the :id and :time of :base: the pages :removed, and of each page :changed, as of the snapshot itself, the :parts that differ and the keys :lost"
    :host/history "host to view: commits that can be viewed as :commits"
    :host/sources "host to view: :entries of {:source-key :namespace-id :files}, each file with :path, :language, and :text"
    :host/status "host to view: progress :message, or nil when idle"
@@ -76,7 +76,7 @@
    :host/terminals "host to view: the :terminals VS Code has open with a shell behind them, each {:id :name}, and whether Calva is installed, as :calva?"
    :host/evaluate "host to view: evaluate code from a file open in a VS Code editor through the REPL tab that evaluates, as request :id: the :scope, the :code, the file's :path and :namespace-id, the :namespace-name, and the :line and :column where the code starts, counted from one"
    :host/agents "host to view: whether the agent hub is :serving?, its :url, the :agents present, each {:name :since}, how much agents are :reporting, the :wavescope-bands they get, and a :problem when it could not start"
-   :host/agent-launched "host to view: a command run at :at in the terminal :terminal starts the agent the hub calls :agent once it connects, so the cloud follows that agent"
+   :host/agent-launched "host to view: a command run at :at in the terminal :terminal, for shell tab :tab when a tab's shell ran it, starts the agent the hub calls :agent once it connects, so the cloud follows that agent"
    :host/follow-an-agent "host to view: follow the agent that connected last, or the next to connect"
    :host/presence "host to view: where agents work: the :agents, each {:id :name :initials :hue :place :doing :intent :reads :changes :present? :parent :since :last-at}, with its :place {:path :line}, its :reads {:path :start :end :at}, and its :changes {:path :start :end :added :removed :at :credited?}, and the :pins, each {:id :agent-id :path :line :note :at}; paths are relative to the cloud's folder, lines count from one, and a read or change of a whole file has no lines"
    :host/formatted "host to view: :text, the formatted text of :path at :revision and :epoch"
@@ -90,9 +90,8 @@
    :host/assistant "host to view: the conversation with the assistant: its :entries, each {:id :version :kind} with :kind :question, :answer, :tool, or :notice, a question, an answer, and a notice holding :text, an answer still arriving marked :streaming?, and a tool holding its :name, :title, :target, :status (:running, :done, or :failed), and :result; whether a question is :running?, the :model chosen with its provider, whether one is chosen as :ready?, and whether the agent hub gives the assistant its tools as :hub?"})
 
 (def intents
-  "What the view may ask its host, answered by VS Code's language features,
-  a stand-in, or nil. Symbol lines count from one, as definitions' do; other
-  lines and columns count from zero."
+  "What the view may ask its host. Symbol lines count from one, as
+  definitions' do, and other lines and columns from zero."
   {:file-symbols "the symbols of the file at :path, each {:name :kind :line :end-line}"
    :semantic-tokens "the semantic tokens of the file at :path, each [line column length type modifiers]"
    :syntax-tokens "the tokens the editor's grammar for :language gives the file at :path, each [line column length kind] for one of the cloud's token kinds"
@@ -101,20 +100,21 @@
    :references "where the name at :path, :line, and :column is used, each {:path :line :column}"})
 
 (defn encode [message]
-  (let [protocol-version 1]
-    (pr-str (assoc message :protocol/version protocol-version))))
+  (let [protocol-version 2]
+    (#?(:clj pr-str :cljs packed/write) (assoc message :protocol/version protocol-version))))
 
 (defn decode
-  "String to message map, or nil when the text is not a message."
+  "nil when the text isn't a message."
   [text]
   (try
     (let [message #?(:clj (edn/read-string text)
-                     :cljs (reader/read-string text))]
+                     :cljs (packed/read text))]
       (when (and (map? message) (keyword? (:type message)))
         message))
     (catch #?(:clj Exception :cljs :default) _error
       nil)))
 
 (defn message [message-type fields]
-  {:pre [(contains? message-types message-type)]}
+  {:pre [(contains? message-types message-type)
+         (or (not= :view/ask message-type) (contains? intents (:intent fields)))]}
   (assoc fields :type message-type))

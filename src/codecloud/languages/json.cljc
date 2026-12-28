@@ -1,17 +1,14 @@
 (ns codecloud.languages.json
-  "Reads manifest JSON, with comments and trailing commas, into data with
-  string keys."
-  (:require [clojure.string :as string]))
+  "Reads JSON with comments and trailing commas, as manifests have, into
+  data with string keys."
+  (:require [clojure.string :as string]
+            [codecloud.model.source :refer [character-at]]))
 
 (defn- failure [message index]
   (ex-info message {:index index}))
 
-(defn- character-at [text index]
-  (when (< index (count text)) (subs text index (inc index))))
-
 (defn- blank-end
-  "Index of the first character at or after `index` that is not blank or
-  inside a comment."
+  "Past space and comments."
   [text index]
   (loop [position index]
     (let [character (character-at text position)]
@@ -28,7 +25,7 @@
   {"\"" "\"" "\\" "\\" "/" "/" "b" "\b" "f" "\f" "n" "\n" "r" "\r" "t" "\t"})
 
 (defn- read-string-at
-  "[text end] for the string whose opening quote is at `index`."
+  "[text end]."
   [text index]
   (loop [position (inc index)
          pieces []]
@@ -58,8 +55,7 @@
 (declare read-value-at)
 
 (defn- read-items-at
-  "[items end] for the array or object whose opening bracket is at
-  `index`, closed by `closer`, reading each item with `read-item`."
+  "[items end]."
   [text index closer read-item]
   (loop [position (blank-end text (inc index))
          items []]
@@ -74,7 +70,7 @@
           (recur after-blank (conj items item)))))))
 
 (defn- read-entry-at
-  "[[key value] end] for one entry of an object."
+  "[[key value] end]."
   [text index]
   (let [[entry-key after-key] (read-string-at text index)
         colon (blank-end text after-key)]

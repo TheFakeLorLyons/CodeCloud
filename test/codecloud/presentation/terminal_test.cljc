@@ -1,12 +1,9 @@
 (ns codecloud.presentation.terminal-test
-  "Checks that terminal output becomes plain lines, its escape sequences
-  removed even when split between chunks, with lines redrawn by carriage
-  returns, backspaces, and lines still waiting for their end."
   (:require [clojure.test :refer [deftest is testing]]
             [codecloud.presentation.terminal :as terminal]))
 
 (defn- read-all
-  "The lines `chunks` complete, then the line left over."
+  "The last is the line left over."
   [chunks]
   (let [{:keys [state lines]} (reduce (fn [{:keys [state lines]} output]
                                         (let [fed (terminal/feed state output)]

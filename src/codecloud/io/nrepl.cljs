@@ -1,7 +1,6 @@
 (ns codecloud.io.nrepl
-  "A client for nREPL, the network REPL Clojure tools share. Messages
-  travel as bencode. A connection clones a session of its own on the
-  server and passes each reply to the request whose id it carries."
+  "An nREPL client. Messages are bencode, and replies go to the request
+  whose id they carry."
   (:require ["net" :as net]
             ["path" :as path]
             [codecloud.io.task :as task]))
@@ -26,8 +25,7 @@
     :else (throw (ex-info (str "Bencode has no form for " (pr-str value)) {:value value}))))
 
 (defn encode
-  "The bencoded bytes of `value`, made of strings, keywords, integers,
-  sequences, and maps, whose keys go out sorted as bencode asks."
+  "Map keys go out sorted, as bencode asks."
   [value]
   (js/Buffer.concat (into-array (encoded-pieces value))))
 
@@ -39,14 +37,11 @@
 (def ^:private first-digit (.charCodeAt "0" 0))
 (def ^:private last-digit (.charCodeAt "9" 0))
 
-(def empty-decoder
-  "A decoder that has read nothing."
-  {:waiting [] :waiting-length 0 :needed 1 :open []})
+(def empty-decoder {:waiting [] :waiting-length 0 :needed 1 :open []})
 
 (defn- read-token
-  "The bencode piece at `offset` as [:value value after], [:open frame
-  after], or [:close after], or [:short needed] when the buffer ends
-  inside it and would need `needed` bytes to hold it."
+  "[:value value after], [:open frame after], [:close after], or [:short
+  needed] when the buffer ends inside it."
   [^js buffer offset]
   (let [size (.-length buffer)
         mark (aget buffer offset)]
@@ -73,10 +68,7 @@
 
       :else (throw (ex-info "The bytes are not bencode" {:offset offset :byte mark})))))
 
-(defn- with-value
-  "[open finished] once `value` is whole, which joins the innermost open
-  list or dictionary, as a key or its value, or else is finished."
-  [open finished value]
+(defn- with-value [open finished value]
   (if-let [frame (peek open)]
     [(conj (pop open)
            (cond
@@ -87,8 +79,8 @@
     [open (conj finished value)]))
 
 (defn decode-chunk
-  "[values decoder] once `chunk` arrives. Bytes wait unread until they can
-  finish the piece they continue, so a long reply is read once."
+  "[values decoder]. Bytes wait until they can finish a piece, so a long
+  reply is read once."
   [{:keys [waiting waiting-length needed open] :as decoder} ^js received]
   (let [waiting (conj waiting received)
         waiting-length (+ waiting-length (.-length received))]
@@ -124,17 +116,13 @@
 ;; Connections
 
 (def ^:private printed-value-limit
-  "The most bytes of a printed value the server sends, through its print
-  middleware's quota, so one huge result cannot flood the view."
+  "In bytes. One huge result must not flood the view."
   32768)
 
 (defn done? [reply]
   (boolean (some #(= "done" %) (:status reply))))
 
-(defn- deliver-replies!
-  "Passes every reply `chunk` completes to the request awaiting it, or to
-  `on-unclaimed`."
-  [{:keys [state]} received on-unclaimed]
+(defn- deliver-replies! [{:keys [state]} received on-unclaimed]
   (let [[replies decoder] (decode-chunk (:decoder @state) received)]
     (swap! state assoc :decoder decoder)
     (doseq [reply replies
@@ -148,9 +136,7 @@
         on-unclaimed (on-unclaimed reply)))))
 
 (defn request!
-  "Sends `message` in the connection's session with a fresh id, unless it
-  carries its own, and passes each reply to `on-reply` until one says it
-  is done. Returns the id."
+  "Returns the message's id. `on-reply` gets each reply until one is done."
   [{:keys [^js socket state]} message on-reply]
   (let [id (or (:id message) (str "codecloud-" (:sent (swap! state update :sent inc))))
         session (:session @state)
@@ -161,8 +147,7 @@
     id))
 
 (defn connect
-  "Resolves to a connection with a session of its own, or rejects when
-  none is cloned within `answer-milliseconds`. Requests waiting when it
+  "Promise of a connection with its own session. Requests waiting when it
   closes get a connection-closed reply."
   [{:keys [host port on-close on-unclaimed answer-milliseconds] :or {answer-milliseconds 5000}}]
   (js/Promise.
@@ -205,9 +190,7 @@
                             (fulfill connection))))))))))
 
 (defn evaluate!
-  "Evaluates `code` in namespace `ns`, the session's own when nil, as read
-  from `file` at `line` and `column` when given, so definitions and stack
-  traces point there. Returns the request's id."
+  "`file`, `line`, and `column` say where definitions and stack traces point."
   [connection {:keys [id code file line column] namespace-name :ns} on-reply]
   (request! connection
             (cond-> {:op "eval" :code code :nrepl.middleware.print/quota printed-value-limit}
@@ -219,8 +202,7 @@
             on-reply))
 
 (defn load-file!
-  "Loads `code` as the whole of the file at `file`, an absolute path.
-  Returns the request's id."
+  "`file` is an absolute path."
   [connection {:keys [id code file]} on-reply]
   (request! connection
             (cond-> {:op "load-file" :file code :file-path file :file-name (path/basename file)
@@ -228,9 +210,7 @@
               id (assoc :id id))
             on-reply))
 
-(defn interrupt!
-  "Asks the server to stop the evaluation with id `interrupt-id`."
-  [connection interrupt-id on-reply]
+(defn interrupt! [connection interrupt-id on-reply]
   (request! connection {:op "interrupt" :interrupt-id interrupt-id} on-reply))
 
 (defn close! [{:keys [^js socket] :as connection}]
