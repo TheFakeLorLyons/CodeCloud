@@ -2,9 +2,13 @@
   "The right-click menu, and the menu of definitions a name could mean."
   (:require [codecloud.model.selection :as selection]
             [codecloud.model.source :as source]
+            [codecloud.model.uncommitted :as uncommitted]
+            [codecloud.presentation.file-texts :as file-texts]
+            [codecloud.presentation.models :as models]
             [codecloud.presentation.page :as page]
             [codecloud.presentation.page-commands :as page-commands]
             [codecloud.presentation.scene :as scene]
+            [codecloud.presentation.tour-agent :as tour-agent]
             [codecloud.presentation.visibility :as visibility]
             [codecloud.presentation.windows-state :as windows-state]
             [codecloud.render.dom :as dom]
@@ -27,26 +31,41 @@
 
 (def ^:private go-to-label "Go to it in the cloud")
 
-(defn- page-items [{:keys [snapshot focused-id moved-pages] :as state} namespace-id from]
+(defn- review-items
+  "When something in the files or the folder at `paths` has changed."
+  [{:keys [working-snapshot]} paths]
+  (when (seq (uncommitted/changed-files working-snapshot paths))
+    [["Review its changes" [:review-changes paths]]]))
+
+(defn- page-commands-for [namespace-id commands]
+  (for [{:keys [title] :as command} commands]
+    [title [:run-page-command command namespace-id]]))
+
+(defn- page-items
+  "`line-pointed` is {:path :line} of the code on a slide."
+  [{:keys [snapshot focused-id moved-pages] :as state} namespace-id from {line-path :path :keys [line] :as line-pointed}]
   (let [node (get-in snapshot [:namespaces namespace-id])
         directory (page/directory node)
-        path (:path (page/primary-file node))
+        path (page/primary-path node)
         preview-kind (windows-state/file-kind path)
         bring-closer [(if (= namespace-id focused-id) "Set it back" "Bring it closer") [:click-namespace namespace-id]]]
     {:heading (scene/label-parts node)
-     :items (cond-> (into (if (= :views from)
-                            [[go-to-label [:go-to-page namespace-id]] bring-closer]
+     :items (cond-> (into (case from
+                            :views [[go-to-label [:go-to-page namespace-id]] bring-closer]
+                            :slide (cond-> [[go-to-label [:go-to-code (assoc line-pointed :namespace-id namespace-id)]]]
+                                     (not= namespace-id focused-id) (conj bring-closer))
                             [bring-closer ["Fly to it" [:double-click-namespace namespace-id]]])
                           (pin-items state {:kind :page :id namespace-id}))
               (contains? moved-pages namespace-id) (conj ["Reset its position" [:put-back namespace-id]])
               true (conj [(if (working-tree? state) "Open in the editor" "Open this version in the editor")
-                          [:dive {:path path :line 1}]])
+                          (if (= :slide from) [:open-beside line-path line] [:dive {:path path :line 1}])])
               preview-kind (into [["Open its preview" [:open-window {:kind preview-kind :source path}]]
                                   ["Pin next to its preview" [:pin-beside-preview namespace-id {:kind preview-kind :source path}]]])
-              (working-tree? state) (into (concat (map-indexed (fn [index {:keys [title]}]
-                                                                 [title [:run-page-command index namespace-id]])
-                                                               (get-in state [:settings :page-commands]))
-                                                  [["Run a command…" [:open-menu (assoc (:menu state) :kind :page-commands)]]
+              (working-tree? state) (into (concat (page-commands-for namespace-id (page-commands/listed state))
+                                                  (review-items state (mapv :path (:files node)))
+                                                  [["Ask for a tour of this" [:wish-for-tour (tour-agent/wish-for-page state namespace-id)]]
+                                                   ["Add to a tour" [:add-to-tour namespace-id]]
+                                                   ["Run a command…" [:open-menu (assoc (:menu state) :kind :page-commands)]]
                                                    ["New file beside it" [:new-file directory]]]))
               true (into [["Show only it and its neighbors" [:show-only (visibility/neighborhood-patterns snapshot namespace-id)]]
                           ["Hide it" [:hide-page namespace-id]]
@@ -59,30 +78,18 @@
   [{:keys [snapshot] :as state} namespace-id]
   (let [node (get-in snapshot [:namespaces namespace-id])]
     {:heading (scene/label-parts node)
-     :items (conj (mapv (fn [{:keys [title] :as featured}] [title [:run-featured-command featured namespace-id]])
-                        (page-commands/featured-for state (page/language-of node)))
+     :items (conj (vec (page-commands-for namespace-id (page-commands/featured-for state (page/language-of node))))
                   [open-palette-label [:pick-page-command namespace-id] (typing/shortcut "Ctrl+Alt+R")])}))
 
-(def ^:private palette-item
-  [open-palette-label [:run-featured-command {:title "The command palette" :command "workbench.action.showCommands"} nil]])
-
-(defn- sky-command-items [state]
-  {:heading nil
-   :items (conj (mapv (fn [{:keys [title args] :as featured}]
-                        (if args
-                          [(page-commands/folder-title title "") [:run-folder-command featured ""]]
-                          [title [:run-featured-command featured nil]]))
-                      (page-commands/featured-for state :sky))
-                palette-item)})
-
-(defn- folder-command-items
-  "Each runs in `path`."
-  [{:keys [cloud-name] :as state} path]
-  {:heading (scene/directory-label path cloud-name)
-   :items (conj (mapv (fn [{:keys [title] :as featured}]
-                        [(page-commands/folder-title title path) [:run-folder-command featured path]])
-                      (page-commands/featured-for state :folder))
-                palette-item)})
+(defn- command-items
+  "For `place`, :sky or :folder. Those with args run in `folder`."
+  [state place folder]
+  (conj (mapv (fn [{:keys [title args] :as featured}]
+                (if args
+                  [(page-commands/folder-title title folder) [:run-command featured folder]]
+                  [title [:run-command featured nil]]))
+              (page-commands/featured-for state place))
+        [open-palette-label [:run-command {:title "The command palette" :command "workbench.action.showCommands"} nil]]))
 
 (defn- folder-items [{:keys [lifted-folder cloud-name] :as state} path from]
   {:heading (scene/directory-label path cloud-name)
@@ -90,18 +97,36 @@
                     (if (= :views from)
                       [[go-to-label [:go-to-folder path]] bring-closer]
                       [bring-closer ["Fly to it" [:frame-directory path]]]))
-            (working-tree? state) (conj ["New file in this folder" [:new-file path]])
+            (working-tree? state) (into (concat (review-items state [path])
+                                                [["Ask for a tour of this" [:wish-for-tour (tour-agent/wish-for-folder path)]]
+                                                 ["New file in this folder" [:new-file path]]]))
             true (into [["Run a command…" [:open-menu (assoc (:menu state) :kind :folder-commands)]]
                         ["Show only this folder" [:show-only [(selection/directory-pattern path)]]]
                         ["Hide this folder" [:hide-folder path]]]))})
 
-(defn- page-of-file [{:keys [snapshot]} path]
-  (some (fn [[namespace-id node]] (when (= path (:path (page/primary-file node))) namespace-id))
-        (:namespaces snapshot)))
+(def ^:private most-makers
+  "Lines a part's menu lists, nearest to its making first."
+  4)
+
+(defn- model-items
+  "Of a whole model, or of the part of it under the pointer."
+  [state window-id {:keys [part made-by]}]
+  (let [title (windows-state/window-title (windows-state/window-of state window-id))]
+    {:heading {:prefix "" :leaf (or (:name part) title)}
+     :items (-> []
+                (into (comp (keep models/place)
+                            (take most-makers)
+                            (map (fn [{:keys [path line] :as place}]
+                                   [(str "Go to " (source/file-name path) ", line " line) [:go-to-made-by place]])))
+                      made-by)
+                (into [["Fly to the model" [:fly-to-window window-id]]
+                       ["Build it again" [:reload-window window-id]]
+                       [(str "Open " title " in VS Code") [:reveal-window window-id]]
+                       ["Hide it" [:toggle-window-shown window-id]]]))}))
 
 (defn- window-items [state window-id]
   (let [{:keys [kind source] :as window} (windows-state/window-of state window-id)
-        source-page (when-not (= :web kind) (page-of-file state source))]
+        source-page (when-not (= :web kind) (file-texts/namespace-for-path (:snapshot state) source))]
     {:heading {:prefix "" :leaf (windows-state/window-title window)}
      :items (-> [["Fly to it" [:fly-to-window window-id]]]
                 (into (pin-items state {:kind :window :id window-id}))
@@ -138,8 +163,8 @@
             (working-tree? state) (conj ["New file" [:new-file ""]])
             true (conj ["Run a command…" [:open-menu (assoc (:menu state) :kind :sky-commands)]]
                        ["Show a web page or file" [:toggle-windows-menu]]
-                       ["Arrange" [:toggle-arrange-panel]]
-                       ["Views" [:toggle-views-panel]]))})
+                       ["Arrange" [:toggle-pane :arrange]]
+                       ["Views" [:toggle-pane :views]]))})
 
 (defn- definition-items [{definition-name :name :keys [choices]}]
   {:heading {:prefix "" :leaf definition-name}
@@ -151,20 +176,37 @@
    :items (for [{:keys [path line] :as location} choices]
             [(str (source/file-name path) ", line " line) [:jump-to-choice location]])})
 
+(defn- outside-items
+  "Of a slide's file that the cloud leaves out."
+  [{:keys [path line]}]
+  {:heading {:prefix "" :leaf (source/file-name path)}
+   :items [["Open in the editor" [:open-beside path line]]]})
+
 (defn- menu-items
   "{:heading :items}, each item [label event]."
-  [{:keys [kind id path cell tab from] :as menu} state]
+  [{:keys [kind id path cell tab from part line-pointed] :as menu} state]
   (case kind
-    :page (page-items state id from)
+    :page (if id
+            ;; A slide shows the code now, whatever the cloud shows.
+            (page-items (cond-> state (= :slide from) (assoc :snapshot (:working-snapshot state))) id from line-pointed)
+            (outside-items line-pointed))
     :page-commands (page-command-items state id)
-    :sky-commands (sky-command-items state)
-    :folder-commands (folder-command-items state path)
+    :sky-commands {:heading nil :items (command-items state :sky "")}
+    :folder-commands {:heading (scene/directory-label path (:cloud-name state)) :items (command-items state :folder path)}
     :folder (folder-items state path from)
     :definitions (definition-items menu)
     :references (reference-items menu)
     :window (window-items state id)
+    :part (model-items state id part)
     :grid-tab (or (grid-tab-items state cell tab) {:heading nil :items []})
     (sky-items state)))
+
+(defn- events-of
+  "From a slide, what needs the cloud leaves the tour for the page first."
+  [{:keys [from id]} [event-type :as event]]
+  (let [stays #{:go-to-code :open-beside :open-menu :add-to-tour :review-changes}]
+    (cond->> [event]
+      (and (= :slide from) (not (stays event-type))) (cons [:leave-tour-for-page id]))))
 
 (defn- place-menu! [^js root {:keys [x y]} item-count]
   (let [menu-width 290
@@ -189,7 +231,7 @@
                                     root
                                     (list (when heading [:p.menu-heading (words/name-heading heading)])
                                           (for [[label event shortcut] items]
-                                            [:button.menu-item {:role "menuitem" :on-click #(dispatch event)}
+                                            [:button.menu-item {:role "menuitem" :on-click #(run! dispatch (events-of menu event))}
                                              label
                                              (when shortcut [:kbd.menu-shortcut shortcut])])))
                                    (place-menu! root menu (count items))

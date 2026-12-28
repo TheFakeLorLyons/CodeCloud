@@ -3,6 +3,7 @@
   nothing drawn between them share one instanced mesh."
   (:require ["three" :as three]
             [codecloud.presentation.page :as page]
+            [codecloud.render.driver-faults :as driver-faults]
             [codecloud.render.minimap :as minimap]
             [codecloud.render.planes :as planes]
             [codecloud.render.shaders :as shaders]))
@@ -51,7 +52,6 @@
         :fragmentShader shaders/page-fragment
         :transparent true
         :depthWrite false
-        :depthTest false
         :defines #js {:SLOTS_PER_LINE minimap/slots-per-line
                       :LINES_PER_TEXTURE_ROW minimap/lines-per-texture-row}
         :uniforms #js {:headerHeight #js {:value page/header-height}
@@ -74,15 +74,14 @@
   "Copies the unit square, since disposing of a geometry frees its attributes."
   [capacity]
   (let [^js geometry (three/InstancedBufferGeometry.)
-        ^js looks (three/InstancedInterleavedBuffer. (js/Float32Array. (* look-size capacity)) look-size)]
-    (.setUsage looks three/DynamicDrawUsage)
+        ^js looks (driver-faults/shared-instances look-size capacity)]
     (.setIndex geometry (.clone (.-index planes/unit-plane)))
     (.setAttribute geometry "position" (.clone (.getAttribute planes/unit-plane "position")))
     (.setAttribute geometry "uv" (.clone (.getAttribute planes/unit-plane "uv")))
     (doseq [[vector-index attribute-name] attribute-names]
       (.setAttribute geometry attribute-name
                      (three/InterleavedBufferAttribute. looks vector-size (* vector-size vector-index))))
-    {:geometry geometry :looks looks :capacity capacity}))
+    {:geometry geometry :looks looks :capacity (.-count looks)}))
 
 (defn- run-mesh [{:keys [^js root material]}]
   (let [{:keys [geometry] :as sized} (run-geometry 1)

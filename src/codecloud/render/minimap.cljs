@@ -78,6 +78,12 @@
   [{:keys [room]}]
   (swap! room assoc :full? false))
 
+(defn send-again!
+  "The whole table, to a graphics card that lost it."
+  [{:keys [uniform room]}]
+  (swap! room assoc :uploaded? false)
+  (.clearUpdateRanges ^js (.-value uniform)))
+
 (defn release! [{:keys [room]} {:keys [first-row texture-rows]}]
   (when first-row
     (swap! room update :free table-rows/given-back first-row texture-rows)))

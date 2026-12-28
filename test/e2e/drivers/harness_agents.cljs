@@ -13,13 +13,13 @@
 
 (defn- pane [page]
   (p/let [_ (dom/click! page ".agents-button")
-          opened (harness/state-becomes! page [:presence :pane-open?] true?)
+          opened (harness/state-becomes! page [:open-panes :coworkers] some?)
           names (wait/until #(p/let [found (dom/texts page ".hud-coworkers .coworker-name")] (when (= 2 (count found)) found)) 5000)
           initials (dom/texts page ".hud-coworkers .coworker-initials")
           places (dom/texts page ".hud-coworkers .coworker-place")
           doing (dom/texts page ".hud-coworkers .coworker-doing")
           notes (dom/texts page ".hud-coworkers .coworker-pin")]
-    (check! "the agents button opens the Coworkers pane" (true? opened))
+    (check! "the agents button opens the Coworkers pane" (some? opened))
     (check! "the pane lists each agent by name" (= #{"Claude Code" "opencode"} (set names)) names)
     (check! "each agent wears its initials" (= #{"CC" "Op"} (set initials)) initials)
     (check! "each agent shows where it works, a way there" (some #(= "src/orchard/core.clj, line 5" %) places) places)
@@ -44,7 +44,7 @@
 
 (defn- reporting [page]
   (p/let [_ (dom/click! page ".agents-button")
-          _ (harness/state-becomes! page [:presence :pane-open?] true?)
+          _ (harness/state-becomes! page [:open-panes :coworkers] some?)
           levels (dom/texts page ".hud-coworkers .reporting-level")
           before (harness/state-at page [:agents :reporting])
           _ (.click (.last (.locator page ".hud-coworkers .reporting-level")))

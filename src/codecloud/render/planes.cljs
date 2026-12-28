@@ -7,7 +7,7 @@
 (defn overlay-mesh
   "Drawn over a page's text. Unseen until given an opacity."
   []
-  (let [^js mesh (three/Mesh. unit-plane (three/MeshBasicMaterial. #js {:transparent true :depthTest false
+  (let [^js mesh (three/Mesh. unit-plane (three/MeshBasicMaterial. #js {:transparent true
                                                                          :depthWrite false :opacity 0}))]
     (set! (.-renderOrder mesh) 2)
     mesh))

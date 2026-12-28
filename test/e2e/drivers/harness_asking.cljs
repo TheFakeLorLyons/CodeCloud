@@ -24,9 +24,9 @@
 (def nimbus-path "src/app/greeting.nimbus")
 
 (defn- editor-language [page]
-  (p/let [_ (harness/dispatch! page [:toggle-views-panel])
+  (p/let [_ (harness/dispatch! page [:toggle-pane :views])
           label (wait/until #(dom/text page ".visibility-section li:has(input[data-language='nimbus'])") 5000)
-          _ (harness/dispatch! page [:toggle-views-panel])
+          _ (harness/dispatch! page [:toggle-pane :views])
           _ (harness/lift-page! page nimbus-path "greeting")
           marks (wait/until #(p/let [found (harness/state-at page [:editor-answers :syntax-tokens nimbus-path :value])]
                                (when (seq found) found))
@@ -88,8 +88,11 @@
   [page line column]
   (p/let [_ (harness/lift-page! page welcome-path "welcome")
           jumps-before (harness/state-at page [:jump-trail :jumps])
+          [x y :as point] (harness/point-of page welcome-path welcome-path line column)
+          ;; Ctrl asks about the name that the pointer rests on.
+          _ (.move (.-mouse page) x y)
+          _ (harness/drawn! page)
           asked-before (harness/asked page)
-          point (harness/point-of page welcome-path welcome-path line column)
           _ (harness/click-holding! page point ["Control"])
           jump (wait/until #(p/let [jumps (harness/state-at page [:jump-trail :jumps])]
                               (when (> (count jumps) (count jumps-before)) (:to (last jumps))))
@@ -148,14 +151,14 @@
     (check! "any other tab shows in VS Code" (some? revealed))))
 
 (defn- file-types [page]
-  (p/let [_ (harness/dispatch! page [:toggle-views-panel])
+  (p/let [_ (harness/dispatch! page [:toggle-pane :views])
           row (wait/until #(dom/present? page ".visibility-section input[data-language='markdown']") 5000)
           shown-before (harness/state-at page [:visible-ids])
           _ (dom/click! page ".visibility-section input[data-language='markdown']")
           hidden (wait/until #(p/let [shown (harness/state-at page [:visible-ids])]
                                 (when-not (contains? shown "README.md") shown))
                              5000)
-          _ (harness/dispatch! page [:toggle-views-panel])]
+          _ (harness/dispatch! page [:toggle-pane :views])]
     (check! "the README is listed under File types" (and row (contains? shown-before "README.md")))
     (check! "and its box hides it" (some? hidden))))
 

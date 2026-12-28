@@ -2,7 +2,7 @@
   "name": "codecloud",
   "displayName": "CodeCloud",
   "description": "See a codebase as pages of real code floating among folder clouds, colored by folder or language, and zoom between the cloud and the editor.",
-  "version": "0.4.7",
+  "version": "0.4.8",
   "publisher": "CodeCloud",
   "author": "Lorelai Lyons",
   "license": "MIT",
@@ -101,6 +101,11 @@
         "category": "CodeCloud"
       },
       {
+        "command": "codecloud.openLighthouse",
+        "title": "Open the Lighthouse Example",
+        "category": "CodeCloud"
+      },
+      {
         "command": "codecloud.editCloudFile",
         "title": "Edit Cloud Settings",
         "category": "CodeCloud",
@@ -163,8 +168,14 @@
         "icon": "$(terminal)"
       },
       {
+        "command": "codecloud.reviewChanges",
+        "title": "Review Changes as a Tour",
+        "category": "CodeCloud",
+        "icon": "$(git-compare)"
+      },
+      {
         "command": "codecloud.chooseAssistantModel",
-        "title": "Choose the Assistant's Model",
+        "title": "Choose a Model for Tours",
         "category": "CodeCloud",
         "icon": "$(sparkle)"
       },
@@ -468,7 +479,7 @@
             "type": "string",
             "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$"
           },
-          "markdownDescription": "The colors of the icons at the top right of the cloud. `colored` gives each icon a color of its own, and `plain` draws every icon in the text color, white with dark themes. The Views pane's **Color the toolbar's icons** switches between `colored` and `plain`. An object names colors over the built-in ones, by `search`, `newFile`, `views`, `arrange`, `repl`, `agents`, `assistant`, `windows`, `grid`, `environment`, `wholeCloud`, and `legend`, with `all` for every icon it leaves out, so `{\"all\": \"#ffffff\"}` makes them all white."
+          "markdownDescription": "The colors of the icons at the top right of the cloud. `colored` gives each icon a color of its own, and `plain` draws every icon in the text color, white with dark themes. The Views pane's **Color the toolbar's icons** switches between `colored` and `plain`. An object names colors over the built-in ones, by `search`, `newFile`, `views`, `arrange`, `repl`, `agents`, `tours`, `windows`, `grid`, `environment`, `wholeCloud`, and `legend`, with `all` for every icon it leaves out, so `{\"all\": \"#ffffff\"}` makes them all white."
         },
         "codecloud.pageCommands": {
           "type": "array",
@@ -710,6 +721,12 @@
           "maximum": 65535,
           "markdownDescription": "The port the agent hub listens on. At `0` the hub takes a free port the first time and keeps it for the workspace, so connected agents find it again; another number asks for that port."
         },
+        "codecloud.blenderPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Where Blender is, for the scripts among a cloud file's `:models`. When empty, CodeCloud looks where Blender's installer puts it, then for `blender` on the path."
+        },
         "codecloud.assistant.cacheLifetime": {
           "type": "string",
           "enum": [
@@ -721,7 +738,7 @@
             "An hour. Writing costs twice the input price, which pays off when questions often come more than five minutes apart."
           ],
           "default": "5m",
-          "markdownDescription": "How long Anthropic keeps the assistant's conversation cached between turns. Reading from the cache costs a tenth of the input price or less, so each turn after the first pays mostly for what is new. CodeCloud's output channel shows the tokens each reply read from the cache."
+          "markdownDescription": "How long Anthropic keeps the conversation with a model for tours cached between turns. Reading from the cache costs a tenth of the input price or less, so each turn after the first pays mostly for what is new. CodeCloud's output channel shows the tokens each reply read from the cache."
         },
         "codecloud.agents.reporting": {
           "type": "string",

@@ -1,11 +1,11 @@
 (ns codecloud.languages.r-test
   (:require [clojure.string :as string]
             [clojure.test :refer [deftest is testing]]
+            [codecloud.fixtures :as fixtures]
             [codecloud.languages :as languages]
             [codecloud.languages.lexer :as lexer]
             [codecloud.languages.catalog :as catalog]
             [codecloud.model.facts :as facts]
-            [codecloud.model.snapshot :as snapshot]
             [codecloud.presentation.definitions :as definitions]))
 
 (defn- written
@@ -144,7 +144,7 @@
 (defn- built
   "Of {path lines}, manifests included."
   [files]
-  (snapshot/build-snapshot (for [[path lines] files] (languages/analyze-file path (string/join "\n" lines) {})) {}))
+  (fixtures/build-snapshot (for [[path lines] files] (languages/analyze-file path (string/join "\n" lines) {})) {}))
 
 (defn- edges-in [snapshot]
   (into #{} (map (juxt :from :to :kind)) (:edges snapshot)))

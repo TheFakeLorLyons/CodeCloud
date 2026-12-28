@@ -367,21 +367,6 @@
   [app zoom]
   (* (camera/reading-pixels app) (or zoom 1)))
 
-(defn- reading-point
-  "World point under a screen point, as far away as code shows at `pixels`
-  per line."
-  [app [screen-x screen-y] pixels]
-  (let [{:keys [width height]} (camera/viewport app)
-        {:keys [^js right ^js up ^js forward]} (camera/basis app)
-        ^js eye (.-position ^js (:camera app))
-        depth (camera/distance-for-pixels-per-unit app pixels)
-        world-per-pixel (/ 1 pixels)
-        across (* world-per-pixel (- screen-x (* 0.5 width)))
-        rise (* world-per-pixel (- (* 0.5 height) screen-y))]
-    [(+ (.-x eye) (* depth (.-x forward)) (* across (.-x right)) (* rise (.-x up)))
-     (+ (.-y eye) (* depth (.-y forward)) (* across (.-y right)) (* rise (.-y up)))
-     (+ (.-z eye) (* depth (.-z forward)) (* across (.-z right)) (* rise (.-z up)))]))
-
 (defn- clamped-scroll
   "In lines, so the top line stays put as the zoom changes."
   [geometry body pixels scroll]
@@ -402,7 +387,7 @@
                             scroll (clamped-scroll geometry body pixels (get grid-scrolls (:id item)))
                             center-x (+ (:left body) (* (or zoom 1) code-margin-pixels) (* 0.5 pixels (:width geometry)))
                             center-y (+ (:top body) (* pixels (- (* 0.5 (:height geometry)) scroll)))]
-                        [(:id item) {:center (reading-point app [center-x center-y] pixels) :clip body}])))))
+                        [(:id item) {:center (camera/point-at-pixels app [center-x center-y] pixels) :clip body}])))))
           (cells app))))
 
 (defn scroll-page!

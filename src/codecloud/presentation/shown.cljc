@@ -1,7 +1,10 @@
 (ns codecloud.presentation.shown
   "The pages that show, with their texts and buffers, and what is lifted."
   (:require [clojure.string :as string]
+            [codecloud.languages.catalog :as catalog]
             [codecloud.model.restriction :as restriction]
+            [codecloud.presentation.editing-state :as editing-state]
+            [codecloud.presentation.file-texts :as file-texts]
             [codecloud.presentation.handling :refer [changed remember send-effect unchanged]]
             [codecloud.presentation.layer-coloring :as layer-coloring]
             [codecloud.presentation.page :as page]
@@ -16,11 +19,6 @@
   [state]
   (not (contains? #{nil :working-tree} (get-in state [:snapshot :id]))))
 
-(defn source-key
-  "Stays the same across commits that leave the page's files alone."
-  [snapshot namespace-id]
-  [namespace-id (mapv :content-key (get-in snapshot [:namespaces namespace-id :files]))])
-
 (defn drawn-source-key
   "Moves with each commit, for caches of drawings."
   [source-key node]
@@ -28,29 +26,69 @@
     [source-key (mapv :base-key (:files node))]
     source-key))
 
-(defn source-of
-  "nil until the text is here. In the snapshot shown, unless given another."
-  ([state namespace-id] (source-of state namespace-id (:snapshot state)))
-  ([state namespace-id snapshot] (get (:sources state) (source-key snapshot namespace-id))))
+(defn name-snapshot
+  "The snapshot that names are looked up in."
+  [{:keys [tour working-snapshot visible-snapshot]}]
+  (if tour working-snapshot visible-snapshot))
 
-(defn namespace-for-path
-  "Ignores case when nothing matches exactly, as on Windows."
-  [snapshot path]
-  (let [holds? (fn [matches?] (some (fn [[id node]] (when (some #(matches? (:path %)) (:files node)) id))
-                                    (:namespaces snapshot)))]
-    (or (holds? #(= path %))
-        (holds? #(= (string/lower-case path) (string/lower-case %))))))
+(defn new-buffer
+  "For a file that the cloud leaves out too, which has no page."
+  [state path text]
+  (let [{:keys [namespace-id language]} (file-texts/file-now state path)
+        language (or language (:id (catalog/language-by-name path)) :plain)
+        opened (editing-state/buffer text)]
+    (assoc opened
+           :namespace-id namespace-id
+           :path path
+           :language language
+           :unit (editing-state/indent-unit (:lines opened) language)
+           :revision 0
+           :acked 0
+           :acked-key nil
+           :epoch (get-in state [:document-epochs path] 0))))
+
+(defn open-buffer
+  "The file's buffer, a new one when it has none. nil before its text is
+  here."
+  [state path]
+  (or (get-in state [:buffers path])
+      (when-let [lines (:lines (file-texts/file-now state path))]
+        (new-buffer state path (string/join "\n" lines)))))
+
+(defn- edited-place
+  "What a change proposes has no buffer among those of the files until it
+  is made."
+  [{{:keys [path proposed?]} :editing}]
+  (if proposed? [:tour :proposed] [:buffers path]))
+
+(defn edited-buffer
+  "What the caret is in, or nil."
+  [state]
+  (when (:editing state)
+    (get-in state (edited-place state))))
+
+(defn with-edited-buffer [state buffer]
+  (assoc-in state (edited-place state) buffer))
+
+(defn selected-lines
+  "{:path :lines}, the lines [from to] selected on a page, counted from
+  one. nil without any."
+  [{:keys [editing buffers]} page-id]
+  (let [buffer (get buffers (:path editing))]
+    (when (and (= page-id (:namespace-id editing)) (editing-state/selected? buffer))
+      (let [indexes (editing-state/selected-lines buffer)]
+        {:path (:path editing) :lines [(inc (first indexes)) (inc (last indexes))]}))))
 
 (defn request-sources
   "[state effect], a nil effect when nothing is missing. In the snapshot
   shown, unless given another."
-  ([state namespace-ids] (request-sources state namespace-ids (:snapshot state)))
+  ([state namespace-ids] (request-sources state namespace-ids (file-texts/text-snapshot state)))
   ([state namespace-ids snapshot]
    (let [batch-limit 16
          wanted (into []
                       (comp (filter #(contains? (:namespaces snapshot) %))
                             (map (fn [namespace-id] {:namespace-id namespace-id
-                                                     :source-key (source-key snapshot namespace-id)}))
+                                                     :source-key (file-texts/source-key snapshot namespace-id)}))
                             (remove #(contains? (:sources state) (:source-key %)))
                             (remove #(contains? (:requested-sources state) (:source-key %)))
                             (take batch-limit))
@@ -106,12 +144,16 @@
                                             (= acked-key (get @content-keys path)))))))
                     buffers)))))
 
-(defn stop-editing [state]
-  (settle-buffers (-> state (assoc :editing nil) (assoc-in [:find :open?] false))))
+(defn stop-editing [{:keys [tour] :as state}]
+  (settle-buffers (cond-> (-> state (assoc :editing nil) (assoc-in [:find :open?] false))
+                    (:proposed tour) (update :tour dissoc :proposed))))
 
-(defn- settle-editing [state]
-  (let [{:keys [namespace-id]} (:editing state)]
+(defn- settle-editing
+  "A slide shows its code whatever the cloud shows."
+  [state]
+  (let [{:keys [namespace-id piece]} (:editing state)]
     (if (and namespace-id
+             (not piece)
              (or (not= :working-tree (get-in state [:snapshot :id]))
                  (not (contains? (:visible-ids state) namespace-id))))
       (stop-editing state)
@@ -130,7 +172,7 @@
   "Works out the shown pages again, measured and colored."
   [{:keys [snapshot] :as state}]
   (if snapshot
-    (settle-editing (layer-coloring/recolored (merge state (visible-part state snapshot)) true))
+    (settle-editing (layer-coloring/recolored (merge state (visible-part state snapshot))))
     state))
 
 (defn save-filter [state view-filter refit?]
@@ -153,7 +195,7 @@
   [state]
   (let [{:keys [path] :as arrival} (:arrival state)
         namespace-id (when (and arrival (:snapshot state))
-                       (namespace-for-path (:snapshot state) path))]
+                       (file-texts/namespace-for-path (:snapshot state) path))]
     (if namespace-id
       (let [[shown-state filter-effect] (revealed state [namespace-id])
             [state source-effect] (request-sources (assoc shown-state :arrival nil) [namespace-id])]

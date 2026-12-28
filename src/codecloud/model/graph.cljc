@@ -5,7 +5,8 @@
             [codecloud.collections :as collections]
             [codecloud.languages.catalog :as catalog]
             [codecloud.model.ns-form :as ns-form]
-            [codecloud.model.restriction :as restriction]))
+            [codecloud.model.restriction :as restriction]
+            [codecloud.steps :as steps]))
 
 (defn node-id
   "The declared namespace in Clojure, else the path."
@@ -57,38 +58,36 @@
                      ordered-facts)
      :flag-counts (merged-tallies (map :flag-counts ordered-facts))}))
 
-(defn- defined-names [node]
-  (into #{} (map :name) (:definitions node)))
+(defn- referred-whole
+  "The pages whose names may stand unresolved in this one, by :refer :all."
+  [{:keys [id requirements unresolved]} nodes-by-id]
+  (into []
+        (comp (filter :refer-all?)
+              (remove #(= id (:target %)))
+              (keep #(get nodes-by-id (:target %))))
+        (when (seq unresolved) requirements)))
 
 (defn- resolve-references
-  "{target-id {definition-name use-count}}."
-  [node nodes-by-id names-by-id]
-  (let [source-id (:id node)
+  "{target-id {definition-name use-count}}. `languages` has every page."
+  [languages {source-id :id :as node} referred-nodes]
+  (let [another? #(and (contains? languages %) (not= source-id %))
         qualified (reduce-kv (fn [resolved qualified-name reference-count]
-                               (if-let [[target-id definition-name] (split-qualified-name qualified-name)]
-                                 (if (and (contains? nodes-by-id target-id) (not= target-id source-id))
+                               (let [[target-id definition-name] (split-qualified-name qualified-name)]
+                                 (if (another? target-id)
                                    (update-in resolved [target-id definition-name] (fnil + 0) reference-count)
-                                   resolved)
-                                 resolved))
+                                   resolved)))
                              {}
                              (:references node))
-        refer-all-targets (into []
-                                (comp (filter :refer-all?)
-                                      (map :target)
-                                      (filter #(contains? nodes-by-id %))
-                                      (remove #(= % source-id)))
-                                (:requirements node))]
+        names-referred (mapv (fn [{:keys [id definitions]}] [id (into #{} (map :name) definitions)]) referred-nodes)]
     (merge-with (partial merge-with +)
                 (reduce-kv (fn [resolved unqualified-name reference-count]
-                             (if-let [target-id (some #(when (contains? (get names-by-id %) unqualified-name) %)
-                                                      refer-all-targets)]
+                             (if-let [target-id (some (fn [[id names]] (when (contains? names unqualified-name) id))
+                                                      names-referred)]
                                (update-in resolved [target-id unqualified-name] (fnil + 0) reference-count)
                                resolved))
                            qualified
                            (:unresolved node))
-                (into {}
-                      (filter (fn [[target-id]] (and (contains? nodes-by-id target-id) (not= target-id source-id))))
-                      (:resolved-references node)))))
+                (into {} (filter (comp another? key)) (:resolved-references node)))))
 
 (defn- edge-kind [requirements]
   (if (every? :alias-only? requirements)
@@ -98,15 +97,15 @@
 (defn- requirement-edges
   ":load-platforms says where the source waits for its target.
   :require-macros never makes a cycle."
-  [node nodes-by-id]
+  [languages {:keys [id requirements]}]
   (let [by-target (group-by :target
                             (filter #(and (not (:js-module? %))
                                           (not (:external? %))
-                                          (contains? nodes-by-id (:target %)))
-                                    (:requirements node)))]
+                                          (contains? languages (:target %)))
+                                    requirements))]
     (into []
           (comp (map (fn [[target-id requirements]]
-                       {:from (:id node)
+                       {:from id
                         :to target-id
                         :kind (edge-kind requirements)
                         :load-platforms (into (sorted-set)
@@ -118,36 +117,23 @@
                           (and (= from to) (empty? load-platforms)))))
           by-target)))
 
-(defn- graph-edges [nodes-by-id resolved-by-id]
-  (let [required-edges (into [] (mapcat #(requirement-edges % nodes-by-id)) (vals nodes-by-id))
-        required-pairs (into #{} (map (juxt :from :to)) required-edges)
-        implicit-edges (for [[source-id targets] resolved-by-id
-                             target-id (keys targets)
-                             :when (not (contains? required-pairs [source-id target-id]))]
-                         {:from source-id :to target-id :kind :implicit :load-platforms #{}})]
-    (->> (concat required-edges implicit-edges)
-         (map (fn [{:keys [from to] :as edge}]
-                (let [uses (get-in resolved-by-id [from to])]
+(defn- edges-from
+  "A page's own edges, by target."
+  [languages {:keys [id] :as node} referred-nodes]
+  (let [resolved (resolve-references languages node referred-nodes)
+        required-edges (requirement-edges languages node)
+        implicit-targets (reduce dissoc resolved (map :to required-edges))
+        loading (comp catalog/loading languages)]
+    (->> (for [target-id (keys implicit-targets)]
+           {:from id :to target-id :kind :implicit :load-platforms #{}})
+         (into required-edges)
+         (map (fn [{:keys [to] :as edge}]
+                (let [uses (get resolved to)]
                   (cond-> (assoc edge :reference-count (reduce + 0 (vals uses)))
-                    (seq uses) (assoc :uses uses)))))
-         (map (fn [{:keys [from to] :as edge}]
-                (cond-> edge
-                  (not= (catalog/loading (get-in nodes-by-id [from :language]))
-                        (catalog/loading (get-in nodes-by-id [to :language])))
-                  (assoc :cross-language? true))))
-         (sort (fn [edge other]
-                 (let [by-source (compare (:from edge) (:from other))]
-                   (if (zero? by-source) (compare (:to edge) (:to other)) by-source))))
+                    (seq uses) (assoc :uses uses)
+                    (not= (loading id) (loading to)) (assoc :cross-language? true)))))
+         (sort-by :to)
          vec)))
-
-(defn- inbound-by-definition [resolved-by-id]
-  (reduce (fn [tallies [_source-id targets]]
-            (reduce-kv (fn [tallies target-id counts]
-                         (update tallies target-id #(merge-with + % counts)))
-                       tallies
-                       targets))
-          {}
-          resolved-by-id))
 
 (defn- names-required
   "{:aliases {alias namespace} :refers {name qualified-name} :refer-all
@@ -161,8 +147,8 @@
   "{:imported-names {local {:page id :name definition}} :imported-pages
   [id] :outside-names #{local}}. A local without a :name stands for the
   page. An imported page gives all its names, as #include does."
-  [requirements nodes-by-id]
-  (let [{reached true outside false} (group-by #(and (not (:external? %)) (contains? nodes-by-id (:target %))) requirements)
+  [languages requirements]
+  (let [{reached true outside false} (group-by #(and (not (:external? %)) (contains? languages (:target %))) requirements)
         outside-names (into #{} (comp (mapcat :binds) (keep :local)) outside)]
     {:imported-names (into {}
                            (for [{:keys [target binds]} reached
@@ -172,43 +158,45 @@
      :imported-pages (into [] (comp (filter :brings-all?) (map :target) (distinct)) reached)
      :outside-names outside-names}))
 
-(defn- finish-node [{:keys [id] :as node} {:keys [incoming outgoing inbound nodes-by-id]}]
+(defn- finish-node [languages {:keys [id requirements local-references] :as node} incoming outgoing]
   (let [from-elsewhere (remove #(= id (:from %)) incoming)
-        own-inbound (get inbound id)
-        count-uses (fn [definition]
+        uses (apply merge-with + {} (keep :uses from-elsewhere))
+        count-uses (fn [{definition-name :name :as definition}]
                      (assoc definition
-                            :inbound-count (get own-inbound (:name definition) 0)
-                            :local-count (get (:local-references node) (:name definition) 0)))]
+                            :inbound-count (get uses definition-name 0)
+                            :local-count (get local-references definition-name 0)))]
     (-> node
-        (assoc :requires (vec (sort (distinct (map :to outgoing))))
-               :required-by (vec (sort (distinct (map :from from-elsewhere))))
+        (assoc :requires (mapv :to outgoing)
+               :required-by (mapv :from from-elsewhere)
                :external-requires (vec (into (sorted-set)
-                                             (comp (map :target) (remove #(contains? nodes-by-id %)))
-                                             (:requirements node)))
+                                             (comp (map :target) (remove #(contains? languages %)))
+                                             requirements))
                :inbound-references (restriction/inbound-references id incoming))
         (merge (if (= :clojure (:language node))
-                 (names-required (:requirements node))
-                 (names-imported (:requirements node) nodes-by-id)))
+                 (names-required requirements)
+                 (names-imported languages requirements)))
         (update :definitions #(mapv count-uses %))
         (dissoc :references :local-references :unresolved :requirements :resolved-references))))
 
 (defn build-graph
-  "{:nodes {id node} :edges [edge]} from every file's facts."
-  [file-facts]
-  (let [nodes-by-id (into {}
-                          (map (fn [[id facts-list]] [id (merge-files id facts-list)]))
-                          (group-by node-id file-facts))
-        names-by-id (update-vals nodes-by-id defined-names)
-        resolved-by-id (update-vals nodes-by-id #(resolve-references % nodes-by-id names-by-id))
-        edges (graph-edges nodes-by-id resolved-by-id)
+  "{:nodes {id node} :edges [edge]} from every file's facts, with the steps
+  that led there. `before` is the last graph, or nil."
+  [before file-facts]
+  (let [units (steps/each (:units before) [merge-files]
+                          (into {} (map (fn [[id facts-list]] [id [id facts-list]])) (group-by node-id file-facts)))
+        nodes-by-id (steps/results units)
+        languages (update-vals nodes-by-id :language)
+        leaving (steps/each (:leaving before) [edges-from languages]
+                            (update-vals nodes-by-id (fn [node] [node (referred-whole node nodes-by-id)])))
+        outgoing-by-id (steps/results leaving)
+        edges (into [] (mapcat outgoing-by-id) (sort (keys outgoing-by-id)))
         incoming-by-id (group-by :to edges)
-        outgoing-by-id (group-by :from edges)
-        inbound (inbound-by-definition resolved-by-id)]
-    {:nodes (into {}
-                  (map (fn [[id node]]
-                         [id (finish-node node {:incoming (get incoming-by-id id)
-                                                :outgoing (get outgoing-by-id id)
-                                                :inbound inbound
-                                                :nodes-by-id nodes-by-id})]))
-                  nodes-by-id)
-     :edges edges}))
+        finished (steps/each (:finished before) [finish-node languages]
+                             (into {}
+                                   (map (fn [[id node]] [id [node (get incoming-by-id id) (get outgoing-by-id id)]]))
+                                   nodes-by-id))]
+    {:nodes (steps/results finished)
+     :edges edges
+     :units units
+     :leaving leaving
+     :finished finished}))

@@ -93,16 +93,33 @@
                       frontier)]
           (recur next-frontier next-visited))))))
 
+(defn- tangled
+  "The edges left when pages that nothing requires are taken away, again and
+  again. A search for cycles needs no others."
+  [edges]
+  (let [by-source (group-by :from edges)]
+    (loop [incoming (frequencies (map :to edges))
+           unrequired (into [] (remove incoming) (keys by-source))]
+      (if-let [node (peek unrequired)]
+        (let [[incoming unrequired] (reduce (fn [[incoming unrequired] {:keys [to]}]
+                                              (let [still-requiring (dec (get incoming to))]
+                                                [(assoc incoming to still-requiring)
+                                                 (cond-> unrequired (zero? still-requiring) (conj to))]))
+                                            [incoming (pop unrequired)]
+                                            (get by-source node))]
+          (recur incoming unrequired))
+        (filterv #(pos? (get incoming (:from %) 0)) edges)))))
+
 (defn- cycles-within
   "[{:members :path}], sorted by first member."
-  [node-ids edges]
+  [edges]
   (let [successors (reduce (fn [by-id {:keys [from to]}]
                              (update by-id from (fnil conj (sorted-set)) to))
                            {}
                            edges)
         successors-of (fn [node] (vec (get successors node)))
         self-requiring (into #{} (comp (filter #(= (:from %) (:to %))) (map :from)) edges)]
-    (->> (strongly-connected-components (sort node-ids) successors-of)
+    (->> (strongly-connected-components (sort (keys successors)) successors-of)
          (filter (fn [component]
                    (or (> (count component) 1)
                        (contains? self-requiring (first component)))))
@@ -114,11 +131,10 @@
 (defn find-cycles
   "{:cycles [{:id :members :path :platforms}] :cycle-id-of {id cycle-id}}.
   :path is a shortest loop."
-  [node-ids edges]
+  [edges]
   (let [platforms (into (sorted-set) (mapcat :load-platforms) edges)
         found (for [platform platforms
-                    found-cycle (cycles-within node-ids
-                                               (filter #(contains? (:load-platforms %) platform) edges))]
+                    found-cycle (cycles-within (tangled (filter #(contains? (:load-platforms %) platform) edges)))]
                 (assoc found-cycle :platform platform))
         cycles (->> (group-by :members found)
                     (map (fn [[members same-cycles]]

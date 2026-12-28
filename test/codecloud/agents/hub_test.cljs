@@ -5,12 +5,14 @@
             [cljs.test :refer [async deftest is testing]]
             [clojure.string :as string]
             [codecloud.agents.hub :as hub]
+            [codecloud.agents.roster :as roster]
             [codecloud.agents.scripted-agent :as agent]
             [codecloud.agents.tools :as tools]
             [codecloud.fixtures :as fixtures]
             [codecloud.io.files :as files]
             [codecloud.io.mcp-client :as mcp-client]
-            [codecloud.io.mcp-stdio :as mcp-stdio]))
+            [codecloud.io.mcp-stdio :as mcp-stdio]
+            [codecloud.model.tour :as tour]))
 
 (def ^:private token "hub-test-token")
 
@@ -101,6 +103,7 @@
                    (agent/ask! @agent-holder "tools/list" {})))
           (.then (fn [answer]
                    (is (= ["cloud_overview" "page_details" "uses_of" "path_between" "cloud_view" "viewer_focus"
+                           "tour_guide" "tour_view" "tour_answer" "tour_cards" "tour_changes"
                            "announce_work" "point_out" "coworkers"
                            "query_wavelet_context" "get_summary_at_scale" "get_important_positions"
                            "diff_wavelet_context" "get_complexity_heatmap" "get_cursor_context"
@@ -364,7 +367,61 @@
                         (.finally (hub/stop! running) done)
                         (done))))))))
 
-(deftest the-assistant-reaches-the-hub-as-a-client
+(deftest an-agent-gives-a-tour-through-the-hub
+  (async done
+    (let [snapshot (fixtures/snapshot-of "test-resources/polyglot")
+          written (atom {})
+          refused? (atom false)
+          tour-path "tours/filters.tour.edn"
+          pause-milliseconds 20
+          cloud (fn []
+                  (.then ((polyglot-cloud snapshot nil))
+                         (fn [context]
+                           (assoc context
+                                  :tours (vec (keys @written))
+                                  :read-text #(js/Promise. (fn [fulfill _reject]
+                                                             (js/setTimeout (fn [] (fulfill (get @written %))) pause-milliseconds)))
+                                  :write-text! (fn [path text]
+                                                 (if @refused?
+                                                   (js/Promise.reject (js/Error. (str path " has unsaved changes.")))
+                                                   (js/Promise.resolve (swap! written assoc path text))))))))
+          hub-holder (atom nil)
+          agent-holder (atom nil)
+          summaries (atom [])
+          call! (fn [tool-name arguments] (agent/call-tool! @agent-holder tool-name arguments))
+          titles #(map :title (:cards (:tour (tour/read-tour (get @written tour-path)))))]
+      (-> (hub/start! (hub-options {:cloud cloud :on-presence #(swap! summaries conj %)}))
+          (.then (fn [started]
+                   (reset! hub-holder started)
+                   (agent/connect! (:port started) token {"name" "claude-code" "version" "2.1.0"})))
+          (.then (fn [connected]
+                   (reset! agent-holder connected)
+                   (call! "tour_cards" {"title" "Filters" "cards" [{"title" "A"}]})))
+          (.then (fn [result]
+                   (is (string/starts-with? (result-text result) "1 slide is in tours/filters.tour.edn") (result-text result))
+                   (is (= [{:tour (path/join fixture-root tour-path) :doing "writing the tour “Filters”"}]
+                          (map #(select-keys % [:tour :doing]) (:agents (peek @summaries))))
+                       "the person sees whose tour it is")
+                   (js/Promise.all (into-array (for [title ["B" "C" "D"]]
+                                                 (call! "tour_cards" {"tour" tour-path "cards" [{"title" title}]}))))))
+          (.then (fn [_]
+                   (is (= ["A" "B" "C" "D"] (titles)) "none of several calls at once is lost")
+                   (reset! refused? true)
+                   (call! "tour_answer" {"tour" tour-path "card" "A" "text" "Yes."})))
+          (.then (fn [result]
+                   (is (true? (get result "isError")))
+                   (is (string/includes? (result-text result) "has unsaved changes") (result-text result))
+                   (reset! refused? false)
+                   (call! "tour_answer" {"tour" tour-path "card" "A" "text" "Yes."})))
+          (.then (fn [result]
+                   (is (not (get result "isError")) "and a call that failed holds up no other")))
+          (.catch (fn [error] (is (nil? error) (str "the hub failed: " (.-message error)))))
+          (.finally (fn []
+                      (if-let [running @hub-holder]
+                        (.finally (hub/stop! running) done)
+                        (done))))))))
+
+(deftest a-model-reaches-the-hub-as-a-client
   (async done
     (let [snapshot (fixtures/snapshot-of "test-resources/polyglot")
           hub-holder (atom nil)
@@ -377,20 +434,20 @@
           (.then (fn [started]
                    (reset! hub-holder started)
                    (mcp-client/connect! {:url (hub/url started) :token token
-                                         :client-info {"name" "codecloud-assistant" "title" "Assistant (test-model)" "version" "test"}})))
+                                         :client-info {"name" roster/assistant-client "title" "test-model" "version" "test"}})))
           (.then (fn [client]
                    (reset! client-holder client)
-                   (is (some? (:session client)) "the hub opens a session for the assistant")
+                   (is (some? (:session client)) "the hub opens a session for the model")
                    (mcp-client/list-tools! client)))
           (.then (fn [listed]
-                   (is (= 16 (count listed)))
-                   (is (empty? @present) "the assistant, yet to call a tool, is still connecting")
+                   (is (= 21 (count listed)))
+                   (is (empty? @present) "the model, yet to call a tool, is still connecting")
                    (mcp-client/call-tool! @client-holder "page_details" {"page" "src/eeg/filters.py"})))
           (.then (fn [result]
-                   (is (= ["Assistant (test-model)"] (map :name @present)) "once it calls a tool, the assistant counts among the agents present")
+                   (is (= ["test-model"] (map :name @present)) "once it calls a tool, the model counts among the agents present")
                    (is (not (get result "isError")) (str result))
                    (is (string/starts-with? (get-in result ["content" 0 "text"]) "src/eeg/filters.py") (str result))
-                   (is (= ["AT" "studying src/eeg/filters.py"]
+                   (is (= ["TM" "studying src/eeg/filters.py"]
                           ((juxt :initials :doing) (first (:agents (peek @summaries))))))
                    (mcp-client/call-tool! @client-holder "point_out" {"file" "nowhere.py" "line" 1 "note" "x"})))
           (.then (fn [result]
@@ -398,7 +455,7 @@
                    (mcp-client/close! @client-holder)))
           (.then (fn [_]
                    (is (empty? @present) "closing the client ends its session")))
-          (.catch (fn [error] (is (nil? error) (str "the assistant's client failed: " (.-message error)))))
+          (.catch (fn [error] (is (nil? error) (str "the model's client failed: " (.-message error)))))
           (.finally (fn []
                       (if-let [running @hub-holder]
                         (.finally (hub/stop! running) done)
@@ -425,7 +482,7 @@
                    (reset! stream-holder (listen! connected heard))
                    (agent/ask! connected "tools/list" {})))
           (.then (fn [answer]
-                   (is (= 16 (count (names answer))))
+                   (is (= 21 (count (names answer))))
                    (reset! level :agents)
                    (hub/tools-changed! @hub-holder)
                    (heard-within heard "notifications/tools/list_changed")))
@@ -438,7 +495,7 @@
                    (reset! level :off)
                    (agent/ask! @agent-holder "tools/list" {})))
           (.then (fn [answer]
-                   (is (= 13 (count (names answer))))
+                   (is (= 18 (count (names answer))))
                    (is (not-any? #{"announce_work" "point_out" "coworkers"} (names answer)))
                    (agent/ask! @agent-holder "tools/call" {"name" "announce_work" "arguments" {"intent" "anything"}})))
           (.then (fn [answer]

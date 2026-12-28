@@ -1,18 +1,17 @@
 (ns codecloud.render.hud.preview
   "The definition preview beside the pointer: a window onto the
   definition's file that the wheel scrolls."
-  (:require [clojure.string :as string]
-            [codecloud.counting :as counting]
+  (:require [codecloud.counting :as counting]
             [codecloud.languages.catalog :as catalog]
             [codecloud.model.source :as source]
-            [codecloud.presentation.code-colors :as code-colors]
             [codecloud.presentation.editor-features :as editor-features]
+            [codecloud.presentation.file-texts :as file-texts]
             [codecloud.presentation.highlight :as highlight]
             [codecloud.presentation.page :as page]
             [codecloud.presentation.preview-state :as preview-state]
-            [codecloud.presentation.shown :as shown]
             [codecloud.render.camera :as camera]
             [codecloud.render.dom :as dom]
+            [codecloud.render.hud.code-text :as code-text]
             [codecloud.render.typing :as typing]))
 
 (def ^:private styled-font-pixels
@@ -35,25 +34,19 @@
   "The buffer's lines, else the file's text, or nil before it arrives."
   [state {:keys [namespace-id path]}]
   (or (get-in state [:buffers path :lines])
-      (some #(when (= path (:path %)) (:text %)) (shown/source-of state namespace-id))))
+      (some #(when (= path (:path %)) (:text %)) (file-texts/source-of state namespace-id))))
+
+(defn- node-of [state namespace-id]
+  (get-in (file-texts/text-snapshot state) [:namespaces namespace-id]))
 
 (defn- language-of [state {:keys [namespace-id path]}]
-  (page/file-language (get-in state [:snapshot :namespaces namespace-id]) path))
+  (page/file-language (node-of state namespace-id) path))
 
 (defn- host-tokens [state {:keys [namespace-id path]}]
   (let [content-key (some #(when (= path (:path %)) (:content-key %))
-                          (get-in state [:snapshot :namespaces namespace-id :files]))]
+                          (:files (node-of state namespace-id)))]
     {:syntax-tokens (editor-features/kept state :syntax-tokens path content-key)
      :semantic-tokens (editor-features/kept state :semantic-tokens path content-key)}))
-
-(defn- indentation [line]
-  (count (re-find #"^[ \t]*" line)))
-
-(defn- shared-indentation
-  "Blank lines don't count."
-  [lines first-index end-index]
-  (let [shared (reduce min ##Inf (map indentation (remove string/blank? (subvec lines first-index end-index))))]
-    (if (< shared ##Inf) shared 0)))
 
 (defn- lexed!
   "Moved left by the indentation the definition's lines share. Lexes again
@@ -66,47 +59,28 @@
       kept
       (let [lines (vec (if (string? source) (source/split-lines source) source))
             [first-index end-index] (preview-state/definition-span choice (count lines))
-            shared (shared-indentation lines first-index end-index)
+            shared (source/shared-indentation (subvec lines first-index end-index))
             lex-key [language-id shared token-counts]
             shifted (fn [marks]
                       (for [[line column & more] marks
-                            :let [cut (min shared (indentation (get lines line "")))]
+                            :let [cut (min shared (source/indentation (get lines line "")))]
                             :when (>= column cut)]
                         (into [line (- column cut)] more)))]
         (keep! shown :lexed
                (if (and same-source? (= lex-key (:lex-key kept)))
                   (assoc kept :key [language-id choice token-counts])
                   (let [token-lines (cond-> (highlight/tokenize-lines language-id (if (pos? shared)
-                                                                                     (mapv #(subs % (min shared (indentation %))) lines)
+                                                                                     (mapv #(subs % (min shared (source/indentation %))) lines)
                                                                                      lines))
                                       (seq syntax-tokens) (editor-features/with-syntax-kinds (shifted syntax-tokens))
                                       (seq semantic-tokens) (editor-features/with-semantic-kinds (shifted semantic-tokens)))]
                     {:source source :key [language-id choice token-counts] :lex-key lex-key :token-lines token-lines
                      :depths (highlight/line-bracket-depths token-lines)})))))))
 
-(defn- token-span
-  "[hiccup next-depth]."
-  [code-colors theme-name family depth [kind text :as token]]
-  (let [[token-depth next-depth] (highlight/bracket-step depth token)
-        {:keys [color italic? bold?]} (code-colors/style code-colors theme-name kind family)
-        shown-color (or (when (= :bracket kind) (code-colors/bracket-color code-colors theme-name token-depth)) color)]
-    [(if (= :space kind)
-       text
-       [:span {:style (cond-> {:color shown-color}
-                        italic? (assoc :font-style "italic")
-                        bold? (assoc :font-weight "700"))}
-        text])
-     next-depth]))
-
-(defn- code-line [code-colors theme-name family number tokens depth]
+(defn- code-line [code-colors family number tokens depth]
   [:div.preview-line
    [:span.preview-number (str number)]
-   (into [:span.preview-text]
-         (first (reduce (fn [[spans depth-now] token]
-                          (let [[span next-depth] (token-span code-colors theme-name family depth-now token)]
-                            [(conj spans span) next-depth]))
-                        [[] depth]
-                        tokens)))])
+   (into [:span.preview-text] (code-text/line-spans code-colors family tokens depth))])
 
 (defn- heading-name
   "With its namespace where names are qualified, as in Clojure."
@@ -150,12 +124,12 @@
 
 (defn- draw-rows!
   "Never narrows while scrolling."
-  [shown ^js root ^js rows-element {:keys [token-lines depths]} first-row end-row family code-colors theme-name]
+  [shown ^js root ^js rows-element {:keys [token-lines depths]} first-row end-row family code-colors]
   (let [{:keys [drawn]} @shown
-        draw-key [first-row end-row family code-colors theme-name]]
+        draw-key [first-row end-row family code-colors]]
     (when-not (and (= draw-key (:key drawn)) (identical? token-lines (:token-lines drawn)))
       (dom/replace-children! rows-element
-                             (map (fn [index] (code-line code-colors theme-name family (inc index)
+                             (map (fn [index] (code-line code-colors family (inc index)
                                                          (nth token-lines index) (nth depths index)))
                                   (range first-row end-row)))
       (let [width (.-offsetWidth root)
@@ -189,7 +163,7 @@
 
 (defn update-preview!
   "Shows nothing until the text arrives."
-  [{:keys [^js root shown]} {:keys [state theme-name code-colors]}]
+  [{:keys [^js root shown]} {:keys [state code-colors]}]
   (let [preview (preview-state/shown (:preview state))
         source (when preview (text-source state (:choice preview)))]
     (if-not (and preview source)
@@ -217,7 +191,7 @@
               end-row (min line-count (js/Math.ceil (+ top rows)))
               ^js rows-element (dom/find-in code-window ".preview-rows")]
           (set! (.. code-window -style -height) (str (* rows row) "px"))
-          (draw-rows! shown root rows-element file first-row end-row family code-colors theme-name)
+          (draw-rows! shown root rows-element file first-row end-row family code-colors)
           (set! (.. rows-element -style -transform) (str "translateY(" (- (* (- top first-row) row)) "px)"))
           (show-thumb! (dom/find-in code-window ".preview-thumb") preview view line-count)
           (place! root [(:x preview 0) (:y preview 0)]))))))

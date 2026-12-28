@@ -1,10 +1,9 @@
 (ns codecloud.vscode.settings
   "CodeCloud's settings, with their defaults and limits."
-  (:require [clojure.string :as string]
-            [codecloud.agents.tools :as tools]
+  (:require [codecloud.agents.tools :as tools]
             [codecloud.collections :as collections]
+            [codecloud.model.config :as config]
             [codecloud.presentation.environments :as environments]
-            [codecloud.presentation.page-commands :as page-commands]
             [codecloud.vscode.api.configuration :as configuration]))
 
 (def ^:private section "codecloud")
@@ -55,7 +54,9 @@
 
 (defn page-commands []
   (let [entries (configuration/data-setting section "pageCommands")]
-    (into [] (keep page-commands/from-setting) (when (sequential? entries) entries))))
+    (into []
+          (comp (filter map?) (keep #(config/command-entry (update-keys % keyword))))
+          (when (sequential? entries) entries))))
 
 (defn save-toolbar-colors!
   "Takes the setting away unless :plain."
@@ -74,6 +75,16 @@
 (defn save-definition-preview! [on?]
   (configuration/update-setting! section "definitionPreview" (boolean on?)))
 
+(defn- text-setting
+  "`otherwise` for one left blank."
+  [setting otherwise]
+  (or (collections/trimmed (configuration/setting section setting otherwise)) otherwise))
+
+(defn program-path
+  "Set for a program that makes models, or nil."
+  [setting]
+  (text-setting setting nil))
+
 (defn history-limit []
   (collections/clamp 0 400 (configuration/setting section "historyLimit" 60)))
 
@@ -83,10 +94,7 @@
 (defn agents-address
   "127.0.0.1 keeps the hub to this computer."
   []
-  (let [address (configuration/setting section "agents.address" "127.0.0.1")]
-    (if (and (string? address) (not (string/blank? address)))
-      (string/trim address)
-      "127.0.0.1")))
+  (text-setting "agents.address" "127.0.0.1"))
 
 (defn agents-reporting []
   (let [chosen (keyword (configuration/setting section "agents.reporting" "full"))]
@@ -110,8 +118,7 @@
   (if (= "1h" (configuration/setting section "assistant.cacheLifetime" "5m")) "1h" "5m"))
 
 (defn agents-claude-command []
-  (let [command (configuration/setting section "agents.claudeCommand" "claude")]
-    (if (and (string? command) (not (string/blank? command))) (string/trim command) "claude")))
+  (text-setting "agents.claudeCommand" "claude"))
 
 (defn shell-full-screen-commands
   "Programs that draw over the whole screen, which need a real terminal."

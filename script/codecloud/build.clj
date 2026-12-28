@@ -13,8 +13,12 @@
    :infer-externs false
    :pretty-print false})
 
-(def ^:private browser-defines
-  {'cljs.core/*global* "window"})
+(def ^:private view-options
+  {:target :bundle
+   :closure-defines {'cljs.core/*global* "window"}
+   ;; Makes each keyword once, not at every use. A frame takes up to a tenth
+   ;; less time for it, but the extension's analysis takes more.
+   :optimize-constants true})
 
 (def ^:private build-options
   {:extension {:main 'codecloud.vscode.extension
@@ -22,16 +26,12 @@
                :hashbang false
                :output-dir "out/extension"
                :output-to "out/extension/main.js"}
-   :webview {:main 'codecloud.render.vscode-main
-             :target :bundle
-             :closure-defines browser-defines
-             :output-dir "out/webview"
-             :output-to "out/webview/main.js"}
-   :harness {:main 'codecloud.render.harness-main
-             :target :bundle
-             :closure-defines browser-defines
-             :output-dir "out/harness"
-             :output-to "out/harness/main.js"}
+   :webview (merge view-options {:main 'codecloud.render.vscode-main
+                                 :output-dir "out/webview"
+                                 :output-to "out/webview/main.js"})
+   :harness (merge view-options {:main 'codecloud.harness.main
+                                 :output-dir "out/harness"
+                                 :output-to "out/harness/main.js"})
    ;; Nearly all pure code, which :advanced runs in about a fifth less time
    ;; and less memory. It renames what a library is called by unless the
    ;; call is hinted ^js.
@@ -249,6 +249,16 @@
   (bundle! :wavescope)
   (write-wavescope-notices!))
 
+(defn- warn-of-wide-text!
+  "One character past Latin-1, such as a curly quote, has an engine keep the
+  whole script at twice its size. Strings are escaped by themselves, and in
+  a regular expression it can be written as \\u2018."
+  []
+  (doseq [script ["dist/extension.js" "dist/webview.js"]
+          :let [wide (re-find #"[^\x00-\xff]" (slurp script))]
+          :when wide]
+    (log script "takes twice the memory for its" (pr-str wide))))
+
 (defn- build-and-bundle! [build-key]
   (compile-build! build-key)
   (bundle! build-key)
@@ -269,8 +279,8 @@
   (run-command! "node" "out/test/main.js"))
 
 (defn- watch-harness! []
-  (log "Watching src for changes; the harness rebuilds after each save")
-  (cljs-build/watch "src"
+  (log "Watching src and test/codecloud/harness for changes; the harness rebuilds after each save")
+  (cljs-build/watch (cljs-build/inputs "src" "test/codecloud/harness")
                     (merge shared-options
                            (:harness build-options)
                            {:watch-fn (fn [] (bundle! :harness) (log "Harness ready"))})))
@@ -280,7 +290,7 @@
   (let [requested (if (seq tasks) (map keyword tasks) [:release])
         exit-code (reduce (fn [exit-code task]
                             (case task
-                              :release (do (build-and-bundle! :extension) (build-and-bundle! :webview) (settle-outputs!) exit-code)
+                              :release (do (build-and-bundle! :extension) (build-and-bundle! :webview) (settle-outputs!) (warn-of-wide-text!) exit-code)
                               :extension (do (build-and-bundle! :extension) exit-code)
                               :webview (do (build-and-bundle! :webview) exit-code)
                               :harness (do (build-and-bundle! :harness) exit-code)

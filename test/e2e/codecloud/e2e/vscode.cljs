@@ -302,10 +302,13 @@
         :else (throw (js/Error. "the cloud never opened"))))))
 
 (defn focus-cloud!
-  "Clicks bare sky."
+  "Clicks bare sky, and waits until the cloud has taken the click, which it
+  holds back in case a second one follows."
   [frame]
-  (p/let [box (dom/box frame "canvas")]
-    (.click (.first (.locator frame "canvas")) #js {:position #js {:x 40 :y (- (:height box) 160)}})))
+  (p/let [settle-milliseconds 500
+          box (dom/box frame "canvas")]
+    (.click (.first (.locator frame "canvas")) #js {:position #js {:x 40 :y (- (:height box) 160)}})
+    (wait/pause settle-milliseconds)))
 
 (defn edit-in-cloud!
   "Resolves to the cloud's frame or nil. Needs codecloud.zoomOutThreshold at 100."

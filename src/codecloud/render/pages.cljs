@@ -7,6 +7,7 @@
             [codecloud.model.source :as source]
             [codecloud.presentation.code-colors :as code-colors]
             [codecloud.presentation.color :as color]
+            [codecloud.presentation.easing :as easing]
             [codecloud.presentation.editor-features :as editor-features]
             [codecloud.presentation.highlight :as highlight]
             [codecloud.presentation.line-marks :as line-marks]
@@ -154,6 +155,20 @@
 
 ;; Building pages
 
+(def ^:private unshifted
+  "Of a page that stands alone. See page-shift."
+  [0 0])
+
+(defrecord ^:private Page
+  ;; A record, since a frame reads and writes these for every page. What is
+  ;; read most comes first, as a lookup tries the fields in order. :place is
+  ;; where the page's row stands, which the camera doesn't move, and
+  ;; :position where its own center does.
+  [id visual on-screen? position place depth pixels-per-unit screen-x screen-y half-width-pixels half-height-pixels
+   opacity see-through? clip covered appearance leaving? offset local-shift layout-position was-committed?
+   text-share tiles title name minimap minimap-key drawn-rows text-ready? text-behind?
+   look colors mixed accent drawn body-shown? look-geometry group body overlay holding])
+
 (defonce ^:private unseen-material
   ;; For the meshes the pointer meets. page-bodies draws the pages.
   (three/MeshBasicMaterial.))
@@ -167,18 +182,20 @@
     (set! (.. overlay -position -z) 0.02)
     (.add group body)
     (.add group overlay)
-    {:id id
-     :group group
-     :body body
-     :overlay overlay
-     :look (page-bodies/create-look)
-     :visual visual
-     :colors (palette/page-rgb (:color-spec visual))
-     :appearance 0.0
-     :leaving? false
-     :offset [0 0 0]
-     :text-share 0.0
-     :tiles {}}))
+    (map->Page {:id id
+                :group group
+                :body body
+                :overlay overlay
+                :look (page-bodies/create-look)
+                :visual visual
+                :colors (palette/page-rgb (:color-spec visual))
+                :appearance 0.0
+                :opacity 0.0
+                :leaving? false
+                :offset [0 0 0]
+                :local-shift unshifted
+                :text-share 0.0
+                :tiles {}})))
 
 (defn- dispose-page! [page-object layer]
   (page-text/dispose-text! page-object)
@@ -187,17 +204,31 @@
   (when-let [^js parent (.-parent ^js (:group page-object))]
     (.remove parent (:group page-object))))
 
+(defn draw-again!
+  "For a graphics card that lost everything, the canvases that the text is
+  drawn on too."
+  [{:keys [pages minimaps]}]
+  (minimap/send-again! minimaps)
+  (reset! pages (update-vals @pages (comp page-text/dispose-name! page-text/dispose-text!))))
+
 (defn sync-pages!
   "Fades new pages in and missing ones out."
   [{:keys [root pages]} visuals]
   (let [updated (reduce-kv (fn [by-id id visual]
-                             (if-let [existing (get by-id id)]
-                               (assoc by-id id (cond-> (assoc existing :visual visual :leaving? false)
-                                                 (not= (:color-spec (:visual existing)) (:color-spec visual))
-                                                 (assoc :colors (palette/page-rgb (:color-spec visual)))))
-                               (let [created (create-page id visual)]
-                                 (.add ^js root (:group created))
-                                 (assoc by-id id created))))
+                             (let [existing (get by-id id)]
+                               (cond
+                                 (nil? existing)
+                                 (let [created (create-page id visual)]
+                                   (.add ^js root (:group created))
+                                   (assoc by-id id created))
+
+                                 (and (identical? visual (:visual existing)) (not (:leaving? existing)))
+                                 by-id
+
+                                 :else
+                                 (assoc by-id id (cond-> (assoc existing :visual visual :leaving? false)
+                                                   (not= (:color-spec (:visual existing)) (:color-spec visual))
+                                                   (assoc :colors (palette/page-rgb (:color-spec visual))))))))
                            @pages
                            visuals)]
     (reset! pages (reduce-kv (fn [by-id id page-object]
@@ -209,19 +240,10 @@
 
 ;; Measuring pages each frame
 
-(defn- approach
-  "Lands on `target` once too close to see, so a page at rest stops changing."
-  [current target rate elapsed]
-  (let [unseen-gap 1e-6
-        gap (- target current)]
-    (if (< (js/Math.abs gap) unseen-gap)
-      target
-      (+ current (* gap (- 1 (js/Math.exp (- (* rate elapsed)))))))))
-
 (defn- approach-vector [current target rate elapsed]
   (if (= current target)
     current
-    (mapv (fn [current-part target-part] (approach current-part target-part rate elapsed)) current target)))
+    (mapv (fn [current-part target-part] (easing/approach current-part target-part rate elapsed)) current target)))
 
 (defn- add-vectors [[first-x first-y first-z] [second-x second-y second-z]]
   [(+ first-x second-x) (+ first-y second-y) (+ first-z second-z)])
@@ -255,7 +277,7 @@
   [{:keys [geometry base-size]}]
   (if-let [[base-width base-height] base-size]
     [(* 0.5 (- (:width geometry) base-width)) (* -0.5 (- (:height geometry) base-height))]
-    [0 0]))
+    unshifted))
 
 (defn- page-shift
   "From the layout's anchor to the page's center, for a row of paired pages
@@ -269,7 +291,8 @@
    (+ (* local-x (.-z right)) (* local-y (.-z up)))])
 
 (defn- measure-page
-  "A frame's first pass: moves and fades the page, and finds where it is on screen."
+  "A frame's first pass: moves and fades the page, and finds where it is on
+  screen. The copy it returns is the frame's own, for apply-page! to finish."
   [{:keys [^js camera ^js forward ^js right ^js up positions offset-of carried-id elapsed motion viewport
            field-of-view display-mode pinned grid-area pages-placed]}
    page-object]
@@ -277,12 +300,12 @@
         fade-rate 3.5
         offset-rate 4.5
         nearest-depth 0.05
-        appearance (approach (:appearance page-object) (if leaving? 0 1) fade-rate elapsed)
+        appearance (easing/approach (:appearance page-object) (if leaving? 0 1) fade-rate elapsed)
         layout-position (glide (:layout-position page-object) (get positions id) elapsed motion)
         anchor (or layout-position [0 0 0])
         wanted-offset (offset-of id anchor)
         local-shift (page-shift visual)
-        previous-shift (:local-shift page-object [0 0])
+        previous-shift (:local-shift page-object)
         holds-corner? (or (:edited? visual) (:committed? visual) (:was-committed? page-object))
         settling-offset (if (and (not= local-shift previous-shift) (not holds-corner?))
                           (add-vectors (:offset page-object)
@@ -292,12 +315,12 @@
                  wanted-offset
                  (approach-vector settling-offset wanted-offset offset-rate elapsed))
         pinned-place (get pinned id)
-        [x y z] (or (:center pinned-place)
-                    (add-vectors (add-vectors anchor offset) (local-to-world local-shift right up)))
-        placed-before (:position page-object)
-        position (if (and placed-before (= x (nth placed-before 0)) (= y (nth placed-before 1)) (= z (nth placed-before 2)))
-                   placed-before
-                   [x y z])
+        placed-before (:place page-object)
+        place-now (or (:center pinned-place) (add-vectors anchor offset))
+        place (if (= place-now placed-before) placed-before place-now)
+        [x y z :as position] (if (or pinned-place (identical? unshifted local-shift))
+                               place
+                               (add-vectors place (local-to-world local-shift right up)))
         ^js group (:group page-object)
         _ (.set (.-position group) x y z)
         _ (.copy (.-quaternion group) (.-quaternion camera))
@@ -313,45 +336,48 @@
         {page-width :width page-height :height} (shape page-object display-mode)
         half-width-pixels (* 0.5 page-width pixels-per-unit)
         half-height-pixels (* 0.5 page-height pixels-per-unit)]
-    (when-not (and (identical? position placed-before) (= appearance (:appearance page-object)))
+    (when-not (and (identical? place placed-before)
+                   (= local-shift previous-shift)
+                   (= appearance (:appearance page-object)))
       (vreset! pages-placed true))
-    (-> (transient page-object)
-        (assoc! :appearance appearance)
-        (assoc! :offset offset)
-        (assoc! :local-shift local-shift)
-        (assoc! :was-committed? (:committed? visual))
-        (assoc! :layout-position layout-position)
-        (assoc! :position position)
-        (assoc! :depth depth)
-        (assoc! :pixels-per-unit pixels-per-unit)
-        (assoc! :screen-x screen-x)
-        (assoc! :screen-y screen-y)
-        (assoc! :half-width-pixels half-width-pixels)
-        (assoc! :half-height-pixels half-height-pixels)
-        (assoc! :clip (:clip pinned-place))
-        (assoc! :covered (when-not pinned-place grid-area))
-        (assoc! :on-screen? (and (> depth nearest-depth)
-                                 (< (- screen-x half-width-pixels) width)
-                                 (> (+ screen-x half-width-pixels) 0)
-                                 (< (- screen-y half-height-pixels) height)
-                                 (> (+ screen-y half-height-pixels) 0)))
-        persistent!)))
+    (let [^Page measured (clone page-object)]
+      (set! (.-appearance measured) appearance)
+      (set! (.-offset measured) offset)
+      (set! (.-local-shift measured) local-shift)
+      (set! (.-was-committed? measured) (:committed? visual))
+      (set! (.-layout-position measured) layout-position)
+      (set! (.-position measured) position)
+      (set! (.-place measured) place)
+      (set! (.-depth measured) depth)
+      (set! (.-pixels-per-unit measured) pixels-per-unit)
+      (set! (.-screen-x measured) screen-x)
+      (set! (.-screen-y measured) screen-y)
+      (set! (.-half-width-pixels measured) half-width-pixels)
+      (set! (.-half-height-pixels measured) half-height-pixels)
+      (set! (.-clip measured) (:clip pinned-place))
+      (set! (.-covered measured) (when-not pinned-place grid-area))
+      (set! (.-on-screen? measured) (and (> depth nearest-depth)
+                                         (< (- screen-x half-width-pixels) width)
+                                         (> (+ screen-x half-width-pixels) 0)
+                                         (< (- screen-y half-height-pixels) height)
+                                         (> (+ screen-y half-height-pixels) 0)))
+      measured)))
 
 ;; Drawing pages each frame
 
 (defn- with-text
   ":text-behind? when the frame had no time for it."
-  [page-object source wants-text? {:keys [device-pixel-ratio elapsed] :as frame}]
+  [page-object source wants-text? {:keys [elapsed] :as frame}]
   (let [text-rate 6
         faded 0.01
         in-time? (page-text/time-left? frame)
         drawn (if (and wants-text? source in-time?)
-                (let [level (page-text/tile-level (:pixels-per-unit page-object) device-pixel-ratio)]
+                (let [level (page-text/tile-level (:pixels-per-unit page-object) frame)]
                   (-> page-object
                       (page-text/sync-tiles (get-in page-object [:drawn-rows :rows]) level frame)
                       (page-text/sync-title level frame)))
                 page-object)
-        text-share (approach (:text-share drawn) (if (and wants-text? (:text-ready? drawn)) 1 0) text-rate elapsed)]
+        text-share (easing/approach (:text-share drawn) (if (and wants-text? (:text-ready? drawn)) 1 0) text-rate elapsed)]
     (if (and (not wants-text?) (< text-share faded) (or (seq (:tiles drawn)) (:title drawn)))
       (page-text/dispose-text! drawn)
       (assoc drawn :text-share text-share :text-behind? (not in-time?)))))
@@ -366,7 +392,7 @@
 (defn- write-look!
   "What can change each frame."
   [{:keys [id visual minimap text-share look] [x y z] :position} {:keys [width height]}
-   {:keys [panel accent opacity pill]} {:keys [motion hovered-id] clock :time}]
+   {:keys [panel accent opacity pill]} {:keys [motion hovered-id still?] clock :time}]
   (let [pulse-rate 2.4
         no-minimap -1
         parse-error? (:parse-error? visual)
@@ -380,24 +406,28 @@
     ;; The frame is at least a pixel and a half wide from any distance, and
     ;; three for a parse error, so a broken file shows from afar.
     (page-bodies/write! look page-bodies/border
-                        (if pill (* 0.5 (:height pill)) 1.2)
-                        (cond pill 0.12 parse-error? 0.45 :else 0.32)
+                        (cond pill (* 0.5 (:height pill)) still? 0.4 :else 1.2)
+                        (cond pill 0.12 parse-error? 0.45 still? 0.14 :else 0.32)
                         (if parse-error? 3.0 1.5)
                         (if pill 1 0))))
 
 (defn- visibly-different?
-  "By a tenth of a pixel, or a visible fade or color. Each is [position
-  opacity text-share accent width height]."
+  "By a tenth of a pixel, or a visible fade or color, the camera's own
+  turning aside. Each is [place local-shift opacity text-share accent width
+  height]."
   [before drawn pixels-per-unit]
   (or (nil? before)
       (let [least-pixels 0.1
             least-shade 0.002
-            [position opacity text-share accent width height] drawn
-            [before-position before-opacity before-text-share before-accent before-width before-height] before
+            [place local-shift opacity text-share accent width height] drawn
+            [before-place before-shift before-opacity before-text-share before-accent before-width before-height] before
             gap (fn [this that] (js/Math.abs (- this that)))
             largest-gap (fn [these those]
-                          (reduce-kv (fn [largest index this] (max largest (gap this (nth those index)))) 0 these))]
-        (or (> (* pixels-per-unit (max (largest-gap position before-position)
+                          (if (identical? these those)
+                            0
+                            (reduce-kv (fn [largest index this] (max largest (gap this (nth those index)))) 0 these)))]
+        (or (> (* pixels-per-unit (max (largest-gap place before-place)
+                                       (largest-gap local-shift before-shift)
                                        (gap width before-width)
                                        (gap height before-height)))
                least-pixels)
@@ -484,7 +514,7 @@
   [page-object {:keys [ink display-mode pages-changed] :as frame} layer]
   (let [{:keys [opacity see-through?]} (solidity page-object frame)
         colored (with-mixed-colors page-object ink)
-        {:keys [visual mixed text-share on-screen? pixels-per-unit position look-geometry look] :as shown}
+        {:keys [visual mixed text-share on-screen? pixels-per-unit place local-shift look-geometry look] :as shown}
         (if (settled? page-object frame)
           colored
           (built-page colored opacity frame layer))
@@ -494,7 +524,7 @@
         pill (when (and large-name (= :names display-mode)) (pill-size geometry (:aspect large-name)))
         {:keys [width height] :as size} (or pill geometry)
         accent (:accent mixed)
-        drawn [position opacity text-share accent width height]]
+        drawn [place local-shift opacity text-share accent width height]]
     ;; Moving or fading keeps frames coming.
     (when (visibly-different? (:drawn page-object) drawn pixels-per-unit)
       (vreset! pages-changed true))
@@ -507,9 +537,14 @@
       (write-look! shown size {:panel (:panel mixed) :accent accent :opacity opacity :pill pill} frame)
       (when (or large-name (:title shown) (seq (:tiles shown)))
         (page-text/set-text-opacity! shown opacity pill)))
-    (assoc shown :opacity opacity :accent accent :see-through? see-through? :drawn drawn
-           :body-shown? (and on-screen? (> opacity least-visible))
-           :look-geometry (if on-screen? geometry look-geometry))))
+    (let [^Page finished shown]
+      (set! (.-opacity finished) opacity)
+      (set! (.-accent finished) accent)
+      (set! (.-see-through? finished) see-through?)
+      (set! (.-drawn finished) drawn)
+      (set! (.-body-shown? finished) (and on-screen? (> opacity least-visible)))
+      (set! (.-look-geometry finished) (if on-screen? geometry look-geometry))
+      finished)))
 
 (def ^:private minimap-rgb
   (let [last-asked (atom nil)]
@@ -582,7 +617,8 @@
 
 (defn update-pages!
   "Returns the ids that want source text, largest first. :build-budget is
-  in milliseconds."
+  in milliseconds. With :still?, as on the board, text is drawn at exactly
+  its size on screen, and edges are finer."
   [{:keys [pages shared minimaps progress] :as layer} frame]
   (let [wanted-sources (volatile! [])
         pages-changed (volatile! false)
@@ -683,8 +719,21 @@
 (defn page-of [{:keys [pages]} id]
   (get @pages id))
 
+(defn page-with-lines
+  "The page with id, placing the lines a change would leave when it is
+  `proposed?`, as on a tour's slide."
+  [layer id proposed?]
+  (when-let [page-object (page-of layer id)]
+    (cond-> page-object proposed? (update :visual :proposed))))
+
 (defn all-pages [{:keys [pages]}]
   (vals @pages))
+
+(defn pages-with
+  "Those that show the file."
+  [layer path]
+  (filter (fn [{:keys [visual leaving?]}] (and (not leaving?) (some #(= path (:path %)) (:files visual))))
+          (all-pages layer)))
 
 (defn body-meshes
   "[[mesh page]], for pages solid enough to point at."
@@ -700,13 +749,18 @@
   (let [{:keys [width height]} (shape page-object display-mode)]
     [(* width (- (.-x texture-point) 0.5)) (* height (- (.-y texture-point) 0.5))]))
 
+(defn local-at-pixels
+  "Page-local, of a point on screen."
+  [{:keys [screen-x screen-y pixels-per-unit]} {:keys [x y]}]
+  [(/ (- x screen-x) pixels-per-unit) (/ (- screen-y y) pixels-per-unit)])
+
 (defn line-at-point
   "{:panel-line :origin}, or nil, as on a page showing its committed text."
   [page-object local]
   (let [{:keys [geometry files committed?]} (:visual page-object)]
     (when-let [panel-line (when-not committed? (page/line-at geometry local))]
       (when-let [origin (page/panel-line-origin files panel-line)]
-        {:panel-line panel-line :origin (dissoc origin :heading?)}))))
+        {:panel-line panel-line :origin (dissoc origin :heading? :other-version?)}))))
 
 (defn line-beside
   "The line now by a point on a page side by side, nil on any other."

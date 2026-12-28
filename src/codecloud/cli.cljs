@@ -126,6 +126,7 @@
                              :editor-languages languages
                              :views (:views configuration)
                              :color-layers (config/color-layer-specs configuration)
+                             :models (:models configuration)
                              :snapshot working-snapshot
                              :sources sources
                              :commits commits

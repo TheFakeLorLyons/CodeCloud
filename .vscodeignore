@@ -13,7 +13,10 @@ media/icon.svg
 **/*.map
 *.vsix
 docs/**
+tours/**
+!tours/README.md
 grammars/**
+**/__pycache__/**
 codecloud.cld
 .gitignore
 dist/cli.js

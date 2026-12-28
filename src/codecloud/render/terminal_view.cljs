@@ -142,6 +142,13 @@
   [{:keys [^js terminal]}]
   (.clear terminal))
 
+(defn paste!
+  "Into the prompt of the program running, for the person to send."
+  [{:keys [^js terminal] :as view} text]
+  (open! view)
+  (.paste terminal text)
+  (.focus terminal))
+
 (defn set-font! [{:keys [^js terminal shown] :as view} {:keys [family size] :as font} zoom]
   (dom/on-change! shown :font [font zoom]
                   (fn []

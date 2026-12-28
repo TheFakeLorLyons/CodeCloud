@@ -41,11 +41,8 @@
     (words/name-heading name-parts)]
    [:span.inspector-tools
     [:button.icon-button.minimize-button {:on-click #(dispatch [:toggle :inspector-minimized?])} icons/chevron-up]
-    [:button.icon-button.hide-inspector-button {:aria-label "Hide the inspector" :title "Hide the inspector (I)"
-                                                :on-click #(dispatch [:toggle :inspector-hidden?])}
-     icons/eye-off]
-    [:button.icon-button {:aria-label "Set it back" :title "Set it back (Esc)" :on-click #(dispatch [:click-empty])}
-     icons/close]]])
+    (icons/button "Hide the inspector (I)" icons/eye-off #(dispatch [:toggle :inspector-hidden?]) {:class "hide-inspector-button"})
+    (icons/button "Set it back (Esc)" icons/close #(dispatch [:click-empty]))]])
 
 (defn- complection-reasons
   "Measurements past their thresholds, and flags."

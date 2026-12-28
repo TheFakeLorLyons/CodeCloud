@@ -16,6 +16,17 @@
              (transient [])
              items))))
 
+(defn same-values?
+  "By identity, for what takes long to compare, such as every file's text."
+  [values others]
+  (and (= (count values) (count others))
+       (every? true? (map identical? values others))))
+
+(defn trimmed
+  "nil for what holds no text."
+  [value]
+  (not-empty (string/trim (str value))))
+
 (defn clamp [low high value]
   (max low (min high value)))
 

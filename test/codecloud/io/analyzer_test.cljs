@@ -8,6 +8,7 @@
             [clojure.string :as string]
             [codecloud.fixtures :as fixtures]
             [codecloud.io.analyzer :as analyzer]
+            [codecloud.languages.catalog :as catalog]
             [codecloud.model.config :as config]))
 
 (defn- write! [folder relative text]
@@ -75,6 +76,29 @@
           (.catch (fn [error] (is (nil? error) (str "the reading failed: " (.-message error)))))
           (.finally (fn []
                       (fixtures/remove-folder! folder)
+                      (done)))))))
+
+(deftest a-refresh-brings-in-the-files-of-a-language-learned-since
+  (async done
+    (let [folder (.mkdtempSync fs (path/join (.tmpdir os) "codecloud-analyzer-"))
+          reader (analyzer/create-analyzer {:root-directory folder})
+          pages! (fn []
+                   (.then (analyzer/analyze-working-tree reader (config/combine) {:open-text (constantly nil)})
+                          (fn [{:keys [snapshot]}] (set (keys (:namespaces snapshot))))))]
+      (git! folder "init" "-q")
+      (write! folder "src/app/core.clj" "(ns app.core)\n(defn start [] 1)\n")
+      (write! folder "src/app/garden.sprig" "plant fern\n")
+      (-> (pages!)
+          (.then (fn [pages]
+                   (is (= #{"app.core"} pages))
+                   (catalog/learn-editor-languages! [{:id "sprig" :label "Sprig" :extensions ["sprig"]}])
+                   (analyzer/forget-work! reader)
+                   (pages!)))
+          (.then (fn [pages] (is (= 2 (count pages)) (str "the pages are " pages))))
+          (.catch (fn [error] (is (nil? error) (str "the reading failed: " (.-message error)))))
+          (.finally (fn []
+                      (catalog/learn-editor-languages! [])
+                      (.rmSync fs folder #js {:recursive true :force true})
                       (done)))))))
 
 (deftest ignored-folders-and-files-are-listed-and-read-when-chosen
@@ -159,6 +183,8 @@
           core-text "(ns app.core)\n(defn start []\n  :started)\n"
           util-text "(ns app.util)\n(defn helper [] 1)\n"
           kept-text "(ns app.kept)\n(def kept 1)\n"
+          compared-files #(:comparisons @(:known reader))
+          compared-before (atom nil)
           earlier (atom nil)]
       (write! folder "src/app/core.clj" core-text)
       (write! folder "src/app/util.clj" util-text)
@@ -182,7 +208,15 @@
                    (is (= core-text (get-in snapshot [:namespaces "app.core" :files 0 :base-text])))
                    (is (= "" (get-in snapshot [:namespaces "app.fresh" :files 0 :base-text])))
                    (is (nil? (get-in snapshot [:namespaces "app.kept" :files 0 :base-text])))
-                   (reset! earlier snapshot)
+                   (reset! compared-before (compared-files))
+                   (write! folder "src/app/core.clj" "(ns app.core)\n(defn start [now]\n  :running)\n")
+                   (read! no-unsaved)))
+          (.then (fn [{:keys [snapshot]}]
+                   (is (= {"app.core" 2 "app.fresh" 3} (changed-lines-by-page snapshot)) "the next save counts anew")
+                   (is (= #{"src/app/fresh.clj" "src/app/kept.clj"}
+                          (into #{} (keep (fn [[file-path comparison]] (when (identical? comparison (get @compared-before file-path)) file-path)))
+                                (compared-files)))
+                       "and only the file saved is compared again")
                    (read! {"src/app/util.clj" (str util-text "(def extra 2)\n")})))
           (.then (fn [{:keys [snapshot]}]
                    (is (= 1 (get (changed-lines-by-page snapshot) "app.util"))
@@ -199,7 +233,12 @@
                    (git! repository "mv" "service/src/app/util.clj" "service/src/app/tools.clj")
                    (read! no-unsaved)))
           (.then (fn [{:keys [snapshot]}]
-                   (is (= {} (changed-lines-by-page snapshot)) "a file only moved has no changed lines")))
+                   (is (= {} (changed-lines-by-page snapshot)) "a file only moved has no changed lines")
+                   (is (nil? (:gone-files snapshot)) "nor is it gone")
+                   (.rmSync fs (path/join folder "src/app/kept.clj"))
+                   (read! no-unsaved)))
+          (.then (fn [{:keys [snapshot]}]
+                   (is (= ["src/app/kept.clj"] (:gone-files snapshot)))))
           (.catch (fn [error] (is (nil? error) (str "the reading failed: " (.-message error)))))
           (.finally (fn []
                       (fixtures/remove-folder! repository)

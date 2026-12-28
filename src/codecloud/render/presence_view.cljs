@@ -2,6 +2,7 @@
   "Where agents work: badges at their lines, fading bands over lines read,
   glowing changes, and pins."
   (:require [clojure.string :as string]
+            [codecloud.collections :as collections]
             [codecloud.presentation.color :as color]
             [codecloud.presentation.page :as page]
             [codecloud.presentation.presence-state :as presence-state]
@@ -156,7 +157,7 @@
                                      :data-agent agent-id
                                      :on-click (fn [^js event]
                                                  (.stopPropagation event)
-                                                 (dispatch [:open-coworkers]))}
+                                                 (dispatch [:open-pane :coworkers]))}
                 [:span.agent-doing]
                 [:span.agent-initials]]))
 
@@ -176,7 +177,7 @@
        "."))
 
 (defn- eased [progress]
-  (let [clipped (min 1 (max 0 progress))]
+  (let [clipped (collections/clamp 0 1 progress)]
     (- 1 (* (- 1 clipped) (- 1 clipped) (- 1 clipped)))))
 
 (defn- badge-point

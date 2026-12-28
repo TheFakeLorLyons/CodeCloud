@@ -8,8 +8,8 @@
 | `goldens` | The analyzer's summaries of the fixture projects, held against `goldens/` |
 | `language-adapters` | The examples in [../example](../example/README.md), run through their own toolchains and in Chromium, and read by the analyzer, held against `goldens/noclip` and `goldens/language-adapters` |
 | `many-files` | The analyzer on a generated folder of 20,000 files, outside git and as a repository, and the harness drawing the 6,000 source files it reads |
-| `harness-*` | Fifteen drivers of the browser harness, `dev/index.html`, where the cloud runs beside a stand-in host |
-| `vscode-*` | Nine drivers of VSCodium, the MIT-licensed build of VS Code, with CodeCloud installed, `vscode-many-files` opening the generated folder |
+| `harness-*` | Twenty-two drivers of the browser harness, `dev/index.html`, where the cloud runs beside a stand-in host |
+| `vscode-*` | Sixteen drivers of VSCodium, the MIT-licensed build of VS Code, with CodeCloud installed, `vscode-many-files` opening the generated folder and `vscode-models` building the lighthouse too where Blender is installed |
 
 | Path | Holds |
 | --- | --- |
@@ -17,6 +17,7 @@
 | `codecloud/e2e/` | The runner, the job table in `jobs.cljs`, preparation, and helpers for checks, the harness, and VS Code |
 | `drivers/` | One driver per area, each a script of checks |
 | `fixtures/demo` | The small Clojure project the VS Code drivers open |
+| `fixtures/models` | A small maker of models and a scene for it, and a script for Blender whose lines are easy to lose count of |
 | `fixtures/agent` | A stand-in for Claude Code's command line, so no driver runs the real `claude` |
 | `fixtures/provider` | An extension standing in for language and Markdown preview extensions, with Kotlin's features and Nimbus, a language of its own with a grammar, which `vscode-features` loads beside CodeCloud |
 | `goldens/` | The analyzer's expected summaries of the fixtures and digests of the examples, and the runs every example prints alike |
@@ -49,7 +50,7 @@ The generated folder holds Clojure namespaces in one flat folder, Clojure, JavaS
 | `--no-build`, `--keep` | Reuses the builds in `dev/` and `dist/`, and keeps each job's folder |
 | `--update-goldens` | Writes the analyzer's present summaries and digests as the goldens |
 
-The longest jobs start first, by the times the last run on that machine took. A job that fails runs again alone at the end, and a pass on that try is reported as FLAKY. A driver still running after ten minutes is stopped. Drawing in software, every Chromium spreads its frames over all the cores, so a machine with a GPU runs the suite faster with `--gpu`. Before the jobs start, `--gpu` asks Chromium which renderer it draws with, names the GPU it found, and on Linux tries the other graphics backends before falling back to software. VSCodium and Playwright's Chromium download on the first run into caches the later runs reuse. On Linux, every VS Code draws on an Xvfb display of its own, so several run at once; on Windows and macOS their windows open on the desktop one at a time, since windows on one desktop share the keyboard's focus.
+The longest jobs start first, by the times the last run on that machine took. A job that fails runs again alone at the end, and a pass on that try is reported as FLAKY. A driver still running after ten minutes is stopped. Drawing in software, every Chromium spreads its frames over all the cores, so a machine with a GPU runs the suite faster with `--gpu`. Before the jobs start, `--gpu` asks Chromium which renderer it draws with, names the GPU it found, and on Linux tries the other graphics backends before falling back to software. Software drawing hides the faults of graphics cards and their drivers, such as the wrong page colors fixed in 0.4.8-4. The two faults known so far are watched for in software: in every `harness-*` job, `drawing_watch.js` looks at what the page sends to the card, and the job fails on a depth texture without a stencil or a shared buffer with room for one instance. The `harness-graphics-card` job finds the GPU by itself, draws the same views with it and in software, and compares them. For a look at everything else, run the `harness-*` jobs with `--gpu`. VSCodium and Playwright's Chromium download on the first run into caches the later runs reuse. On Linux, every VS Code draws on an Xvfb display of its own, so several run at once; on Windows and macOS their windows open on the desktop one at a time, since windows on one desktop share the keyboard's focus.
 
 ## A first run on Windows
 
@@ -84,8 +85,8 @@ A driver is a script under `drivers/` around `check/run!`, plus a row in `codecl
  (fn []
    (p/let [chromium (browser/launch!)
            page (harness/open! chromium {:data "orchard"})
-           _ (harness/dispatch! page [:toggle-views-panel])
-           opened (harness/state-becomes! page [:views-open?] true?)]
+           _ (harness/dispatch! page [:toggle-pane :views])
+           opened (harness/state-becomes! page [:open-panes :views] some?)]
      (check! "the Views pane opens" (true? opened)))))
 ```
 
@@ -97,4 +98,4 @@ A VS Code driver works the same way through `codecloud.e2e.vscode`, with `launch
 
 ## Not covered
 
-The assistant's real providers, Calva's REPL tab, page commands run by the host, and git history inside VS Code have unit or harness coverage only. So do hovers, definitions, and references from VS Code's language features, since a VS Code driver cannot point at a name on a page; `vscode-features` covers symbols, which travel the same way. A driver cannot see the colors a grammar draws on a page either, so `vscode-features` reads CodeCloud's log for the grammar coloring the Nimbus page, and `harness-asking` checks the tokens the view takes.
+The real providers of a model for tours, Calva's REPL tab, page commands run by the host, and git history inside VS Code have unit or harness coverage only. So do hovers, definitions, and references from VS Code's language features, since a VS Code driver cannot point at a name on a page; `vscode-features` covers symbols, which travel the same way. A driver cannot see the colors a grammar draws on a page either, so `vscode-features` reads CodeCloud's log for the grammar coloring the Nimbus page, and `harness-asking` checks the tokens the view takes.

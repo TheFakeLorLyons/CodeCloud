@@ -18,7 +18,7 @@
 (defn- outline-mesh
   "A pixel wide at any size."
   []
-  (let [^js outline (three/LineLoop. outline-geometry (three/LineBasicMaterial. #js {:transparent true :depthTest false
+  (let [^js outline (three/LineLoop. outline-geometry (three/LineBasicMaterial. #js {:transparent true
                                                                                       :depthWrite false :opacity 0}))]
     ;; Over the fills and the selection, which draw at 2.
     (set! (.-renderOrder outline) 3)
@@ -66,9 +66,10 @@
         (let [most-boxes 400
               path (:path buffer)
               shows-line? (memoize (fn [line]
-                                     (let [[_ local-y] (editing-view/local-line-point visual path line 0)
-                                           screen (- screen-y (* pixels-per-unit local-y))]
-                                       (< (- pixels-per-unit) screen (+ (:height viewport) pixels-per-unit)))))
+                                     (when-let [[_ local-y] (editing-view/local-line-point visual path line 0)]
+                                       (< (- pixels-per-unit)
+                                          (- screen-y (* pixels-per-unit local-y))
+                                          (+ (:height viewport) pixels-per-unit)))))
               ;; A box for each row the match is on.
               pieces (->> (map-indexed vector matches)
                           (filter (fn [[_index {[line] :from}]] (shows-line? line)))

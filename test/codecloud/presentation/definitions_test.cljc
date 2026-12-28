@@ -1,7 +1,7 @@
 (ns codecloud.presentation.definitions-test
   (:require [clojure.test :refer [deftest is testing]]
+            [codecloud.fixtures :as fixtures]
             [codecloud.languages :as languages]
-            [codecloud.model.snapshot :as snapshot]
             [codecloud.presentation.definitions :as definitions]))
 
 (def ^:private snapshot
@@ -85,7 +85,7 @@
 (defn- snapshot-of
   "`texts` is {path text}."
   [texts]
-  (snapshot/build-snapshot (mapv (fn [[path text]] (languages/analyze-file path text {})) texts)
+  (fixtures/build-snapshot (mapv (fn [[path text]] (languages/analyze-file path text {})) texts)
                            {:id :working-tree :label "Working tree" :time 1}))
 
 (defn- found-from
@@ -170,7 +170,7 @@
 
 (deftest marked-names-resolve-through-sheets-and-pages
   (let [read-as (fn [path & lines] (languages/analyze-file path (apply str (interpose "\n" lines)) {}))
-        built (snapshot/build-snapshot
+        built (fixtures/build-snapshot
                [(read-as "index.html" "<link rel=\"stylesheet\" href=\"main.css\">" "<script src=\"start.js\"></script>"
                          "<p class=\"map\" id=\"level\"></p>" "<script>start(); found().map();</script>")
                 (read-as "main.css" "@import \"base.css\";" "#level { color: var(--ink); }")

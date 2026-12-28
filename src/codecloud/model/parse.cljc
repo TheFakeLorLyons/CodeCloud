@@ -13,14 +13,20 @@
   #{:function :macro :multimethod :protocol-method :definition})
 
 (def ^:private features-by-extension
-  "A file shared between platforms is read once for each, so every #?
-  branch is seen."
+  "A file shared between platforms is seen as each sees it, so that every #?
+  branch is."
   {"clj" [#{:clj}]
    "cljs" [#{:cljs}]
    "cljc" [#{:clj} #{:cljs}]
    "cljd" [#{:cljd}]
    "cljr" [#{:cljr}]
    "bb" [#{:bb :clj}]})
+
+(defn- read-apart
+  "Those of `feature-sets` to read the text with. Without a #? they all read
+  the same, so one stands for all."
+  [feature-sets text]
+  (if (string/includes? text "#?") feature-sets (take 1 feature-sets)))
 
 (defn- parse-options [features located?]
   (edamame/normalize-opts
@@ -254,11 +260,7 @@
 (defn- facts-for-pass [text text-lines features {:keys [compiled-flags] :as measuring}]
   (let [{:keys [forms error]} (read-forms text features)
         declaration (some ns-form/namespace-declaration forms)
-        platform (platform-of features)
-        requirements (into []
-                           (map #(assoc % :platform platform))
-                           (concat (:requirements declaration)
-                                   (mapcat ns-form/require-call-requirements forms)))
+        requirements (into (vec (:requirements declaration)) (mapcat ns-form/require-call-requirements) forms)
         definitions (into [] (mapcat definitions-of-form) forms)
         context (file-context declaration requirements definitions)
         tallies (reference-tallies forms context)]
@@ -313,9 +315,11 @@
          extension (source/file-extension path)
          feature-sets (get features-by-extension extension [#{:clj}])
          measuring {:compiled-flags (complection/compile-flags flags)
-                    :thresholds (complection/thresholds-with complection)}]
-     (merge-passes path extension text-lines
-                   (mapv #(facts-for-pass normalized-text text-lines % measuring) feature-sets)))))
+                    :thresholds (complection/thresholds-with complection)}
+         readings (mapv #(facts-for-pass normalized-text text-lines % measuring) (read-apart feature-sets normalized-text))
+         on-platform (fn [features reading]
+                       (update reading :requirements (partial mapv #(assoc % :platform (platform-of features)))))]
+     (merge-passes path extension text-lines (mapv on-platform feature-sets (cycle readings))))))
 
 ;; Uses of one var
 
@@ -371,7 +375,7 @@
 
                               :else [])))
                   forms)))]
-    (->> (mapcat places-in-pass feature-sets)
+    (->> (mapcat places-in-pass (read-apart feature-sets normalized-text))
          (collections/distinct-by (juxt :line :column))
          (sort-by (juxt :line :column))
          vec)))

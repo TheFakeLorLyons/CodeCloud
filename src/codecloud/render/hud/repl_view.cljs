@@ -136,6 +136,9 @@
 
 ;; The panel
 
+(defn- tool [class-name title icon on-click]
+  (icons/button title icon on-click {:class ["repl-tool" class-name]}))
+
 (def panel
   {:id :repl
    :mount (fn [dispatch]
@@ -148,25 +151,14 @@
                            icons/plus]
                           [:span.repl-spacer]
                           [:button.text-button.repl-connect {:on-click #(dispatch [:repl-connect])} "Connect"]
-                          [:button.icon-button.repl-tool.repl-load
-                           {:title "Load/Evaluate current file and its requires/dependencies"
-                            :aria-label "Load/Evaluate current file and its requires/dependencies"
-                            :on-click #(dispatch [:repl-load-following])}
-                           icons/load-requires]
-                          [:button.icon-button.repl-tool.repl-disconnect
-                           {:title "Disconnect" :aria-label "Disconnect" :on-click #(dispatch [:repl-disconnect])}
-                           icons/disconnect]
-                          [:button.icon-button.repl-tool.repl-interrupt
-                           {:title "Interrupt (Ctrl+C)" :aria-label "Interrupt" :on-click #(dispatch [:repl-interrupt])}
-                           icons/interrupt]
-                          [:button.icon-button.repl-tool {:title "Clear" :aria-label "Clear the log"
-                                                          :on-click #(dispatch [:repl-clear])}
-                           icons/clear-log]
+                          (tool "repl-load" "Load/Evaluate current file and its requires/dependencies" icons/load-requires
+                                #(dispatch [:repl-load-following]))
+                          (tool "repl-disconnect" "Disconnect" icons/disconnect #(dispatch [:repl-disconnect]))
+                          (tool "repl-interrupt" "Interrupt (Ctrl+C)" icons/interrupt #(dispatch [:repl-interrupt]))
+                          (tool nil "Clear the log" icons/clear-log #(dispatch [:repl-clear]))
                           [:button.icon-button.repl-tool.repl-pin {:title "Pin to the grid" :aria-label "Pin this tab to the grid"}
                            icons/grid]
-                          [:button.icon-button.repl-tool {:title "Close (R)" :aria-label "Close the pane"
-                                                          :on-click #(dispatch [:toggle-repl])}
-                           icons/close]]
+                          (tool nil "Close the pane (R)" icons/close #(dispatch [:toggle-repl]))]
                          [:div.repl-menu {:role "menu"}]
                          [:div.repl-body]
                          [:div.repl-elsewhere

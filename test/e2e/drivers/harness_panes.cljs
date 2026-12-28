@@ -15,7 +15,7 @@
 
 (defn- views-tree [page]
   (p/let [_ (dom/click! page ".views-button")
-          opened (harness/state-becomes! page [:views-open?] true?)
+          opened (harness/state-becomes! page [:open-panes :views] some?)
           folders (wait/until #(p/let [found (dom/count-of page ".hud-views .tree-folder")] (when (pos? found) found)) 5000)
           _ (dom/click! page ".hud-views .tree-disclosure[data-disclosure='src']")
           _ (wait/until #(dom/present? page ".hud-views .tree-disclosure[data-disclosure='src/orchard']") 5000)
@@ -32,7 +32,7 @@
           saved (wait/until #(p/let [types (harness/sent page)] (some #{:view/save-view} types)) 5000)
           _ (dom/click-text! page ".hud-views .view-option" "Everything")
           all-back (harness/state-becomes! page [:visible-ids] #(= (count %) (count before)))]
-    (check! "the Views button opens the Views pane" (true? opened))
+    (check! "the Views button opens the Views pane" (some? opened))
     (check! "the pane lists the cloud's folders" (some? folders) folders)
     (check! "a folder opens to list its pages" (some? pages-shown) pages-shown)
     (check! "unchecking a folder hides its pages from the cloud" (= (dec (count before)) (count fewer)) [(count before) (count fewer)])
@@ -224,7 +224,7 @@
                 selector))
 
 (defn- searching-over-a-pane [page]
-  (p/let [views-open (harness/state-at page [:views-open?])
+  (p/let [views-open (harness/state-at page [:open-panes :views])
           _ (press! page "/")
           _ (harness/state-becomes! page [:search :open?] true?)
           _ (.type (.-keyboard page) "orchard")
@@ -232,9 +232,9 @@
           reached (p/all (mapv (fn [part] (wait/until #(uncovered? page part) 3000)) parts))
           _ (.press (.-keyboard page) "Escape")
           _ (harness/state-becomes! page [:search :open?] false?)
-          still-open (harness/state-at page [:views-open?])]
+          still-open (harness/state-at page [:open-panes :views])]
     (check! "the search opens above an open pane" (and views-open (every? true? reached)) (zipmap parts reached))
-    (check! "Escape closes it and leaves the pane open" (true? still-open))))
+    (check! "Escape closes it and leaves the pane open" (some? still-open))))
 
 (defn- closing-sections [page]
   (p/let [heading ".hud-views [data-section='appearance-open?']"
@@ -255,23 +255,32 @@
     (check! "stays closed when the pane is built again" still-closed)
     (check! "and opens from it" open-again)))
 
+(defn- toggling-by-key [page letter pane]
+  (p/let [open? #(p/let [found (harness/state-at page [:open-panes pane])] (some? found))
+          before (open?)
+          _ (press! page letter)
+          turned (wait/until #(p/let [now (open?)] (not= before now)) 5000)
+          _ (press! page letter)
+          back (wait/until #(p/let [now (open?)] (= before now)) 5000)]
+    (check! (str (string/upper-case letter) " opens and closes the pane of its own") (and turned back) [pane before turned back])))
+
 (defn- hiding-bars [page]
-  (p/let [_ (press! page "t")
+  (p/let [_ (press! page "h")
           hiding (harness/state-becomes! page [:auto-hide-bars?] true?)
           marked (wait/until #(dom/has-class? page ".hud" "is-auto-hiding") 3000)
           ;; The toolbar comes back at the top edge.
           _ (.move (.-mouse page) 640 4)
           _ (.hover (.locator page ".sky-button"))
           menu-reached (wait/until #(uncovered? page ".sky-menu .sky-choice") 3000)
-          _ (press! page "t")
+          _ (press! page "h")
           shown (harness/state-becomes! page [:auto-hide-bars?] false?)]
-    (check! "T auto-hides the toolbars" (and (true? hiding) marked))
+    (check! "H auto-hides the toolbars" (and (true? hiding) marked))
     (check! "the environments still open above an open pane" menu-reached)
-    (check! "T again keeps them" (false? shown))))
+    (check! "H again keeps them" (false? shown))))
 
 (defn- arranging [page]
   (p/let [_ (press! page "a")
-          opened (harness/state-becomes! page [:arrange-open?] true?)
+          opened (harness/state-becomes! page [:open-panes :arrange] some?)
           _ (dom/click-text! page ".hud-arrange .option" "Most used")
           arranged (harness/state-becomes! page [:arrangement] #(= :references %))
           spread-before (harness/state-at page [:spread])
@@ -285,7 +294,7 @@
           _ (dom/click! page ".hud-arrange .reset-arrangement-button")
           reset (harness/state-becomes! page [:arrangement] #(= :folders %))
           spread-reset (harness/state-at page [:spread])]
-    (check! "A opens the Arrange pane" (true? opened))
+    (check! "A opens the Arrange pane" (some? opened))
     (check! "an arrangement places the pages by its measure" (= :references arranged) arranged)
     (check! "] spreads the pages" (> wider spread-before) [spread-before wider])
     (check! "a color layer's switch changes the layers" (not= layers-before layers-after))
@@ -301,7 +310,7 @@
   (p/let [page (harness/open! chromium {:data "orchard" :sky "night" :changes "demo"})
           _ (harness/still! page)
           _ (press! page "a")
-          _ (harness/state-becomes! page [:arrange-open?] true?)
+          _ (harness/state-becomes! page [:open-panes :arrange] some?)
           _ (dom/click-text! page ".hud-arrange .option" "Most changes")
           arranged (harness/state-becomes! page [:arrangement] #(= :changes %))
           visible-ids (harness/state-at page [:visible-ids])
@@ -374,6 +383,10 @@
            (flipping page)
            (searching-over-a-pane page)
            (closing-sections page)
+           (toggling-by-key page "v" :views)
+           (toggling-by-key page "a" :arrange)
+           (toggling-by-key page "c" :coworkers)
+           (toggling-by-key page "t" :tours)
            (hiding-bars page)
            (arranging page)
            (dock page)

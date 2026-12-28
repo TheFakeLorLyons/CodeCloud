@@ -2,6 +2,7 @@
   "The REPL pane: tabs of nREPL, Calva, and shell sessions. Functions take
   the whole view state and return {:state :effects}."
   (:require [clojure.string :as string]
+            [codecloud.model.source :as source]
             [codecloud.presentation.editing-state :as editing-state]
             [codecloud.presentation.forms-state :as forms-state]
             [codecloud.presentation.handling :refer [changed quietly send-effect unchanged with-notice]]
@@ -151,14 +152,16 @@
      (connect-tab (cond-> (open-pane state) via (assoc-in (conj (session-path tab) :via) via)) tab))))
 
 (defn new-shell-tab
-  "`terminal-id` joins an open terminal. `start-agent?` starts Claude Code in it."
-  ([state terminal-id] (new-shell-tab state terminal-id false))
-  ([state terminal-id start-agent?]
+  "`terminal-id` joins an open terminal. `agent` starts Claude Code in it,
+  with its :prompt when it has one."
+  ([state terminal-id] (new-shell-tab state terminal-id nil))
+  ([state terminal-id {:keys [prompt] :as agent}]
    (let [[state tab] (opened-tab state :shell)]
      (changed (open-pane state)
               (send-effect :view/shell-open (cond-> {:tab tab}
                                               terminal-id (assoc :terminal terminal-id)
-                                              start-agent? (assoc :start-agent? true)))))))
+                                              agent (assoc :start-agent? true)
+                                              prompt (assoc :prompt prompt)))))))
 
 (defn- toggle-repl [state]
   (let [{:keys [open? active]} (:repl state)
@@ -375,7 +378,7 @@
 
 (defn ns-form-note [namespace-name path]
   (str "The REPL had not loaded " namespace-name ", so its ns form in "
-       (peek (string/split (str path) #"/")) " goes first."))
+       (source/file-name (str path)) " goes first."))
 
 (defn follow-page
   "The REPL that evaluates moves to the page's namespace."
@@ -512,10 +515,11 @@
 (defn- evaluate
   "`scope` also takes :file and :file-with-requires."
   [state scope]
-  (let [{:keys [path namespace-id]} (:editing state)
-        buffer (get-in state [:buffers path])
+  (let [{:keys [path namespace-id proposed?]} (:editing state)
+        buffer (when-not proposed? (get-in state [:buffers path]))
         {:keys [notice code start end namespace-name]} (when buffer (evaluation buffer scope))]
     (cond
+      proposed? (unchanged (with-notice state "This code isn't in the file yet. Accept the change to evaluate it."))
       (nil? buffer) (unchanged state)
       notice (unchanged (with-notice state notice))
       :else
@@ -623,7 +627,7 @@
   "Says which file to load, or which namespaces define the name."
   [state request-ns err]
   (when-let [[_ symbol-text] (re-find #"(?:Unable to resolve symbol|Could not resolve symbol|Use of undeclared Var):? ([^\s,]+)" err)]
-    (let [symbol-name (subs symbol-text (inc (or (string/last-index-of symbol-text "/") -1)))
+    (let [symbol-name (name (symbol symbol-text))
           most-named 3
           nodes (get-in state [:working-snapshot :namespaces])
           defines? (fn [node] (some #(= symbol-name (:name %)) (:definitions node)))

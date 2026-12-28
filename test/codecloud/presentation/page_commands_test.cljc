@@ -8,7 +8,7 @@
   {:title "Clay: show this file"
    :command "calva.runCustomREPLCommand"
    :args {"snippet" "(scicloj.clay.v2.api/make! {:source-path \"$file\"})"}
-   :window "http://localhost:1971"})
+   :window "1971"})
 
 (def ^:private snapshot
   {:id :working-tree
@@ -18,20 +18,6 @@
 
 (defn- sent [effects message-type]
   (keep (fn [[effect-kind message]] (when (and (= :send effect-kind) (= message-type (:type message))) message)) effects))
-
-(deftest commands-come-from-the-setting
-  (is (= clay (page-commands/from-setting {"title" " Clay: show this file "
-                                           "command" "calva.runCustomREPLCommand"
-                                           "args" {"snippet" "(scicloj.clay.v2.api/make! {:source-path \"$file\"})"}
-                                           "window" 1971}))
-      "a port alone names this computer's")
-  (is (= {:title "Notebook server" :shell "jupyter lab --port 8888" :window "http://localhost:8888/lab"}
-         (page-commands/from-setting {"title" "Notebook server" "shell" "jupyter lab --port 8888" "window" "8888/lab"})))
-  (is (= {:title "Both" :command "calva.loadFile"} (page-commands/from-setting {"title" "Both" "command" "calva.loadFile" "shell" "ls"}))
-      "a command wins over a command line")
-  (is (nil? (page-commands/from-setting {"title" "Nothing to run"})))
-  (is (nil? (page-commands/from-setting {"command" "calva.loadFile"})) "a command needs a title")
-  (is (nil? (page-commands/from-setting "calva.loadFile"))))
 
 (deftest command-lines-take-the-file-and-line
   (is (= "clojure -M -m notes \"/work/src/notes/intro.clj\" src/notes/intro.clj 12"
@@ -43,14 +29,14 @@
                                               [[:host {:type :host/init :settings {:page-commands [clay]}}]
                                                [:host {:type :host/snapshot :snapshot snapshot}]]))]
     (testing "a command runs at the start of the page's file and shows its window"
-      (let [{:keys [state effects]} (ui-state/handle loaded [:run-page-command 0 "notes.intro"])]
+      (let [{:keys [state effects]} (ui-state/handle loaded [:run-page-command clay "notes.intro"])]
         (is (= [{:title "Clay: show this file" :command "calva.runCustomREPLCommand"
                  :args {"snippet" "(scicloj.clay.v2.api/make! {:source-path \"$file\"})"}
                  :path "src/notes/intro.clj" :line 1 :column 1}]
                (map #(dissoc % :type :protocol/version) (sent effects :view/run-page-command))))
         (is (= ["http://localhost:1971"] (map :source (:windows state))))
         (testing "and run again, loads the window it showed afresh"
-          (let [{again :state again-effects :effects} (ui-state/handle state [:run-page-command 0 "notes.intro"])]
+          (let [{again :state again-effects :effects} (ui-state/handle state [:run-page-command clay "notes.intro"])]
             (is (= 1 (count (:windows again))))
             (is (= 1 (count (sent again-effects :view/window-open))))))))
     (testing "while the page is being edited, a command runs at the caret"
@@ -76,9 +62,23 @@
         (is (= ["src/notes/intro.clj"]
                (map :path (sent (:effects (pressed (assoc loaded :focused-id "notes.intro"))) :view/pick-page-command))))
         (is (= ["Click a page first, then run a command for it."] (:notices (:state (pressed loaded)))))))
-    (testing "a page or command that is gone runs nothing"
-      (is (empty? (sent (:effects (ui-state/handle loaded [:run-page-command 4 "notes.intro"])) :view/run-page-command)))
+    (testing "a page that is gone runs nothing"
+      (is (empty? (:effects (ui-state/handle loaded [:run-page-command clay "notes.gone"]))))
       (is (empty? (:effects (ui-state/handle loaded [:pick-page-command "notes.gone"])))))))
+
+(deftest the-cloud-files-commands-come-before-the-viewers
+  (let [serve {:title "Serve this folder" :shell "python3 -m http.server 8000" :window "8000"}
+        loaded (:state (event-runs/handle-all ui-state/initial-state
+                                              [[:host {:type :host/init :settings {:page-commands [clay]}}]
+                                               [:host {:type :host/views :commands [serve]}]
+                                               [:host {:type :host/snapshot :snapshot snapshot}]]))
+        {:keys [state effects]} (ui-state/handle loaded [:run-page-command serve "notes.intro"])]
+    (is (= [serve clay] (page-commands/listed loaded)))
+    (is (= [clay] (page-commands/listed (:state (ui-state/handle loaded [:host {:type :host/views :commands []}]))))
+        "and go when the cloud file no longer names them")
+    (is (= [{:title "Serve this folder" :shell "python3 -m http.server 8000" :path "src/notes/intro.clj" :line 1 :column 1}]
+           (map #(dissoc % :type :protocol/version) (sent effects :view/run-page-command))))
+    (is (= ["http://localhost:8000"] (map :source (:windows state))))))
 
 (def ^:private featured
   [{:title "Calva: Load/Evaluate Current File and its Requires/Dependencies" :command "calva.loadFile" :places #{:clojure}}
@@ -96,11 +96,11 @@
       (is (= ["calva.jackIn"] (map :command (page-commands/featured-for loaded :sky))))
       (is (empty? (page-commands/featured-for loaded :python))))
     (testing "a page's command runs with its file at the start"
-      (let [{:keys [state effects]} (ui-state/handle loaded [:run-featured-command load-command "notes.intro"])]
+      (let [{:keys [state effects]} (ui-state/handle loaded [:run-page-command load-command "notes.intro"])]
         (is (= [{:title (:title load-command) :command "calva.loadFile" :path "src/notes/intro.clj" :line 1 :column 1}]
                (map #(dissoc % :type :protocol/version) (sent effects :view/run-page-command))))
         (is (nil? (:menu state)))))
     (testing "the sky's command runs for no file"
-      (let [{:keys [effects]} (ui-state/handle loaded [:run-featured-command jack-in-command nil])]
+      (let [{:keys [effects]} (ui-state/handle loaded [:run-command jack-in-command nil])]
         (is (= [{:title (:title jack-in-command) :command "calva.jackIn"}]
                (map #(dissoc % :type :protocol/version) (sent effects :view/run-command))))))))

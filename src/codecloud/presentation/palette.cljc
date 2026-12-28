@@ -2,7 +2,8 @@
   "Every color of the day and night skies, in Oklch. Bright red is for
   parse errors, deeper red for cycles, amber for import loops, and black
   for languages read only as text."
-  (:require [codecloud.languages.catalog :as catalog]
+  (:require [codecloud.collections :as collections]
+            [codecloud.languages.catalog :as catalog]
             [codecloud.presentation.color :as color]))
 
 (def ^:private themes
@@ -33,6 +34,8 @@
          :line-removed [0.62 0.22 25]
          :line-missing [0.56 0.012 260]
          :line-committed [0.74 0.012 260]
+         :line-lit [0.88 0.17 98]
+         :board [0.988 0.003 240]
          :accent [0.50 0.15 268]
          :selection [0.84 0.08 250]
          :bracket-match [0.80 0.09 195]
@@ -72,6 +75,8 @@
            :line-removed [0.66 0.21 24]
            :line-missing [0.60 0.015 265]
            :line-committed [0.13 0.01 265]
+           :line-lit [0.84 0.15 92]
+           :board [0.27 0.022 215]
            :accent [0.80 0.12 268]
            :selection [0.48 0.1 265]
            :bracket-match [0.47 0.08 195]
@@ -178,7 +183,7 @@
         (get blend-tones theme-name)
         middle-edge (/ (+ least-edge most-edge) 2)]
     (if-let [[lightness chroma hue] blended]
-      (let [edge-lightness (max least-edge (min most-edge lightness))]
+      (let [edge-lightness (collections/clamp least-edge most-edge lightness)]
         {:accent [edge-lightness chroma hue]
          :panel [(+ glass-lightness (* glass-lightness-swing (- edge-lightness middle-edge)))
                  (min most-glass-chroma (* glass-chroma-share chroma))
@@ -186,9 +191,11 @@
       {:accent gray-edge :panel gray-glass})))
 
 (defn page-oklch
-  "{:panel :accent}. An error or a cycle overrides the blend."
-  [theme-name {:keys [blend cyclic? cycle-warning? parse-error?]}]
+  "{:panel :accent}. An error or a cycle overrides the blend. With
+  :paper?, as on the board, only the edge is colored."
+  [theme-name {:keys [blend cyclic? cycle-warning? parse-error? paper?] :as color-spec}]
   (cond
+    paper? (assoc (page-oklch theme-name (dissoc color-spec :paper?)) :panel (color-of theme-name :panel))
     parse-error? {:panel (color-of theme-name :page-parse-error) :accent (color-of theme-name :parse-error)}
     cyclic? {:panel (color-of theme-name :page-cycle) :accent (color-of theme-name :cycle)}
     :else (cond-> (blended-oklch theme-name (get blend theme-name))

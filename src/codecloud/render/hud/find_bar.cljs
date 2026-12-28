@@ -4,6 +4,7 @@
   (:require [clojure.string :as string]
             [codecloud.counting :as counting]
             [codecloud.presentation.find-state :as find-state]
+            [codecloud.presentation.shown :as shown]
             [codecloud.render.dom :as dom]
             [codecloud.render.icons :as icons]
             [codecloud.render.typing :as typing]))
@@ -19,9 +20,8 @@
 (defn- bar-content [dispatch]
   (let [mac? (typing/mac?)]
     (list
-     [:button.icon-button.find-expand {:type "button" :aria-label "Show the replace field" :title "Toggle replace"
-                                       :aria-expanded "false" :on-click #(dispatch [:toggle-find-replace])}
-      icons/disclosure]
+     (icons/button "Toggle replace" icons/disclosure #(dispatch [:toggle-find-replace])
+                   {:class "find-expand" :aria-label "Show the replace field" :aria-expanded "false"})
      [:div.find-rows
       [:div.find-row
        [:div.find-field
@@ -31,26 +31,16 @@
         (option-button dispatch :word? [:span.find-word-face "ab"] "Match whole word" (if mac? "Ctrl+Alt+W" "Alt+W"))
         (option-button dispatch :regex? [:span.find-regex-face ".*"] "Use regular expression" (if mac? "Ctrl+Alt+R" "Alt+R"))]
        [:span.find-count {:aria-live "polite"} ""]
-       [:button.icon-button.find-previous {:type "button" :aria-label "Previous match" :title "Previous match (Shift+Enter)"
-                                           :on-click #(dispatch [:find-step :previous])}
-        icons/arrow-up]
-       [:button.icon-button.find-next {:type "button" :aria-label "Next match" :title "Next match (Enter)"
-                                       :on-click #(dispatch [:find-step :next])}
-        icons/arrow-down]
-       [:button.icon-button.find-close {:type "button" :aria-label "Close" :title "Close (Escape)"
-                                        :on-click #(dispatch [:close-find])}
-        icons/close]]
+       (icons/button "Previous match (Shift+Enter)" icons/arrow-up #(dispatch [:find-step :previous]) {:class "find-previous"})
+       (icons/button "Next match (Enter)" icons/arrow-down #(dispatch [:find-step :next]) {:class "find-next"})
+       (icons/button "Close (Escape)" icons/close #(dispatch [:close-find]) {:class "find-close"})]
       [:div.find-row.find-replace-row
        [:div.find-field
         [:input.find-replacement {:type "text" :placeholder "Replace" :aria-label "Replace" :spellcheck "false"
                                   :autocomplete "off" :on-input #(dispatch [:set-find-replacement (.. % -target -value)])}]]
-       [:button.icon-button.find-replace-one {:type "button" :aria-label "Replace" :title "Replace (Enter)"
-                                              :on-click #(dispatch [:replace-match])}
-        icons/replace-one]
-       [:button.icon-button.find-replace-all {:type "button" :aria-label "Replace all"
-                                              :title (str "Replace all (" (typing/shortcut "Ctrl+Alt+Enter") ")")
-                                              :on-click #(dispatch [:replace-all])}
-        icons/replace-all]]])))
+       (icons/button "Replace (Enter)" icons/replace-one #(dispatch [:replace-match]) {:class "find-replace-one"})
+       (icons/button (str "Replace all (" (typing/shortcut "Ctrl+Alt+Enter") ")") icons/replace-all #(dispatch [:replace-all])
+                     {:class "find-replace-all"})]])))
 
 (defn- key-action
   "An event, or nil for keys that type."
@@ -107,8 +97,8 @@
   (when (not= value (.-value input))
     (set! (.-value input) value)))
 
-(defn- update-bar! [{:keys [^js root shown]} {:keys [editing buffers] find-session :find}]
-  (let [buffer (get buffers (:path editing))
+(defn- update-bar! [{:keys [^js root shown]} {find-session :find :as state}]
+  (let [buffer (shown/edited-buffer state)
         open? (boolean (and (:open? find-session) buffer))]
     (dom/toggle-class! root "is-open" open?)
     (when open?

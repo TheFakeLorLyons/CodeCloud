@@ -78,10 +78,15 @@
 (defn source-path? [config path]
   ((config/source-path-predicate config) path))
 
+(defn build-snapshot
+  "From nothing, where the analyzer starts from its last build."
+  [all-facts options]
+  (:snapshot (snapshot/build nil all-facts options)))
+
 (defn snapshot-of
   "With the default configuration."
   [root]
-  (snapshot/build-snapshot
+  (build-snapshot
    (keep (fn [[path text]]
            (when (source-path? config/default-config path)
              (languages/analyze-file path text {:parse-tree (recorded-parse-tree (str root "/" path))})))

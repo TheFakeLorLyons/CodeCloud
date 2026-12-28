@@ -49,6 +49,15 @@
 (deftest jumps-to-where-they-began-stay-off-the-trail
   (is (= jump-trail/initial (jump-trail/jumped jump-trail/initial (assoc normalize :name nil) normalize))))
 
+(deftest a-step-to-the-place-beside-goes-along-the-trail
+  (let [slide (fn [number] {:tour "a.tour.edn" :slide number :card (str "Card " number) :asides []})
+        walked (-> jump-trail/initial (jump-trail/walked (slide 1) (slide 2)) (jump-trail/walked (slide 2) (slide 3)))
+        back (jump-trail/walked walked (slide 3) (slide 2))]
+    (is (= [2 2] [(count (:jumps walked)) (:at walked)]))
+    (is (= (jump-trail/stepped-back walked) back))
+    (is (= walked (jump-trail/walked back (slide 2) (slide 3))))
+    (is (= [(slide 2) (slide 4)] ((juxt :from :to) (peek (:jumps (jump-trail/walked back (slide 2) (slide 4)))))))))
+
 (deftest a-long-trail-lets-its-oldest-jumps-go
   (let [long-trail (reduce (fn [trail line] (jump-trail/jumped trail (assoc plant :line line) normalize))
                            jump-trail/initial

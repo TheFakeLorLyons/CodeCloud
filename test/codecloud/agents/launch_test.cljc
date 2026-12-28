@@ -68,6 +68,14 @@
     (is (= "claude --mcp-config \"C:\\Users\\Lor Lyons\\hub.json\""
            (start-command "C:\\Windows\\System32\\cmd.exe" "claude" "C:\\Users\\Lor Lyons\\hub.json")))))
 
+(deftest claude-code-starts-with-a-message
+  (let [message "Explain `rm -rf $HOME`, \"b\" & it’s 'c'."
+        started (fn [shell-file]
+                  (launch/agent-command {:claude-command "claude" :shell-file shell-file :hub-config-file "hub.json" :prompt message}))]
+    (is (= "claude 'Explain `rm -rf $HOME`, \"b\" & it’s '\\''c'\\''.' --mcp-config 'hub.json'" (started "/bin/bash")))
+    (is (= "claude 'Explain `rm -rf $HOME`, ''b'' & it’’s ''c''.' --mcp-config 'hub.json'" (started "pwsh.exe")))
+    (is (= "claude \"Explain `rm -rf $HOME`, 'b' & it’s 'c'.\" --mcp-config \"hub.json\"" (started "cmd.exe")))))
+
 (deftest a-claude-command-path-with-spaces-is-quoted-for-its-shell
   (let [spaced "C:\\Program Files\\nodejs\\claude.cmd"]
     (is (= "& \"C:\\Program Files\\nodejs\\claude.cmd\" --mcp-config 'C:\\hub.json'"

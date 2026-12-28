@@ -502,6 +502,7 @@
   "A puff fades before it covers the screen, so flying into a folder parts
   its cloud."
   "attribute vec3 puffCenter;
+   attribute vec2 puffShift;
    attribute vec2 corner;
    attribute float puffSize;
    attribute float puffSeed;
@@ -519,6 +520,7 @@
    varying vec3 shadeColor;
    void main() {
      vec4 viewCenter = viewMatrix * vec4(puffCenter, 1.0);
+     viewCenter.xy += puffShift;
      viewCenter.y += sin(time * 0.21 + puffSeed * 6.2831) * 0.025 * puffSize * motion;
      float depth = max(-viewCenter.z, 0.001);
      float screenShare = puffSize * projectionMatrix[1][1] / depth;
@@ -632,7 +634,7 @@
    uniform float columnGap;
    uniform highp sampler2D minimap;
    uniform vec3 syntaxColors[10];
-   uniform vec3 markColors[5];
+   uniform vec3 markColors[6];
    uniform vec3 markStrengths;
    varying vec2 pageUv;
    flat varying float opacity;
@@ -703,7 +705,8 @@
 
      vec3 color = panelColor;
      float fromTop = halfSize.y - local.y;
-     float header = (1.0 - pill) * (1.0 - smoothstep(padding + headerHeight - 0.2, padding + headerHeight + 0.2, fromTop));
+     float headerBlur = min(0.2, pixelWidth);
+     float header = (1.0 - pill) * (1.0 - smoothstep(-headerBlur, headerBlur, fromTop - padding - headerHeight));
      color = mix(color, accentColor, 0.34 * header);
 
      if (minimapRow > -0.5 && pill < 0.5 && minimapOpacity > 0.001) {
@@ -752,6 +755,7 @@
 (def edge-vertex
   "attribute vec3 edgeStart;
    attribute vec3 edgeEnd;
+   attribute vec4 endShifts;
    attribute vec2 endRadii;
    attribute float bend;
    attribute float progress;
@@ -771,22 +775,24 @@
    varying float dashCount;
 
    vec3 curvePoint(float fraction) {
-     vec3 span = edgeEnd - edgeStart;
+     vec3 start = edgeStart + cameraRight * endShifts.x + cameraUp * endShifts.y;
+     vec3 end = edgeEnd + cameraRight * endShifts.z + cameraUp * endShifts.w;
+     vec3 span = end - start;
      float spanLength = length(span);
      if (spanLength < 0.001) {
        float angle = fraction * 6.2831853;
        float loopSize = endRadii.x * 0.9;
-       return edgeStart + cameraUp * endRadii.x * 0.8
+       return start + cameraUp * endRadii.x * 0.8
               + (cameraRight * sin(angle) + cameraUp * (1.0 - cos(angle))) * loopSize;
      }
      float startTrim = min(0.45, endRadii.x / spanLength);
      float endTrim = max(0.55, 1.0 - endRadii.y / spanLength);
      float trimmed = mix(startTrim, endTrim, fraction);
      vec3 sideways = normalize(cross(span, vec3(0.0, 1.0, 0.0)) + vec3(0.0001, 0.0, 0.0));
-     vec3 control = mix(edgeStart, edgeEnd, 0.5) + sideways * bend * spanLength
+     vec3 control = mix(start, end, 0.5) + sideways * bend * spanLength
                     + vec3(0.0, 0.06 * spanLength, 0.0);
      float remaining = 1.0 - trimmed;
-     return remaining * remaining * edgeStart + 2.0 * remaining * trimmed * control + trimmed * trimmed * edgeEnd;
+     return remaining * remaining * start + 2.0 * remaining * trimmed * control + trimmed * trimmed * end;
    }
 
    void main() {
@@ -832,3 +838,60 @@
      float alpha = color.a * softEdge * dash * (0.55 + 0.45 * pulse * (0.4 + flowStrength));
      gl_FragColor = vec4(color.rgb + pulse * 0.18 * (0.4 + flowStrength), alpha);
    }")
+
+;; What three.js's own materials get on top, for models among the pages
+
+(def model-vertex-declarations
+  "varying vec2 groundPlace;\n")
+
+(def model-vertex-end
+  "#ifdef GROUND
+     groundPlace = (modelMatrix * vec4(transformed, 1.0)).xz;
+   #endif\n")
+
+(def model-fragment-declarations
+  "// Depths between which something near the eye comes into sight.
+   uniform vec2 clearing;
+   // The page in hand on screen, its middle and half its size in pixels.
+   uniform vec4 heldArea;
+   // How far away it is, and how much whatever is before it steps aside.
+   uniform vec2 heldDepth;
+   uniform vec3 litColor;
+   uniform float lit;
+   // The ground's middle, and how far it reaches.
+   uniform vec3 groundRim;
+   varying vec2 groundPlace;
+   float solidity() {
+     float eyeDepth = 1.0 / gl_FragCoord.w;
+     float solid = 1.0;
+   #ifndef GROUND
+     solid = smoothstep(clearing.x, clearing.y, eyeDepth);
+   #endif
+     if (eyeDepth < heldDepth.x) {
+       float softEdge = 24.0;
+       vec2 beyond = (abs(gl_FragCoord.xy - heldArea.xy) - heldArea.zw) / softEdge;
+       solid *= 1.0 - heldDepth.y * (1.0 - smoothstep(0.0, 1.0, max(beyond.x, beyond.y)));
+     }
+     return solid;
+   }\n")
+
+(def model-fragment-start
+  "float solid = solidity();
+   #ifndef GLASS
+     float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+     if (solid <= grain) discard;
+   #endif\n")
+
+(def model-fragment-alpha
+  "#ifdef GLASS
+     gl_FragColor.a *= solid;
+   #endif
+   #ifdef GROUND
+     gl_FragColor.a *= 1.0 - smoothstep(0.5, 1.0, length(groundPlace - groundRim.xy) / groundRim.z);
+     if (gl_FragColor.a < 0.02) discard;
+   #endif\n")
+
+(def model-fragment-end
+  "// Shades of one color, so what glows shows it too.
+   float brightness = dot(gl_FragColor.rgb, vec3(0.3, 0.59, 0.11));
+   gl_FragColor.rgb = mix(gl_FragColor.rgb, litColor * (0.45 + 0.75 * brightness), 0.8 * lit);\n")

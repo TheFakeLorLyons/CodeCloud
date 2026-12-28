@@ -95,7 +95,7 @@
     (check! "the sky cycles to another environment" (not= before after) [before after])))
 
 (defn- wrapping
-  "The README's third line runs past a page's rows."
+  "The README's third line runs past a page's rows. Resolves to its page."
   [chromium]
   (p/let [readme "README.md"
           page (harness/open! chromium {:data "polyglot" :sky "night" :arrive "README.md:3"})
@@ -118,7 +118,59 @@
       (check! "the lines below it move down by the rows it takes"
               (> (- (second after-long) (second long-start)) (* 3.5 row-pixels))
               {:row-pixels row-pixels :start long-start :after after-long}))
-    (check! "the polyglot page threw no errors" (empty? (harness/errors page)) (harness/errors page))))
+    page))
+
+(defn- calls-at-rest
+  "Draw calls of a frame, once nothing has changed for a while. The last
+  steps of a fade can be too small to count as a change."
+  [page]
+  (let [rest-milliseconds 500
+        calls-if-resting #(p/let [[draw-calls _triangles _objects changed?] (harness/drawing page)]
+                            (when-not changed? draw-calls))]
+    (p/do (harness/drawn! page)
+          (wait/until #(p/let [earlier-calls (calls-if-resting)
+                               _ (wait/pause rest-milliseconds)
+                               later-calls (calls-if-resting)]
+                         (when (= earlier-calls later-calls) later-calls))
+                      20000))))
+
+(defn- outliving-a-crash
+  "With a page near enough to read. Software drawing only acts a crash out:
+  a real one also empties the canvases that the text is drawn on."
+  [page]
+  (p/let [calls-before (calls-at-rest page)
+          _ (dom/evaluate page "() => document.querySelector('#codecloud > canvas').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()")
+          told (wait/until #(p/let [notices (dom/text page ".hud-notices")]
+                              (when (string/includes? (str notices) "The graphics crashed") notices))
+                           5000 50)
+          hidden (dom/has-class? page "#codecloud" "is-drawing-lost")
+          lost (harness/state-becomes! page [:drawing-lost?] false?)
+          calls-after (calls-at-rest page)
+          notices (dom/text page ".hud-notices")]
+    (check! "a crash of the graphics is told, and its white canvas hidden" (and told hidden) {:told told :hidden hidden})
+    (check! "the cloud asks for its drawing back" (false? lost) lost)
+    (check! "the pages are drawn again, with their text"
+            (and calls-before (= calls-before calls-after))
+            [calls-before calls-after])
+    (check! "the notice goes" (string/blank? notices) notices)))
+
+(defn- waiting-to-draw
+  "As in a cloud opened just after two crashes."
+  [chromium]
+  (p/let [^js context (.newContext chromium)
+          _ (.addInitScript context "
+              const getContext = HTMLCanvasElement.prototype.getContext;
+              HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
+                if (kind !== 'webgl2' || performance.now() > 2500) return getContext.call(this, kind, ...rest);
+                setTimeout(() => { window.told = document.querySelector('.cannot-draw')?.textContent; }, 100);
+                return null;
+              };")
+          page (harness/open! context {:data "orchard" :sky "night"})
+          told (dom/evaluate page "() => window.told")
+          left-over (dom/evaluate page "() => document.querySelectorAll('.cannot-draw').length")]
+    (check! "a cloud that can't draw yet says so" (string/includes? (str told) "opens by itself") told)
+    (check! "then it opens" (zero? left-over) left-over)
+    (.close context)))
 
 (check/run!
  (fn []
@@ -134,4 +186,8 @@
            (sky page)
            (check! "the page threw no errors" (empty? (harness/errors page)) (harness/errors page))
            (harness/close! page)
-           (wrapping chromium)))))
+           (waiting-to-draw chromium)
+           (p/let [polyglot-page (wrapping chromium)]
+             (p/do (outliving-a-crash polyglot-page)
+                   (check! "the polyglot page threw no errors" (empty? (harness/errors polyglot-page))
+                           (harness/errors polyglot-page))))))))

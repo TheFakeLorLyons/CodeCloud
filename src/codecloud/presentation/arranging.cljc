@@ -39,7 +39,7 @@
         (apply changed settled (remember :header-mode chosen) (conj lift-effects [:refit]))))))
 
 (defn- choose-layers [state chosen]
-  (changed (layer-coloring/recolored (assoc state :color-layers chosen) false) (remember :color-layers chosen)))
+  (changed (layer-coloring/recolored (assoc state :color-layers chosen)) (remember :color-layers chosen)))
 
 (defn- toggle-color-layer [state layer-key]
   (let [enabled (layer-coloring/enabled-layers state)
@@ -55,7 +55,7 @@
                       (if (seq remaining)
                         (assoc (:color-overrides state) layer-key remaining)
                         (dissoc (:color-overrides state) layer-key))))]
-    (layer-coloring/recolored (assoc state :color-overrides overrides) true)))
+    (layer-coloring/recolored (assoc state :color-overrides overrides))))
 
 (defn- choose-color [state target colors]
   (let [chosen (with-chosen-color state target colors)]

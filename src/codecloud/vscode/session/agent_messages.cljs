@@ -1,9 +1,10 @@
 (ns codecloud.vscode.session.agent-messages
-  "A session's messages for agents and the assistant."
+  "A session's messages for agents and the model of one's own."
   (:require [codecloud.io.files :as files]
             [codecloud.protocol :as protocol]
             [codecloud.vscode.agents :as agents]
             [codecloud.vscode.api :as api]
+            [codecloud.vscode.api.prompts :as prompts]
             [codecloud.vscode.assistant-host :as assistant-host]
             [codecloud.vscode.clouds :as clouds]
             [codecloud.vscode.session.common :as common]
@@ -21,6 +22,7 @@
                       {:agents (mapv (fn [agent]
                                        (-> agent
                                            (update :place (fn [place] (some->> (relative (:path place)) (assoc place :path))))
+                                           (update :tour (fn [tour-file] (some-> tour-file relative)))
                                            (update :reads within)
                                            (update :changes within)))
                                      agents)
@@ -32,8 +34,11 @@
    :post! #(common/post! session %)
    :cloud-name (clouds/cloud-name cloud-file)})
 
-(defmethod common/handle-message :view/connect-agent [{:keys [host]} _message]
-  (agents/connect-agent! host))
+(defmethod common/handle-message :view/connect-agent [{:keys [host]} {:keys [prompt]}]
+  (agents/connect-agent! host prompt))
+
+(defmethod common/handle-message :view/copy [_session {:keys [text]}]
+  (prompts/write-clipboard! text))
 
 (defmethod common/handle-message :view/agents-reporting [_session {:keys [level]}]
   (settings/save-agents-reporting! level))
@@ -44,14 +49,11 @@
 (defmethod common/handle-message :view/dismiss-pin [{:keys [host]} {:keys [pin-id]}]
   (agents/dismiss-pin! host pin-id))
 
-(defmethod common/handle-message :view/assistant-ask [session {:keys [text]}]
-  (assistant-host/ask! (assistant-context session) text))
+(defmethod common/handle-message :view/assistant-ask [session message]
+  (assistant-host/ask! (assistant-context session) message))
 
 (defmethod common/handle-message :view/assistant-stop [session _message]
   (assistant-host/stop! (assistant-context session)))
-
-(defmethod common/handle-message :view/assistant-new [session _message]
-  (assistant-host/start-over! (assistant-context session)))
 
 (defmethod common/handle-message :view/assistant-model [{:keys [host]} _message]
   (assistant-host/choose-model! host))
@@ -89,15 +91,9 @@
     (api/disposable #(remove-watch (:presence-summary host) watch-key))))
 
 (defn follow-assistant! [{:keys [host state] :as session}]
-  (let [watch-key [state :assistant]
-        announce! (fn [_key _reference previous current]
-                    (when (and (not= previous current) (:ready? @state))
-                      (assistant-host/announce! (assistant-context session))))
-        serving-watch (fn [watched-key reference previous current]
-                        (when (not= (:serving? previous) (:serving? current))
-                          (announce! watched-key reference previous current)))]
-    (add-watch (:assistant-settings host) watch-key announce!)
-    (add-watch (:agent-summary host) watch-key serving-watch)
-    (api/disposable (fn []
-                      (remove-watch (:assistant-settings host) watch-key)
-                      (remove-watch (:agent-summary host) watch-key)))))
+  (let [watch-key [state :assistant]]
+    (add-watch (:assistant-settings host) watch-key
+               (fn [_key _reference previous current]
+                 (when (and (not= previous current) (:ready? @state))
+                   (assistant-host/announce! (assistant-context session)))))
+    (api/disposable #(remove-watch (:assistant-settings host) watch-key))))

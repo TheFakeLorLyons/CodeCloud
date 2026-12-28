@@ -1,7 +1,10 @@
 (ns codecloud.presentation.windows-state
   "Windows beside the cloud, and the grid: up to four cells on screen, each
-  with tabs and its own zoom."
+  with tabs and its own zoom. A model is a window without a frame, which
+  stands among the pages."
   (:require [clojure.string :as string]
+            [codecloud.collections :as collections]
+            [codecloud.model.source :as source]
             [codecloud.presentation.handling :refer [changed send-effect unchanged with-notice]]
             [codecloud.presentation.zoom :as zoom-math]))
 
@@ -21,6 +24,7 @@
    "md" :markdown "markdown" :markdown
    "ipynb" :notebook
    "pdf" :pdf
+   "glb" :model "gltf" :model
    "png" :image "jpg" :image "jpeg" :image "gif" :image "webp" :image "svg" :image "avif" :image "bmp" :image})
 
 (def file-extensions (sort (keys kinds-by-extension)))
@@ -28,10 +32,13 @@
 (defn file-kind
   "nil when no window shows such files."
   [file-path]
-  (let [file-name (last (string/split (or file-path "") #"[/\\]"))
-        dot (string/last-index-of file-name ".")]
-    (when (and dot (pos? dot))
-      (get kinds-by-extension (string/lower-case (subs file-name (inc dot)))))))
+  (some->> file-path source/forward-slashes source/file-extension (get kinds-by-extension)))
+
+(defn model? [window]
+  (= :model (:kind window)))
+
+(defn- window-kind? [value]
+  (or (= :model value) (contains? window-sizes value)))
 
 (defn web-address
   "Takes localhost:1971, 1971, or :1971/path as well as whole addresses.
@@ -50,7 +57,7 @@
 (defn window-title [{:keys [kind source]}]
   (if (= :web kind)
     (string/replace (or source "") #"(?i)^https?://" "")
-    (last (string/split (or source "") #"/"))))
+    (source/file-name (or source ""))))
 
 (defn window-label
   "Short, to stand among the page labels."
@@ -69,10 +76,11 @@
   (if (sequential? remembered)
     (->> remembered
          (filter (fn [{:keys [id kind source]}]
-                   (and (string? id) (contains? window-sizes kind) (string? source) (not (string/blank? source)))))
-         (map (fn [{:keys [offset hidden?] :as window}]
+                   (and (string? id) (window-kind? kind) (string? source) (not (string/blank? source)))))
+         (map (fn [{:keys [offset hidden? listed?] :as window}]
                 (cond-> (select-keys window [:id :kind :source])
                   (offset? offset) (assoc :offset offset)
+                  (true? listed?) (assoc :listed? true)
                   (true? hidden?) (assoc :hidden? true))))
          (reduce (fn [kept window] (if (some #(= (:id window) (:id %)) kept) kept (conj kept window))) []))
     []))
@@ -109,7 +117,7 @@
 (defn- valid-share [share fallback]
   (let [least 0.2
         most 0.8]
-    (if (number? share) (min most (max least share)) fallback)))
+    (if (number? share) (collections/clamp least most share) fallback)))
 
 (defn valid-splits
   "Older clouds remembered one :row share for both columns."
@@ -124,7 +132,7 @@
 
 (defn- valid-zoom [zoom]
   (let [[least most] zoom-limits]
-    (double (if (number? zoom) (min most (max least zoom)) 1))))
+    (double (if (number? zoom) (collections/clamp least most zoom) 1))))
 
 (defn stepped-zoom
   "Lands on a multiple of a step."
@@ -273,7 +281,7 @@
 ;; Changes
 
 (defn- remember-windows [state]
-  (send-effect :view/save-preference {:key :windows :value (mapv #(select-keys % [:id :kind :source :offset :hidden?])
+  (send-effect :view/save-preference {:key :windows :value (mapv #(select-keys % [:id :kind :source :offset :listed? :hidden?])
                                                                 (:windows state))}))
 
 (defn- with-window-hidden
@@ -294,6 +302,14 @@
 (defn- load-request [{:keys [id kind source]}]
   (send-effect :view/window-open {:id id :kind kind :source source}))
 
+(defn- hiding-request
+  "A model costs the computer nothing while hidden."
+  [{:keys [id hidden?] :as window}]
+  (when (model? window)
+    (if hidden?
+      (send-effect :view/window-close {:id id})
+      (load-request window))))
+
 (defn restored
   "Windows already loaded stay as they are."
   [state {:keys [windows grid]}]
@@ -303,7 +319,9 @@
         restored-state (assoc state :windows kept-windows
                               :grid (cond-> kept-grid
                                       (and focused (< focused (count (:cells kept-grid)))) (assoc :focused focused)))]
-    (apply changed restored-state (map load-request (remove #(contains? (:window-contents state) (:id %)) kept-windows)))))
+    (apply changed restored-state (map load-request (remove #(or (contains? (:window-contents state) (:id %))
+                                                                 (and (model? %) (:hidden? %)))
+                                                            kept-windows)))))
 
 (defn open-window
   "Flies to the window when `source` already has one."
@@ -311,15 +329,43 @@
   (let [shown-source (if (= :web kind) (web-address source) source)
         existing (some #(when (and (= kind (:kind %)) (= shown-source (:source %))) %) (:windows state))]
     (cond
-      (or (not (contains? window-sizes kind)) (string/blank? shown-source))
+      (or (not (window-kind? kind)) (string/blank? shown-source))
       (unchanged (with-notice state (str "CodeCloud cannot show " (pr-str (or source "")) " in a window.")))
 
       existing (let [shown (-> state (assoc :windows-menu-open? false) (with-window-hidden (:id existing) false))]
-                 (changed shown (when (:hidden? existing) (remember-windows shown)) [:fly-to-window (:id existing)]))
+                 (if (:hidden? existing)
+                   (changed shown (remember-windows shown) (hiding-request (window-of shown (:id existing)))
+                            [:fly-to-window (:id existing)])
+                   (changed shown [:fly-to-window (:id existing)])))
 
       :else (let [window {:id (next-window-id (:windows state)) :kind kind :source shown-source}
                   opened (-> state (update :windows conj window) (assoc :windows-menu-open? false))]
               (changed opened (remember-windows opened) (load-request window) [:fly-to-window (:id window)])))))
+
+(defn with-listed-models
+  "Models come and go with their entries in the cloud file, `models`, each
+  {:file :run :scale :around?}. The viewer can still hide one."
+  [state models]
+  (let [by-file (into {} (map (juxt :file identity)) models)
+        gone? (fn [{:keys [source listed?]}] (and listed? (not (contains? by-file source))))
+        built-otherwise? (fn [{:keys [source]}]
+                           (when-let [before (get-in state [:listed-models source])]
+                             (not= (:run before) (:run (get by-file source)))))
+        windows (:windows state)
+        kept (into [] (remove gone?) windows)
+        showing (into #{} (comp (filter model?) (map :source)) kept)
+        placed (reduce (fn [so-far file]
+                         (conj so-far {:id (next-window-id (into windows so-far)) :kind :model :source file :listed? true}))
+                       kept
+                       (remove showing (distinct (map :file models))))
+        updated (-> (reduce #(update %1 :window-contents dissoc (:id %2)) state (filter gone? windows))
+                    (assoc :windows placed :listed-models by-file))]
+    (apply changed updated
+           (concat (when (not= windows placed) [(remember-windows updated)])
+                   (map #(send-effect :view/window-close {:id (:id %)}) (filter gone? windows))
+                   (when (> (count placed) (count kept)) [[:frame-with-next-model]])
+                   (map load-request (concat (filter (every-pred model? (complement :hidden?) built-otherwise?) kept)
+                                             (subvec placed (count kept))))))))
 
 (defn- without-tab
   "A cell without tabs goes, and the grid hides with the last."
@@ -402,14 +448,14 @@
 (defn- toggle-window-shown [state window-id]
   (if-let [{:keys [hidden?]} (window-of state window-id)]
     (let [toggled (with-window-hidden state window-id (not hidden?))]
-      (changed toggled (remember-windows toggled)))
+      (changed toggled (remember-windows toggled) (hiding-request (window-of toggled window-id))))
     (unchanged state)))
 
 (defn- fly-to-window [state window-id]
   (let [closed (assoc state :windows-menu-open? false :menu nil)]
     (if (:hidden? (window-of state window-id))
       (let [shown (with-window-hidden closed window-id false)]
-        (changed shown (remember-windows shown) [:fly-to-window window-id]))
+        (changed shown (remember-windows shown) (hiding-request (window-of shown window-id)) [:fly-to-window window-id]))
       (changed closed [:fly-to-window window-id]))))
 
 (defn- reveal-window [state window-id]
@@ -599,9 +645,19 @@
    :slide-cell-zoom slide-cell-zoom
    :step-cell-zoom step-cell-zoom})
 
+(defn- take-content
+  "A model has no frame to say what went wrong in, so a notice does, until
+  the next one comes."
+  [state {:keys [id error] :as message}]
+  (let [window (window-of state id)
+        notice #(str (window-title window) ": " %)
+        earlier-error (get-in state [:window-contents id :error])
+        shown (cond-> state
+                window (assoc-in [:window-contents id] (dissoc message :type :id :protocol/version)))]
+    (unchanged (cond-> shown
+                 (and earlier-error (model? window)) (update :notices #(vec (remove #{(notice earlier-error)} %)))
+                 (and error (model? window)) (with-notice (notice error))))))
+
 (def message-handlers
-  {:host/window (fn [state {:keys [id] :as message}]
-                  (unchanged (if (window-of state id)
-                               (assoc-in state [:window-contents id] (dissoc message :type :id :protocol/version))
-                               state)))
+  {:host/window take-content
    :host/open-window open-window})

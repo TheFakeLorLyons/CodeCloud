@@ -61,6 +61,12 @@
            (shown :committed-and-new))
         "numbers count the committed file, and a new line shows a plus")))
 
+(deftest a-change-made-already-shows-its-old-lines-over-the-new
+  (is (= [["(ns app.core)" 1 nil]
+          ["(def unused 1)" nil :removed] ["(def port 8080)" nil :changed] ["(def port 8081)" 2 :changed] ["(def host \"localhost\")" 3 :added]
+          ["(start)" 4 nil] ["(stop)" 5 nil] ["(restart)" 6 :added]]
+         (map (fn [[text number {:keys [change]}]] [text number change]) (shown :new-and-committed)))))
+
 (deftest both-versions-side-by-side-share-their-rows
   (is (= [["(ns app.core)" "(ns app.core)"]
           ["(def unused 1)" ""]

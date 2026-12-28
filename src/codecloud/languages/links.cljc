@@ -2,7 +2,8 @@
   "For a :link that follows the names files write to the files that define
   them. What one file's names lead to is gathered as {:lines {path line}
   :outside {name line} :own {definition-name uses} :own-binds #{bind}
-  :claimed #{local}}.")
+  :claimed #{local}}."
+  (:require [codecloud.steps :as steps]))
 
 (def nothing-found {:lines {} :outside {} :own {} :own-binds #{} :claimed #{}})
 
@@ -59,26 +60,16 @@
   :gather          (fn [project facts]) giving what a file's names lead to"
   [{:keys [written-fact seen-by-others project gather]}]
   (let [last-followed (atom nil)
-        same-names? (fn [followed files manifests]
-                      (and (= manifests (:manifests followed))
-                           (= (count files) (count (:files followed)))
-                           (every? true? (map (fn [before now]
-                                                (or (identical? before now) (= (seen-by-others before) (seen-by-others now))))
-                                              (:files followed)
-                                              files))))
-        follow (fn [followed files manifests]
-                 (let [same? (same-names? followed files manifests)
-                       together (if same? (:together followed) (project files manifests))
-                       known (if same? (zipmap (map :path files) (map vector (:files followed) (:led followed))) {})]
-                   {:files files
-                    :manifests manifests
+        led (fn [together facts] (with-imports (dissoc facts written-fact) (gather together facts)))
+        follow (fn [before files manifests]
+                 (let [by-path (into {} (map (juxt :path vector)) files)
+                       outlined (steps/each (:outlined before) [seen-by-others] by-path)
+                       seen [(steps/results outlined) manifests]
+                       together (if (= seen (:seen before)) (:together before) (project files manifests))]
+                   {:outlined outlined
+                    :seen seen
                     :together together
-                    :led (mapv (fn [{:keys [path] :as facts}]
-                                 (let [[before led-before] (get known path)]
-                                   (if (identical? before facts)
-                                     led-before
-                                     (with-imports (dissoc facts written-fact) (gather together facts)))))
-                               files)}))]
+                    :led (steps/each (:led before) [led together] by-path)}))]
     (fn [file-facts manifests]
       ;; One that could not be read stays as it was.
-      (:led (reset! last-followed (follow @last-followed (filterv written-fact file-facts) manifests))))))
+      (vals (steps/results (:led (swap! last-followed follow (filterv written-fact file-facts) manifests)))))))

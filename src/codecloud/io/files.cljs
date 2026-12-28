@@ -58,6 +58,9 @@
 (defn path-exists? [file-path]
   (.existsSync fs file-path))
 
+(defn folder? [file-path]
+  (boolean (some-> (.statSync fs file-path #js {:throwIfNoEntry false}) .isDirectory)))
+
 (defn content-key
   "The git blob id, so files on disk share cache entries with history. Git
   for Windows checks files out with CRLF and stores them with LF."
@@ -71,11 +74,17 @@
 (defn stamp
   "Promise of the file's times, size, and inode."
   [file-path]
-  (-> (.stat (.-promises fs) file-path)
-      (task/then (fn [^js stats]
-                   (when (.isFile stats)
-                     [(.-mtimeMs stats) (.-ctimeMs stats) (.-size stats) (.-ino stats)])))
-      (task/recover (fn [_error] nil))))
+  ;; Every save asks for every file's, and fs.promises takes twice as long.
+  (js/Promise. (fn [fulfill _reject]
+                 (.stat fs file-path
+                        (fn [_error ^js stats]
+                          (fulfill (when (some-> stats .isFile)
+                                     [(.-mtimeMs stats) (.-ctimeMs stats) (.-size stats) (.-ino stats)])))))))
+
+(defn saved-at
+  "In whole milliseconds, or nil without such a file."
+  [file-path]
+  (some-> (.statSync fs file-path #js {:throwIfNoEntry false}) .-mtimeMs js/Math.floor))
 
 (defn- directory-entries [directory]
   (-> (.readdir (.-promises fs) directory #js {:withFileTypes true})

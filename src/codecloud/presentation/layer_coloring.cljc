@@ -1,6 +1,7 @@
 (ns codecloud.presentation.layer-coloring
   "Colors pages and folders by the layers that are on."
-  (:require [codecloud.presentation.layers :as layers]))
+  (:require [codecloud.presentation.layers :as layers]
+            [codecloud.steps :as steps]))
 
 (defn enabled-layers
   "The viewer's, or the snapshot's defaults while :color-layers is nil."
@@ -12,17 +13,19 @@
   (= active-layers default-layers))
 
 (defn recolored
-  "`prepare?` when the shown pages changed. Default layers follow the whole
-  snapshot, so hiding pages never switches them."
-  [{:keys [snapshot visible-snapshot layer-registry color-overrides] :as state} prepare?]
+  "Default layers follow the whole snapshot, so hiding pages never switches
+  them. The steps in :coloring don't see the languages VS Code has taught,
+  so they go when those may have changed."
+  [{:keys [snapshot visible-snapshot layer-registry color-overrides coloring] :as state}]
   (let [enabled (enabled-layers state)
         colored (assoc state :active-layers enabled :default-layers (set (layers/default-keys snapshot)))]
     (if visible-snapshot
-      (let [contexts (if prepare?
-                       (layers/prepare layer-registry visible-snapshot color-overrides)
-                       (:layer-contexts state))]
+      (let [prepared (steps/whole (:prepared coloring) [layers/prepare layer-registry visible-snapshot color-overrides])
+            contexts (:result prepared)
+            pages (layers/color-pages (:pages coloring) layer-registry contexts enabled visible-snapshot)]
         (assoc colored
+               :coloring {:prepared prepared :pages pages}
                :layer-contexts contexts
-               :page-colors (layers/page-colors layer-registry contexts enabled visible-snapshot)
+               :page-colors (steps/results pages)
                :folder-hues (layers/folder-hues contexts visible-snapshot)))
       colored)))

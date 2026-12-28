@@ -2,11 +2,14 @@
   "The cloud view: its state, three.js scene, overlay, input, and frame
   loop. The transport gives :send!, :subscribe!, :view-state, and
   :save-view-state!."
-  (:require [codecloud.languages.catalog :as catalog]
+  (:require [codecloud.collections :as collections]
+            [codecloud.languages.catalog :as catalog]
             [codecloud.presentation.arrangement :as arrangement]
             [codecloud.presentation.committed-view :as committed-view]
             [codecloud.presentation.display-settings :as display-settings]
+            [codecloud.presentation.easing :as easing]
             [codecloud.presentation.editor-features :as editor-features]
+            [codecloud.presentation.file-texts :as file-texts]
             [codecloud.presentation.focus :as focus]
             [codecloud.presentation.highlight :as highlight]
             [codecloud.presentation.layers :as layers]
@@ -16,13 +19,20 @@
             [codecloud.presentation.shown :as shown]
             [codecloud.presentation.side-by-side :as side-by-side]
             [codecloud.presentation.sky-state :as sky-state]
+            [codecloud.presentation.slide :as slide]
+            [codecloud.presentation.slide-view :as slide-view]
             [codecloud.presentation.switches :as switches]
+            [codecloud.presentation.tour-state :as tour-state]
             [codecloud.presentation.ui-state :as ui-state]
             [codecloud.presentation.windows-state :as windows-state]
             [codecloud.presentation.zoom :as zoom]
             [codecloud.protocol :as protocol]
             [codecloud.render.backdrop :as backdrop]
+            [codecloud.render.board :as board]
+            [codecloud.render.board-gestures :as board-gestures]
             [codecloud.render.camera :as camera]
+            [codecloud.render.cloud-on-slide :as cloud-on-slide]
+            [codecloud.render.dom :as dom]
             [codecloud.render.edges :as edges]
             [codecloud.render.editing-view :as editing-view]
             [codecloud.render.find-view :as find-view]
@@ -33,6 +43,7 @@
             [codecloud.render.hud :as hud]
             [codecloud.render.inspect-view :as inspect-view]
             [codecloud.render.labels :as labels]
+            [codecloud.render.models :as models]
             [codecloud.render.navigation :as navigation]
             [codecloud.render.overlay :as overlay]
             [codecloud.render.pages :as pages]
@@ -59,10 +70,10 @@
 
 (def ^:private overlay-only-keys
   "State the cloud itself doesn't draw, such as a shell's output."
-  (into #{:repl :assistant :status :notices :agents :commits :history-status :arrange-open? :totals-open?
-          :title-summary-hidden? :inspector-minimized? :inspector-hidden? :named-views :views-open? :open-folders :menu
+  (into #{:repl :assistant :status :notices :agents :commits :history-status :open-panes :totals-open?
+          :title-summary-hidden? :inspector-minimized? :inspector-hidden? :named-views :open-folders :menu
           :legend-open? :chord :ignored-open? :ignored-listing :open-ignored-folders :windows-menu-open? :requested-sources
-          :jump-trail :preview}
+          :jump-trail :preview :tours}
         (keys switches/views-sections)))
 
 (defn- cloud-touched? [before after]
@@ -77,11 +88,10 @@
     (swap! (:frame app) assoc :busy-until (+ (js/performance.now) linger-milliseconds))))
 
 (defn- editing-moved? [before after]
-  (let [path (get-in after [:editing :path])
-        before-buffer (get-in before [:buffers path])
-        after-buffer (get-in after [:buffers path])]
+  (let [before-buffer (shown/edited-buffer before)
+        after-buffer (shown/edited-buffer after)]
     (and after-buffer
-         (or (not= path (get-in before [:editing :path]))
+         (or (not= (:editing before) (:editing after))
              (not (identical? (:lines before-buffer) (:lines after-buffer)))
              (not= (:caret before-buffer) (:caret after-buffer))
              (not= (:anchor before-buffer) (:anchor after-buffer))))))
@@ -116,7 +126,7 @@
                       earlier [namespace-id (dissoc earlier :source-key :inputs)]))))
           compared)))
 
-(defn- sync-view!
+(defn- sync-cloud!
   "Rebuilds page bases only when what shows or how changes. While a file is
   edited, a new snapshot leaves the layout still."
   [app before after]
@@ -148,6 +158,7 @@
                     (cond-> (scene/page-bases shown (:arrangement after) visible-ids character-width (:bases @frame))
                       (pairing/pairs? (:arrangement after) (:header-mode after)) pairing/paired)
                     (:bases @frame))
+            edge-bases (if layout-changed? (scene/edge-bases shown visible-ids) (:edge-bases @frame))
             plain-visuals (if look-changed?
                             (scene/page-visuals shown after bases)
                             (:plain-visuals @frame))
@@ -166,18 +177,20 @@
                      (placement/sync! app {:visuals placed-visuals
                                            :previous-visuals previous-visuals
                                            :snapshot shown
-                                           :visible-ids visible-ids
+                                           :edge-bases edge-bases
                                            :arrangement-key (:arrangement after)
                                            :rebuild rebuild})
                      (swap! frame assoc :placed-ids visible-ids :placement-held? false))]
         (swap! frame assoc
                :bases bases
+               :edge-bases edge-bases
                :plain-visuals plain-visuals
                :visuals visuals
                :compared compared
                :side-by-side-pages side-by-side
-               :directory-visuals (scene/directory-visuals visuals (:cloud-name after))
                :visuals-character-width character-width)
+        (when look-changed?
+          (swap! frame assoc :directory-visuals (scene/directory-visuals plain-visuals (:cloud-name after))))
         (cond
           held? (swap! frame assoc :placement-held? true)
           layout-changed? (place! (cond (or width-changed? pairing-changed?) :always
@@ -185,7 +198,18 @@
           (and (:placement-held? @frame) (not (:editing after))) (place! :new-snapshot))
         (pages/sync-pages! (:page-layer app) visuals)
         (when look-changed?
-          (edges/sync-edges! (:edge-layer app) (scene/edge-visuals shown after visible-ids)))))
+          (edges/sync-edges! (:edge-layer app) (scene/edge-visuals shown after edge-bases)))))))
+
+(defn- sync-view!
+  "The cloud waits while a tour's board covers it, or while a slide is typed
+  in."
+  [app before after]
+  (let [frame (:frame app)]
+    (if (or (board/covers-cloud? app) (and (tour-state/touring? after) (:editing after)))
+      (swap! frame update :cloud-waits-since #(or % before))
+      (let [cloud-before (:cloud-waits-since @frame before)]
+        (swap! frame dissoc :cloud-waits-since)
+        (sync-cloud! app (slide-view/as-seen cloud-before) (slide-view/as-seen after))))
     (when (not= (:spread before) (:spread after))
       (placement/aim-spacing! app (:spread after)))
     (when (editing-moved? before after)
@@ -217,6 +241,7 @@
   (case effect-kind
     :send ((get-in app [:transport :send!]) payload)
     :lift (flights/lift-page! app payload)
+    :lift-beside (flights/lift-beside! app payload)
     :set-down (flights/set-down! app :page)
     :lift-folder (flights/lift-folder! app payload)
     :set-down-folder (flights/set-down! app :folder)
@@ -233,20 +258,29 @@
     ;; Framed as the jump itself framed its definition.
     :return-to (flights/return-to! app payload 0.85 1.1)
     :fly-to-view (flights/fly-to-view! app payload 1.1)
+    :look-as-slide (cloud-on-slide/hand-over! app)
     :note-departure (dispatch! app [:departed {:from (gestures/departure app) :to payload}])
-    :reveal-line (flights/reveal-line! app payload)
+    :note-return (dispatch! app [:departed {:from payload :to (gestures/departure app)}])
+    ;; The board scrolls to the caret by itself.
+    :reveal-line (when-not (tour-state/touring? @(:state app))
+                   (flights/reveal-line! app payload))
     :keep-in-view (flights/keep-in-view! app payload)
     :focus-find (hud/focus-find! (:hud app) payload)
+    :begin-wish (hud/begin-wish! (:hud app) payload)
     :focus-editor (typing/focus! (:input app))
     :frame-all (do (flights/set-down-everything! app)
                    (flights/frame-everything! app 1.0))
     :frame-directory (flights/frame-directory! app payload)
-    :fly-to-window (windows/fly-to! (:windows app) app payload)
+    :fly-to-window (if (windows-state/model? (windows-state/window-of @(:state app) payload))
+                     (models/fly-to! (:models app) app payload)
+                     (windows/fly-to! (:windows app) app payload))
+    :frame-with-next-model (models/frame-with-next! (:models app))
     :refit (flights/refit-later! app)
     :arrive (flights/arrive! app payload)
     :return-from-dive (flights/return-from-dive! app)
     :later (js/setTimeout #(dispatch! app (:event payload)) (:milliseconds payload))
     :clear-terminal (sessions/clear! (:sessions app) payload)
+    :paste-in-terminal (sessions/paste! (:sessions app) payload)
     nil))
 
 ;; Source text
@@ -258,7 +292,7 @@
     (if (identical? kept-for snapshot)
       kept
       (let [source-keys (into {}
-                              (map (fn [namespace-id] [namespace-id (shown/source-key snapshot namespace-id)]))
+                              (map (fn [namespace-id] [namespace-id (file-texts/source-key snapshot namespace-id)]))
                               (keys (:namespaces snapshot)))
             computed {:snapshot snapshot
                       :source-keys source-keys
@@ -296,7 +330,7 @@
   [{:keys [frame]} committed-view node files buffers]
   (let [inputs (into [committed-view files] (map #(get-in buffers [(:path %) :lines])) (:files node))
         {cached-inputs :inputs cached-source :source} (:committed-source @frame)]
-    (if (and cached-source (= (count inputs) (count cached-inputs)) (every? true? (map identical? inputs cached-inputs)))
+    (if (collections/same-values? inputs cached-inputs)
       cached-source
       (let [lines (pages/panel-lines (:files (with-change-bases {:files files} node))
                                      (fn [{:keys [path language text]}]
@@ -346,7 +380,8 @@
   (let [request-interval 150]
     (when (and (seq wanted-ids) (> (- now (:last-source-request @(:frame app) 0)) request-interval))
       (swap! (:frame app) assoc :last-source-request now)
-      (dispatch! app [:need-sources wanted-ids]))))
+      ;; The app's own, since a slide's view of the cloud has a state apart.
+      ((:dispatch! app) [:need-sources wanted-ids]))))
 
 ;; Each frame
 
@@ -356,17 +391,20 @@
   (let [wanted (if shown? 1 0)
         current (:folder-presence @(:frame app) wanted)
         fade-rate 4
-        presence (+ current (* (- wanted current) (- 1 (js/Math.exp (- (* fade-rate elapsed))))))]
+        presence (easing/approach current wanted fade-rate elapsed)]
     (swap! (:frame app) assoc :folder-presence presence)
     presence))
 
 (defn- ids-outside-folders
-  "Moved, pinned, and carried pages."
+  "Moved, pinned, and carried pages, and one beside a model, which their
+  cloud would hide."
   [app]
   (let [state @(:state app)
-        {:keys [carried]} @(:frame app)]
+        {:keys [carried lifts]} @(:frame app)
+        {:keys [id beside-model?]} (:page lifts)]
     (cond-> (into (set (keys (:moved-pages state))) (windows-state/pinned-page-ids state))
-      carried (conj (:id carried)))))
+      carried (conj (:id carried))
+      beside-model? (conj id))))
 
 (defn- folder-members [app outside-ids]
   (let [{:keys [directory-visuals visuals]} @(:frame app)
@@ -378,25 +416,28 @@
                         :members (keep (fn [id]
                                          (when-let [page-object (when-not (contains? outside-ids id)
                                                                   (pages/page-of page-layer id))]
-                                           (when-let [position (:position page-object)]
+                                           (when-let [place (:place page-object)]
                                              {:id id
-                                              :position position
+                                              :position place
+                                              :shift (:local-shift page-object)
                                               :radius (scene/layout-radius (get-in visuals [id :geometry]))
                                               :presence (:appearance page-object)})))
                                        member-ids)}]))
           directory-visuals)))
 
 (defn- edge-ends
-  "(fn [namespace-id]) giving {:position :radius :presence :color} this frame."
+  "(fn [namespace-id]) giving {:position :shift :radius :presence :color}
+  this frame."
   [app display-mode]
   (let [found (js/Map.)]
     (fn [namespace-id]
       (if (.has found namespace-id)
         (.get found namespace-id)
         (let [ends (when-let [page-object (pages/page-of (:page-layer app) namespace-id)]
-                     (when-let [position (when-not (:clip page-object) (:position page-object))]
+                     (when-let [place (when-not (:clip page-object) (:place page-object))]
                        (let [{:keys [width height]} (pages/shape page-object display-mode)]
-                         {:position position
+                         {:position place
+                          :shift (:local-shift page-object)
                           :radius (* 0.5 (min width height))
                           :presence (min 1 (* 1.4 (:opacity page-object 0)))
                           :color (:accent page-object)})))]
@@ -468,59 +509,86 @@
   (let [frame @(:frame app)
         state @(:state app)
         longest-step 0.1
+        turning-rate 2.5
         elapsed (min longest-step (/ (- now (or (:last-time frame) now)) 1000))
         motion (if (:reduced-motion? frame) 0 1)
         clock (+ (:time frame 0) (* elapsed motion))
         target-night (sky-state/night-amount (:light (display-settings/shown-environment state)) (:theme-kind state) (local-hour))
-        night (if (:reduced-motion? frame) target-night (sky-state/approach (:night frame) target-night elapsed))
+        night (if (:reduced-motion? frame) target-night (easing/approach (:night frame) target-night turning-rate elapsed))
         ink (sky-state/ink-amount night)
-        theme-key (palette/theme-key ink)]
+        theme-key (palette/theme-key ink)
+        ;; Less than this is the hour passing.
+        turning-amount 0.01]
     (swap! (:frame app) assoc :last-time now :time clock :night night)
+    (when (> (abs (- target-night night)) turning-amount)
+      (keep-drawing! app))
     (when (not= theme-key (:theme-key frame))
       (swap! (:frame app) assoc :theme-key theme-key)
       (hud/apply-theme! (:hud app) theme-key))
     {:elapsed elapsed :time clock :motion motion :night night :ink ink :theme-key theme-key}))
 
-(defn- draw-pages!
-  "Also asks for the source text pages want. A frame at rest spends longer
-  on text and minimaps."
-  [app now {:keys [elapsed motion ink theme-key] clock :time}]
+(defn- page-look
+  "What pages are drawn with, in the cloud and on the board. A frame at
+  rest spends longer on text and minimaps."
+  [app {:keys [elapsed motion ink theme-key] clock :time}]
   (let [state @(:state app)
         moving-build-milliseconds 4
-        resting-build-milliseconds 40
+        resting-build-milliseconds 40]
+    {:viewport (camera/viewport app)
+     :field-of-view navigation/field-of-view
+     :ink ink
+     :time clock
+     :elapsed elapsed
+     :motion motion
+     :theme-name theme-key
+     :display-mode (:display-mode state)
+     :editor-font (camera/editor-font state)
+     :code-colors (display-settings/shown-code-colors state)
+     :device-pixel-ratio (.getPixelRatio ^js (:renderer app))
+     :build-budget (if (:resting? @(:frame app))
+                     resting-build-milliseconds
+                     moving-build-milliseconds)}))
+
+(defn- in-hand
+  "What the cloud's pages do for the viewer: those lifted, carried, read,
+  or pinned in the grid."
+  [app]
+  {:offset-of (flights/offset-function app)
+   :carried-id (get-in @(:frame app) [:carried :id])
+   :lift-depth (flights/lift-depth app)
+   :lifted-ids (flights/lifted-ids app)
+   :examined-id (:examined-id @(:frame app))
+   :pinned (grid/pinned-pages app)
+   :grid-area (grid/shown-area app)})
+
+(defn- where-they-belong
+  "As `in-hand`, on a slide."
+  [app]
+  (let [{:keys [moved-pages]} @(:state app)]
+    {:offset-of (fn [id _position] (get moved-pages id [0 0 0])) :lifted-ids #{} :pinned {}}))
+
+(defn- draw-pages!
+  "`held` is as `in-hand` has it. Also asks for the source text pages want."
+  [app now clock held]
+  (let [state @(:state app)
         {:keys [forward right up]} (camera/basis app)
         wanted-ids (pages/update-pages! (:page-layer app)
-                                        {:camera (:camera app)
-                                         :forward forward
-                                         :right right
-                                         :up up
-                                         :positions (placement/targets app)
-                                         :offset-of (flights/offset-function app)
-                                         :carried-id (get-in @(:frame app) [:carried :id])
-                                         :viewport (camera/viewport app)
-                                         :field-of-view navigation/field-of-view
-                                         :ink ink
-                                         :time clock
-                                         :elapsed elapsed
-                                         :motion motion
-                                         :theme-name theme-key
-                                         :display-mode (:display-mode state)
-                                         :editor-font (camera/editor-font state)
-                                         :code-colors (display-settings/shown-code-colors state)
-                                         :device-pixel-ratio (.getPixelRatio ^js (:renderer app))
-                                         :source-of (source-lookup app)
-                                         :source-key-of (drawn-key-lookup app (:snapshot state))
-                                         :build-budget (if (:resting? @(:frame app))
-                                                         resting-build-milliseconds
-                                                         moving-build-milliseconds)
-                                         :hovered-id (:hovered-id state)
-                                         :focus-distance (navigation/distance (:controller app))
-                                         :lift-depth (flights/lift-depth app)
-                                         :lifted-ids (flights/lifted-ids app)
-                                         :examined-id (:examined-id @(:frame app))
-                                         :pinned (grid/pinned-pages app)
-                                         :grid-area (grid/shown-area app)})]
+                                        (merge (page-look app clock)
+                                               held
+                                               {:camera (:camera app)
+                                                :forward forward
+                                                :right right
+                                                :up up
+                                                :positions (placement/targets app)
+                                                :source-of (source-lookup app)
+                                                :source-key-of (drawn-key-lookup app (:snapshot state))
+                                                :hovered-id (:hovered-id state)
+                                                :focus-distance (navigation/distance (:controller app))}))]
     (request-wanted-sources! app now wanted-ids)))
+
+(defn- draw-models! [app now clock]
+  (when (models/update-models! (:models app) app clock now #((:dispatch! app) [:host {:type :host/notice :message %}]))
+    (keep-drawing! app)))
 
 (defn- draw-folder-clouds!
   "Remembers where they fall on screen."
@@ -544,61 +612,58 @@
                                           :look (:folders (display-settings/shown-environment state))})]
     (swap! (:frame app) assoc :folder-screens (if folder-clouds? (overlay/folder-screens app extents) {}))))
 
-(defn- draw-edges-and-backdrop! [app {:keys [elapsed motion night ink] clock :time}]
-  (let [{:keys [width height]} (camera/viewport app)
-        ^js camera (:camera app)
-        pixel-ratio (.getPixelRatio ^js (:renderer app))]
+(defn- draw-edges! [app {:keys [motion ink] clock :time}]
+  (let [{:keys [width height]} (camera/viewport app)]
     (edges/update-edges! (:edge-layer app)
                          {:ends-of (edge-ends app (:display-mode @(:state app)))
                           :ink ink
-                          :camera camera
+                          :camera (:camera app)
                           :viewport-width width
                           :viewport-height height
-                          :pixel-ratio pixel-ratio
+                          :pixel-ratio (.getPixelRatio ^js (:renderer app))
                           :time clock
                           :motion motion
-                          :pages-version (pages/version (:page-layer app))})
-    (backdrop/update-backdrop! (:backdrop app) camera (display-settings/shown-environment @(:state app))
-                               {:time clock :night night :dusk (sky-state/dusk-amount night) :motion motion
-                                :elapsed elapsed :viewport-height height :pixel-ratio pixel-ratio})))
+                          :pages-version (pages/version (:page-layer app))})))
 
-(defn- update-editing! [app now theme-key]
-  (let [{:keys [editing buffers]} @(:state app)
-        buffer (get buffers (:path editing))
-        page-object (when editing (pages/page-of (:page-layer app) (:namespace-id editing)))]
+(defn- draw-backdrop! [app {:keys [elapsed motion night] clock :time}]
+  (backdrop/update-backdrop! (:backdrop app) (:camera app) (display-settings/shown-environment @(:state app))
+                             {:time clock :night night :dusk (sky-state/dusk-amount night) :motion motion
+                              :elapsed elapsed :viewport-height (camera/viewport-height app)
+                              :pixel-ratio (.getPixelRatio ^js (:renderer app))}))
+
+(defn- mark-code!
+  "The caret, the matches found, lit names, problems, and results on the
+  code that shows, `app` being the cloud's or `board/on-board`."
+  [app now theme-key]
+  (let [{:keys [editing] find-session :find :as state} @(:state app)
+        viewport (camera/viewport app)
+        buffer (shown/edited-buffer state)
+        page-object (when buffer
+                      (pages/page-with-lines (:page-layer app) (slide/edited-page-id state) (:proposed? editing)))]
     (editing-view/update-caret! (:caret-layer app)
                                 {:page-object page-object
                                  :buffer buffer
                                  :token-lines (when buffer (editing-view/buffer-token-lines app buffer))
                                  :theme-name theme-key
-                                 :code-colors (display-settings/shown-code-colors @(:state app))
+                                 :code-colors (display-settings/shown-code-colors state)
                                  :focused? (typing/focused? (:input app))
                                  :since-change (- now (:caret-changed-at @(:frame app) 0))
-                                 :viewport (camera/viewport app)})
-    (when-let [point (and page-object buffer (editing-view/caret-screen-point page-object buffer))]
-      (typing/place! (:input app) point (:pixels-per-unit page-object)))))
+                                 :viewport viewport})
+    (when-let [point (editing-view/caret-screen-point page-object buffer)]
+      (typing/place! (:input app) point (:pixels-per-unit page-object)))
+    (find-view/update! (:find-layer app)
+                       {:page-object page-object :buffer buffer :find find-session :theme-name theme-key :viewport viewport})
+    (inspect-view/update! (:inspect-layer app) app theme-key)
+    (problems/update-marks! (:problem-layer app) (:page-layer app) state theme-key)
+    (results/update-tags! (:results app) (:page-layer app) state)))
 
-(defn- update-overlay! [app now theme-key]
-  (when (or (navigation/flying? (:controller app)) (placement/spacing-moving? app))
-    (swap! (:frame app) assoc-in [:pointer :moved?] true))
-  (overlay/refresh-hover! app)
-  (inspect-view/release! app)
-  (labels/update-labels! (:labels app) (overlay/label-candidates app))
-  (update-editing! app now theme-key)
-  (let [{:keys [editing buffers] find-session :find} @(:state app)]
-    (find-view/update! (:find-layer app) {:page-object (when editing (pages/page-of (:page-layer app) (:namespace-id editing)))
-                                          :buffer (get buffers (:path editing))
-                                          :find find-session
-                                          :theme-name theme-key
-                                          :viewport (camera/viewport app)}))
-  (inspect-view/update! (:inspect-layer app) app theme-key)
-  (problems/update-marks! (:problem-layer app) (:page-layer app) @(:state app) theme-key)
-  (results/update-tags! (:results app) (:page-layer app) @(:state app))
-  (presence-view/update! (:presence app) (:page-layer app) @(:state app) theme-key)
+(defn- show-at-pointer!
+  "The tooltip for `hover`, and what the name under the pointer means."
+  [app hover theme-key]
   (let [{:keys [editing menu] :as state} @(:state app)
         {:keys [pointer dive]} @(:frame app)]
     (hud/update-pointer-overlays! (:hud app) {:pointer [(:x pointer 0) (:y pointer 0)]
-                                              :hover (overlay/shown-hover app now)
+                                              :hover hover
                                               :dive-pressure (:pressure dive 0)
                                               :editing? (some? editing)
                                               :menu-open? (some? menu)
@@ -607,41 +672,116 @@
                                               :theme-name theme-key
                                               :code-colors (display-settings/shown-code-colors state)})))
 
-(defn- render!
-  "The cloud, then the grid's cells over it, then the windows below the canvas."
-  [app]
+(defn- update-overlay!
+  "During a tour the pointer, the caret, and the marks are the slide's."
+  [app now theme-key]
+  (let [touring? (tour-state/touring? @(:state app))]
+    (when-not touring?
+      (when (or (navigation/flying? (:controller app)) (placement/spacing-moving? app))
+        (swap! (:frame app) assoc-in [:pointer :moved?] true))
+      (overlay/refresh-hover! app)
+      (inspect-view/release! app))
+    (labels/update-labels! (:labels app) (overlay/label-candidates app))
+    (presence-view/update! (:presence app) (:page-layer app) @(:state app) theme-key)
+    (when-not touring?
+      (mark-code! app now theme-key)
+      (show-at-pointer! app (overlay/shown-hover app now) theme-key))))
+
+(defn- update-slide-overlay! [app now theme-key]
+  (board-gestures/refresh-hover! app)
+  (inspect-view/release! app)
+  (mark-code! (board/on-board app) now theme-key)
+  (show-at-pointer! app (board-gestures/shown-hover app now) theme-key))
+
+(defn- render-sky! [app]
   (let [^js renderer (:renderer app)
         {backdrop-scene :scene backdrop-camera :camera} (:backdrop app)]
-    (grid/assign-layers! app)
-    (pages/draw-bodies! (:page-layer app) (windows/hole-depths (:windows app) app))
     (.setClearColor renderer 0x000000 1)
     (.clear renderer)
-    (.render renderer backdrop-scene backdrop-camera)
-    (.render renderer (:scene app) (:camera app))
-    (grid/render-cells! app)
-    (windows/render! (:windows app) app)))
+    (.render renderer backdrop-scene backdrop-camera)))
 
-(defn- draw-frame! [app now]
-  (let [clock (advance-clock! app now)]
-    (placement/advance! app (:elapsed clock))
-    (flights/first-framing! app)
-    (navigation/update! (:controller app) (:elapsed clock))
-    (grid/layout! (:grid app) app @(:state app))
-    (sessions/sync! (:sessions app) app @(:state app))
-    (draw-pages! app now clock)
-    (windows/update-windows! (:windows app) app @(:state app) now)
-    (draw-folder-clouds! app clock)
-    (draw-edges-and-backdrop! app clock)
-    (leak-dive! app now)
-    (flights/frame-when-settled! app)
-    (flights/advance-arrival! app now)
-    (flights/advance-waiting-flight! app)
-    (flights/advance-line-to-keep! app)
-    (maybe-tick-playback! app now)
-    (update-overlay! app now (:theme-key clock))
-    (save-view-state! app now)
-    (report-focus! app now)
-    (render! app)))
+(defn- render-sky-around-board!
+  "All that shows of it. The sky takes longer to draw than the board."
+  [app]
+  (let [^js renderer (:renderer app)
+        viewport-height (camera/viewport-height app)]
+    (.setScissorTest renderer true)
+    (doseq [{:keys [left top width height]} (board/surroundings app)]
+      (.setScissor renderer left (- viewport-height top height) width height)
+      (render-sky! app))
+    (.setScissorTest renderer false)))
+
+(defn- render-cloud!
+  "Then the grid's cells over it, then the windows below the canvas."
+  [app]
+  (grid/assign-layers! app)
+  (pages/draw-bodies! (:page-layer app) (windows/hole-depths (:windows app) app))
+  (render-sky! app)
+  (models/render! (:models app) app)
+  (.render ^js (:renderer app) (:scene app) (:camera app))
+  (grid/render-cells! app)
+  (windows/render! (:windows app) app))
+
+(defn- draw-cloud! [app now clock]
+  (placement/advance! app (:elapsed clock))
+  (flights/first-framing! app)
+  (navigation/update! (:controller app) (:elapsed clock))
+  (grid/layout! (:grid app) app @(:state app))
+  (sessions/sync! (:sessions app) app @(:state app))
+  (draw-pages! app now clock (in-hand app))
+  (windows/update-windows! (:windows app) app @(:state app) now)
+  (draw-models! app now clock)
+  (when (models/framing-due? (:models app) app)
+    (flights/frame-everything! app 1.6))
+  (draw-folder-clouds! app clock)
+  (draw-edges! app clock)
+  (draw-backdrop! app clock)
+  (leak-dive! app now)
+  (flights/frame-when-settled! app)
+  (flights/advance-arrival! app now)
+  (flights/advance-waiting-flight! app)
+  (flights/advance-line-to-keep! app)
+  (maybe-tick-playback! app now)
+  (update-overlay! app now (:theme-key clock))
+  (save-view-state! app now)
+  (render-cloud! app))
+
+(defn- draw-slide-view!
+  "The cloud on the slide at hand, when that shows it."
+  [app now clock]
+  (if-let [view-app (cloud-on-slide/on-view app)]
+    (do (placement/advance! app (:elapsed clock))
+        (cloud-on-slide/aim! view-app (:elapsed clock))
+        (draw-pages! view-app now clock (where-they-belong view-app))
+        (draw-models! view-app now clock)
+        (draw-folder-clouds! view-app clock)
+        (draw-edges! view-app clock)
+        ;; The sky around the board has moved on by this frame already.
+        (draw-backdrop! view-app (assoc clock :elapsed 0))
+        ;; Over a model, the names of pages far behind it are in the way.
+        (labels/update-labels! (:labels view-app) (when (:page-ids (:wanted view-app)) (overlay/label-candidates view-app)))
+        (windows/put-away! (:windows app))
+        (cloud-on-slide/render-in-place! view-app (camera/viewport app) #(render-cloud! view-app)))
+    (cloud-on-slide/forget! app)))
+
+(defn- draw-frame!
+  "The cloud isn't drawn once the board stands in its place, but on a slide
+  that shows it."
+  [app now]
+  (let [clock (advance-clock! app now)
+        board-come (board/advance! app clock)]
+    (if (< board-come 1)
+      (draw-cloud! app now clock)
+      (do (draw-backdrop! app clock)
+          (render-sky-around-board! app)))
+    (when (pos? board-come)
+      (board/update! app (page-look app clock))
+      (when (tour-state/touring? @(:state app))
+        (update-slide-overlay! app now (:theme-key clock)))
+      (board/render! app)
+      (when (= 1 board-come)
+        (draw-slide-view! app now clock)))
+    (report-focus! app now)))
 
 (defn- report-frame-error!
   "Tells the host once for each message."
@@ -652,20 +792,28 @@
       (swap! (:frame app) update :reported-errors (fnil conj #{}) message)
       ((get-in app [:transport :send!]) (protocol/message :view/log {:message message})))))
 
+(defn- drawn-pages
+  "The layers with the pages that show, the board's during a tour."
+  [app]
+  (map :page-layer (cond-> []
+                     (tour-state/touring? @(:state app)) (conj (board/on-board app))
+                     (not (board/covers-cloud? app)) (conj app))))
+
 (defn- moving?
   "Something will look different next frame."
   [app]
   (let [{:keys [pointer drag carried selecting arrival waiting-flight]} @(:frame app)]
-    (boolean (or (:moved? pointer) drag carried selecting arrival waiting-flight
-                 (pages/changed? (:page-layer app))
+    (boolean (or (:moved? pointer) drag carried selecting arrival waiting-flight (board/moving? app)
+                 (some pages/changed? (drawn-pages app))
                  (navigation/flying? (:controller app))
+                 (cloud-on-slide/moving? app)
                  (not (placement/settled? app))
                  (placement/spacing-moving? app)))))
 
 (defn- camera-moved!
   "Keeps frames coming while the camera glides to rest."
   [app]
-  (let [^js camera (:camera app)
+  (let [^js camera (or (cloud-on-slide/shown-camera app) (:camera app))
         {:keys [^js seen-world ^js seen-projection]} @(:frame app)
         moved? (not (and seen-world
                          (.equals seen-world (.-matrixWorld camera))
@@ -677,30 +825,41 @@
     moved?))
 
 (defn- resting?
-  "Frames are costly, and nothing has changed for a moment."
+  "Frames are costly, or the board hides the cloud, and nothing has changed
+  for a moment."
   [app now]
   (let [{:keys [busy-until frame-cost] :or {busy-until 0 frame-cost 0}} @(:frame app)
         costly-milliseconds 6]
-    (and (> frame-cost costly-milliseconds) (> now busy-until) (not (moving? app)))))
+    (and (or (> frame-cost costly-milliseconds) (board/covers-cloud? app)) (> now busy-until) (not (moving? app)))))
 
 (defn- frame-due?
   "A large cloud at rest draws only as often as takes a fifth of the time,
-  or a third while minimaps wait, and at least once a second."
+  a third while minimaps wait, or half while a model moves, and at least
+  once a second. A tour's board at rest draws a few times a second."
   [app now resting]
-  (let [{:keys [drawn-at frame-cost] :or {drawn-at 0 frame-cost 0}} @(:frame app)
+  (let [{:keys [drawn-at frame-cost reduced-motion?] :or {drawn-at 0 frame-cost 0}} @(:frame app)
         ;; A frame this early still counts, so a limit of 30 on a 60 Hz
         ;; display draws every second one.
         early-milliseconds 4
         drawing-share 0.2
+        ;; A sea in motion needs more of them.
+        animated-share 0.5
         building-share 0.35
         longest-wait-milliseconds 1000
+        ;; On a slide at rest only the caret moves, and the sky at the rim.
+        board-wait-milliseconds 250
         environment-wait (if-let [frames-per-second (:frames-per-second (display-settings/shown-environment @(:state app)))]
                            (- (/ 1000 frames-per-second) early-milliseconds)
                            0)
-        resting-wait (if resting
-                       (min longest-wait-milliseconds
-                            (/ frame-cost (if (pages/building? (:page-layer app)) building-share drawing-share)))
-                       0)]
+        building? (some pages/building? (drawn-pages app))
+        resting-wait (cond
+                       (not resting) 0
+                       (and (board/covers-cloud? app) (not building?)) board-wait-milliseconds
+                       :else (min longest-wait-milliseconds
+                                  (/ frame-cost (cond
+                                                  (and (not reduced-motion?) (models/animated? (:models app))) animated-share
+                                                  building? building-share
+                                                  :else drawing-share))))]
     (>= (- now drawn-at) (max environment-wait resting-wait))))
 
 (defn- frame!
@@ -795,6 +954,31 @@
     (.appendChild container (.-domElement renderer))
     renderer))
 
+(defn- outlive-crashes!
+  "Whatever crashes the graphics, in any page of the window, takes the
+  cloud's drawing too. After two crashes the browser refuses to draw for
+  about two minutes and never comes back to it, so this keeps asking."
+  [{:keys [^js renderer ^js container] :as app}]
+  (let [^js canvas (.-domElement renderer)
+        ^js lose-context (.getExtension (.getContext renderer) "WEBGL_lose_context")
+        milliseconds-between-asks 3000
+        asking (atom nil)
+        lost! (fn [lost?]
+                (dom/toggle-class! container "is-drawing-lost" lost?)
+                (dispatch! app [:drawing-lost lost?]))]
+    (.addEventListener canvas "webglcontextlost"
+                       (fn []
+                         (js/clearInterval @asking)
+                         (reset! asking (js/setInterval #(.restoreContext lose-context) milliseconds-between-asks))
+                         (lost! true)))
+    (.addEventListener canvas "webglcontextrestored"
+                       (fn []
+                         (js/clearInterval @asking)
+                         (pages/draw-again! (:page-layer app))
+                         (board/draw-again! app)
+                         (models/draw-again! (:models app))
+                         (lost! false)))))
+
 (defn- initial-frame [night]
   {:night night
    :theme-key (palette/theme-key (sky-state/ink-amount night))
@@ -811,11 +995,10 @@
     (-> (.load (.-fonts js/document) (str "700 16px " text/label-font-family))
         (.then begin! begin!))))
 
-(defn start!
+(defn- start-with!
   "Returns the app map."
-  [^js container transport]
-  (let [renderer (create-renderer container)
-        near-plane 0.5
+  [^js container transport renderer]
+  (let [near-plane 0.5
         far-plane 2000000
         ^js camera (three/PerspectiveCamera. navigation/field-of-view 1 near-plane far-plane)
         ^js scene (three/Scene.)
@@ -835,6 +1018,8 @@
              :folder-layer (folders/create-layer scene)
              :edge-layer (edges/create-layer scene)
              :page-layer (pages/create-layer scene renderer)
+             :board (board/create-board renderer)
+             :cloud-on-slide (cloud-on-slide/create-view (:root hud-instance))
              :labels label-layer
              :results (results/create-layer (:root label-layer))
              :presence (presence-view/create-layer (:root label-layer) dispatch-to-app!)
@@ -842,9 +1027,9 @@
              :inspect-layer (inspect-view/create-layer)
              :find-layer (find-view/create-layer)
              :problem-layer (problems/create-layer)
+             :models (models/create-layer)
              :input (typing/create-input container dispatch-to-app!
-                                         #(let [{:keys [editing buffers]} @(:state @app-holder)]
-                                            (get buffers (:path editing))))
+                                         #(shown/edited-buffer @(:state @app-holder)))
              :controller (navigation/create-controller camera)
              :hud hud-instance
              :grid (grid/create-grid (:root hud-instance) dispatch-to-app!)
@@ -857,10 +1042,27 @@
     (hud/apply-theme! hud-instance (:theme-key frame))
     (resize! app)
     (.observe (js/ResizeObserver. #(resize! app)) container)
+    (outlive-crashes! app)
     (gestures/attach! app)
+    (board-gestures/attach! app)
+    (cloud-on-slide/attach! app)
     (restore-view! app (:view-state transport))
     ((:subscribe! transport) #(on-host-message! app %))
     (hud/update-hud! hud-instance @(:state app))
     (start-frames! app)
     (dispatch! app [:ready])
     app))
+
+(defn start!
+  "Calls `on-start` with the app map. For about two minutes after the
+  graphics crash twice the browser won't draw, and this waits."
+  [^js container transport on-start]
+  (if-let [renderer (try (create-renderer container) (catch :default _error nil))]
+    (on-start (start-with! container transport renderer))
+    (let [milliseconds-between-tries 3000]
+      (dom/replace-children! container
+                             [:p.cannot-draw "Nothing can be drawn in 3D right now. After a crash of the graphics this lasts about two minutes. The cloud then opens by itself."])
+      (js/setTimeout (fn []
+                       (dom/replace-children! container nil)
+                       (start! container transport on-start))
+                     milliseconds-between-tries))))

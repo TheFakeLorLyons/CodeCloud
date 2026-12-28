@@ -89,32 +89,30 @@
                                              (.end response "data: [DONE]\n\n")))))]
        (.listen server port "127.0.0.1" #(fulfill server))))))
 
+(defn- focus-cloud-late!
+  "As VS Code can, just after a picker opens over the cloud."
+  [page]
+  (dom/evaluate page "() => [...document.querySelectorAll('iframe.webview')].find(frame => frame.offsetWidth > 0).focus()"))
+
 (defn- choose-stand-in!
   "Through the pickers, as a person would."
   [page port]
-  (p/let [_ (vscode/run-command! page "CodeCloud: Choose the Assistant's Model" "Another OpenAI-compatible server")
+  (p/let [_ (vscode/run-command! page "CodeCloud: Choose a Model for Tours" "Another OpenAI-compatible server")
           _ (vscode/answer-input! page "Another OpenAI-compatible server" (str "http://127.0.0.1:" port "/v1"))
           _ (vscode/answer-input! page "API key" "")
-          picked (vscode/pick-choice! page "stand-in")]
-    ;; The models' picker closes at once when the cloud's webview takes the
-    ;; focus back from the key's box; the command offers them again.
-    (or picked (vscode/run-command! page "CodeCloud: Choose the Assistant's Model" "stand-in"))))
+          _ (vscode/quick-input-asking! page "Choose a model for tours")
+          _ (focus-cloud-late! page)
+          _ (wait/pause 500)
+          stayed (dom/visible? page ".quick-input-widget")]
+    (check! "the models' picker stays when the cloud takes the focus back" stayed)
+    (vscode/pick-choice! page "stand-in")))
 
-(defn- assistant-pane! [page frame]
-  (p/let [shown (dom/visible? frame ".hud-assistant .assistant-input")]
+(defn- tours-pane! [page frame]
+  (p/let [shown (dom/visible? frame ".hud-tours .compose-input")]
     (when-not shown
       (p/do (vscode/focus-cloud! frame)
-            (.press (.-keyboard page) "q")
-            (wait/until #(dom/visible? frame ".hud-assistant .assistant-input") 10000)))))
-
-(defn- conversation-shown
-  "Once it holds the test's question and answer, or nil."
-  [frame]
-  (p/let [questions (dom/texts frame ".hud-assistant .assistant-question")
-          answers (dom/texts frame ".hud-assistant .assistant-answer")]
-    (when (and (some #(string/includes? % "Where does the cloud start?") questions)
-               (some #(string/includes? % "folder holding") answers))
-      [questions answers])))
+            (.press (.-keyboard page) "t")
+            (wait/until #(dom/visible? frame ".hud-tours .compose-input") 10000)))))
 
 (defn- keeping-the-conversation
   "Closes the cloud's tab and opens it again."
@@ -124,17 +122,17 @@
           _ (check/on-finish! #(.close server))
           chosen (choose-stand-in! page port)
           frame (vscode/enter-cloud! page)
-          _ (assistant-pane! page frame)
-          _ (.click (.locator frame ".hud-assistant .assistant-input"))
+          _ (tours-pane! page frame)
+          _ (.click (.locator frame ".hud-tours .compose-input"))
           _ (.type (.-keyboard page) "Where does the cloud start?" #js {:delay 10})
           _ (.press (.-keyboard page) "Enter")
-          answered (wait/until #(conversation-shown frame) 15000)
+          answered (dom/text-becomes! frame ".model-said" "folder holding")
           _ (vscode/run-command! page "View: Close Editor")
           closed (wait/until #(p/let [open (cloud-tab-active? page)] (not open)) 10000)
           reopened (vscode/enter-cloud! page)
-          _ (assistant-pane! page reopened)
-          kept (wait/until #(conversation-shown reopened) 10000)]
-    (check! "the assistant answers through a model chosen in the pickers" (and chosen answered)
+          _ (tours-pane! page reopened)
+          kept (dom/text-becomes! reopened ".model-said" "folder holding")]
+    (check! "a model chosen in the pickers answers" (and chosen answered)
             {:chosen chosen :answered answered})
     (check! "the conversation outlasts its cloud's tab" (and closed kept) {:closed closed :kept kept})))
 

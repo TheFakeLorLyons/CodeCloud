@@ -2,7 +2,7 @@
   "The page_details tool: one page's definitions, dependencies, and tangles."
   (:require [clojure.string :as string]
             [codecloud.agents.cloud-tools.common :as common]
-            [codecloud.counting :refer [counted]]
+            [codecloud.counting :refer [counted line-span some-of]]
             [codecloud.presentation.page :as page]))
 
 (def ^:private excess-words
@@ -23,7 +23,7 @@
 
 (defn- definition-row [{definition-name :name :keys [kind private? line end-line inbound-count local-count]}]
   (str "  " definition-name " (" (when private? "private ") (string/replace (name (or kind :definition)) "-" " ")
-       (when line (str ", " (common/line-span line end-line))) "): "
+       (when line (str ", " (line-span line end-line))) "): "
        (string/join ", " (remove nil? [(if (pos? (or inbound-count 0))
                                          (str (counted inbound-count "use") " from other pages")
                                          "no uses from other pages")
@@ -83,7 +83,7 @@
   (when-let [hotspots (seq (:hotspots node))]
     (concat ["" "Most tangled forms, worst first:"]
             (for [{hotspot-name :name :keys [path line end-line score excesses]} hotspots]
-              (str "  " hotspot-name " (" (when several-files? (str path ", ")) (common/line-span line end-line) "): complection "
+              (str "  " hotspot-name " (" (when several-files? (str path ", ")) (line-span line end-line) "): complection "
                    (common/hundredths score) (let [reasons (excess-text excesses)] (when (seq reasons) (str ", from " reasons))))))))
 
 (defn- page-details [{:keys [snapshot] :as context} arguments]
@@ -102,7 +102,7 @@
                         (neighbor-lines "Required by" "No page of the cloud requires it."
                                         (remove #{id} (:required-by node)) #(common/edge-note (get edges [% id])))
                         (when-let [external (seq (:external-requires node))]
-                          [(str "Requires from outside the cloud: " (common/some-of (map str external) most-neighbors) ".")])
+                          [(str "Requires from outside the cloud: " (some-of (map str external) most-neighbors) ".")])
                         [""]
                         (definition-lines node several-files? (common/count-argument arguments "limit" 80 1 500))
                         (hotspot-lines node several-files?)))}))))
@@ -122,4 +122,4 @@
    :touched (fn [{:keys [snapshot] :as context} arguments]
               (let [{:keys [id]} (common/find-page context (common/text-argument arguments "page"))]
                 (when id
-                  [{:path (:path (page/primary-file (get-in snapshot [:namespaces id]))) :doing (str "studying " id)}])))})
+                  [{:path (page/primary-path (get-in snapshot [:namespaces id])) :doing (str "studying " id)}])))})

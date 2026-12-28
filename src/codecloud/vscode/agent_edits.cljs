@@ -54,6 +54,14 @@
           :when (and (string? text) (nil? (known-text agent-edits file-path)))]
     (remember! agent-edits file-path text)))
 
+(defn write-text!
+  "A task. For what CodeCloud writes by itself, so that no agent is
+  credited with it."
+  [{:keys [agent-edits]} file-path text]
+  (remember! agent-edits file-path text)
+  (swap! agent-edits assoc-in [:saved (path-key file-path)] (js/Date.now))
+  (files/write-text file-path text))
+
 (defn- learn-touched-files!
   "An agent often edits a file it has just read, with tools of its own."
   [{:keys [agent-edits]} presence-summary]

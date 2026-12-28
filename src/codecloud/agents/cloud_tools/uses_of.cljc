@@ -2,7 +2,7 @@
   "The uses_of tool: every line using a definition."
   (:require [clojure.string :as string]
             [codecloud.agents.cloud-tools.common :as common]
-            [codecloud.counting :refer [counted]]
+            [codecloud.counting :refer [counted line-span]]
             [codecloud.model.uses :as uses]
             [codecloud.presentation.page :as page]))
 
@@ -43,7 +43,7 @@
             heading (str (if (through-requires? node) (str id "/" definition-name) (str definition-name " in " id)) ": "
                          (string/replace (name (or (:kind definition) :definition)) "-" " ")
                          (when (and (:path definition) (not= id (:path definition))) (str " in " (:path definition)))
-                         (when (:line definition) (str ", " (common/line-span (:line definition) (:end-line definition))))
+                         (when (:line definition) (str ", " (line-span (:line definition) (:end-line definition))))
                          ".")
             ;; Several uses on one line share a row.
             line-row (fn [[{:keys [path line comment? declaration?]} :as line-places]]

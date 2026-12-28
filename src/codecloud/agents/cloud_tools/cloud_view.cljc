@@ -2,7 +2,7 @@
   "The cloud_view tool: what the person's filter shows."
   (:require [clojure.string :as string]
             [codecloud.agents.cloud-tools.common :as common]
-            [codecloud.counting :refer [counted]]
+            [codecloud.counting :refer [counted some-of]]
             [codecloud.presentation.page :as page]
             [codecloud.presentation.visibility :as visibility]))
 
@@ -33,7 +33,7 @@
             listed (reduce (fn [{:keys [rows room] :as so-far} [directory ids]]
                              (if (pos? room)
                                {:rows (conj rows (str "  " (common/folder-label directory) " (" (count ids) "): "
-                                                      (common/some-of ids room)))
+                                                      (some-of ids room)))
                                 :room (- room (min room (count ids)))}
                                (update so-far :rows conj (str "  " (common/folder-label directory) " (" (count ids) ")"))))
                            {:rows [] :room limit}

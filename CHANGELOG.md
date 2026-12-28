@@ -1,5 +1,418 @@
 # Changelog
 
+## 0.4.8, pre-alpha
+
+### 0.4.8-hotfix2
+
+BUGFIXES:
+- Claude Code gets your request for a tour as its first message also when you
+  register the hub first and then press **Start Claude Code Here**. It started
+  without it.
+- Closing the list of models without choosing one leaves the agent you ask as it
+  was. The model was asked from then on.
+
+### 0.4.8-hotfix
+
+IMPROVEMENTS:
+- The Assistant's pane is gone, and what it was good for is in the Tours pane.
+  There you see which agents are connected, click the one to ask, connect
+  another, or choose a model of your own by an API key or on your computer. The
+  pane tells when that model is at work, stops it, and shows what it said last.
+- **Ask a connected agent** takes the place of **Ask Claude Code** and
+  **Ask the assistant**. With no agent connected it offers the ways to connect
+  one, and Claude Code started from there gets your request as its first
+  message.
+- A model of your own shows in the cloud by its name, and begins a new
+  conversation with each tour you ask it for.
+- `H` auto-hides the toolbars, which `T` did, and `Q` does nothing. A command
+  for the page in hand is run with Ctrl+Alt+R or from the page's menu, as
+  before, but no longer with `C`.
+
+FEATURES:
+- Keys for the panes that had none: `T` for Tours, `C` for Coworkers, and `V`
+  for Views. The legend and the buttons name them.
+
+Impl details:
+- `presentation.agent-request` lists whom to ask, a model of one's own among the agents, so nothing asks "whom" beside the agent itself.
+- A conversation keeps its turns and what was said last. The entries that only the pane drew, and the links from an answer to places in the code, went with it.
+- `:view/connect-agent` and `:host/start-agent` carry a `:prompt`.
+- The command `codecloud.chooseAssistantModel` is titled **Choose a Model for Tours**. Its id, the setting `codecloud.assistant.cacheLifetime`, and the keys stored for providers stay as they were.
+
+### 0.4.8-13
+
+IMPROVEMENTS:
+- A Blender scene whose script repeats a lot builds faster, the lighthouse by
+  about a sixth, and what is made after much calculating names the right line.
+  The lighthouse's sea named one five lines too early. This needs Python 3.12
+  or later inside Blender, which Blender 5.1 brings, and so do some Linux
+  distributions with older ones. Others build as before.
+- Water and other smooth surfaces mirror the sky of the hour, orange along the
+  crests at dusk and deep blue at night. They mirrored the sky of the day.
+
+FEATURES:
+- A slide can show the cloud itself, above its code or in its place: a model
+  with some of its parts lit up, a page set apart with those it is tied to, or a
+  folder. Drag to turn it, scroll to go nearer, and double-click to go back. The
+  button in its corner goes to the same place in the cloud. A tour names it with
+  `:view`.
+- A tour goes on at the slide where it was left, also after VS Code was closed,
+  and the Tours pane says which slide that is. One that was walked to its end
+  begins at its start again, as does a review that is written anew.
+- Agents hear how many lines each slide shows, and which slides are too long to
+  read easily.
+
+Impl details:
+- A slide's view is the living cloud, drawn once more by a camera of its own into the slide's half of the board. It costs what the cloud costs, waits while a slide is typed in, and a slide without one costs nothing.
+- What two faults of graphics cards need is made in `render.driver-faults` alone. In every browser job `drawing_watch.js` fails a view that sends the card either of them, and the new job `harness-graphics-card` finds the machine's card by itself and compares what it draws with software's.
+
+### 0.4.8-12
+
+BUGFIXES:
+- The mouse's back and forward buttons, and Alt+Left and Alt+Right, go from
+  slide to slide during a tour. They did nothing there.
+
+FEATURES:
+- Slides are on the same trail as the jumps between files. Back from a page
+  that you went to from a slide is that slide, also after leaving the tour, and
+  back from a tour's first slide is the cloud where you started it.
+- A button at the end of a file's name on a slide goes to that file in the
+  cloud, and so does a click on the name, which opened the file beside
+  CodeCloud before.
+- A right-click on a slide's code or a file's name has the menu that the page
+  has in the cloud, with **Go to it in the cloud** first. **Open in the
+  editor** there opens the file beside CodeCloud, at the line under the pointer.
+
+Impl details:
+- `with-tour-steps` in `presentation.navigation` compares the slide shown before and after each event, so every way of going to one is on the trail. A step to the slide just before or after on the trail goes along it, which keeps the trail short.
+- Back to a tour that was left opens its file again, and with that turns **Let the agent write** off, as each opening does.
+
+### 0.4.8-11
+
+IMPROVEMENTS:
+- After a save, only the pages that it changed are colored again. In a cloud of
+  740 pages the view takes a save in about 83 ms, where it took 112.
+
+FEATURES:
+- The lighthouse comes with CodeCloud. **CodeCloud: Open the Lighthouse
+  Example** in the command palette puts a copy in a folder you choose and opens
+  its cloud, where the model starts by itself.
+- A cloud file can name commands of its own for the right-click menu of every
+  page, as `:commands`: a line for the shell, or a VS Code command, and the
+  page it serves, if it does. They stand before those of the setting
+  `codecloud.pageCommands`, which take the same shape.
+- A new cloud file has `:models` and `:commands` in it, commented out, and so
+  has the lighthouse's. Take the semicolons away to see how each works.
+
+Impl details:
+- The right-click menu hands over the command that it shows, not its place in a list, so commands from anywhere run the same way.
+- The browser harness stands with the tests, in `test/codecloud/harness`, a file for each thing that it stands in for.
+- The start of a session, a joined terminal's output, and the assistant's asking are small functions with names, where each was one long one.
+
+### 0.4.8-10
+
+BUGFIXES:
+- A model is built again for data, a picture, or a module saved while a build
+  runs, also when that build is the first to read the file. Such a save was
+  missed, and so were later ones, until the script itself was saved.
+
+IMPROVEMENTS:
+- VS Code's other extensions wait far less while CodeCloud takes up a save.
+  In a project of 800 files, a save keeps them waiting an eighth of a second
+  for a file of a hundred lines, where it took over half a second, and a
+  quarter for one of seven hundred. Now only what the save changes is worked
+  out again.
+- A step through the git history takes half as long.
+
+Impl details:
+- `steps` keeps the results of work that is done again after every edit. The build of a snapshot, from imports to pages, is made of such steps, and working tree and commits share one chain of them.
+- A `.cljc` file without a reader conditional is read once, not once for each platform.
+
+### 0.4.8-9
+
+IMPROVEMENTS:
+- A large cloud moves about twice as smoothly. On a cloud of 740 pages, a frame
+  takes about half the time it did while the camera turns or the pointer moves
+  over pages, and a key typed on a page a sixth less.
+- Everything in the cloud comes to rest as soon as nobody can see it move, so
+  a cloud left alone does less.
+- The cloud of a folder with headers beside their sources keeps its shape as
+  the camera turns.
+- VS Code's other extensions wait about an eighth less while CodeCloud reads
+  the project again after an edit.
+
+Impl details:
+- What the view keeps of a page is a record, copied once a frame. Folder clouds are drawn as instances of one square, and the shaders swing paired pages' clouds and edges around with the camera.
+- `presentation.easing` holds the easing that the pages, the light, the spacing, and the models each had of their own.
+- The `harness-cloud` job waits until rest lasts. It could count what was drawn during the end of a fade, and fail.
+
+### 0.4.8-8
+
+BUGFIXES:
+- A model comes back when VS Code's window is reloaded. Now and then CodeCloud
+  said that it knew no program for it.
+- Names of code within a card's words, or an agent's, are as readable as the
+  words by night. VS Code gave them a dim gray.
+- An added or removed definition is marked as a whole wherever changes show.
+  The mark could begin with the end of the one before it and leave out its own.
+- What was picked on a card is dropped when an agent changes its offer while
+  the tour is closed, as it is while the tour is open.
+- **Ask for a tour of this** leaves out a last line that the selection only
+  reaches the start of.
+
+IMPROVEMENTS:
+- A change that is in the files already can be decided on a tour. **Reject**
+  puts the old code back, **Undo** brings the new code back, and the slide
+  shows both from the start.
+- `tour_cards` alters a card of the same title, and leaves alone what the agent
+  doesn't mention. It replaced the whole card.
+- A slide of a change in very many files shows the first twelve, and says how
+  many more there are.
+
+FEATURES:
+- Review what has changed since the last commit as a tour, with a button in
+  the Tours pane, **Review its changes** in the menu of a page or a folder, or
+  **CodeCloud: Review Changes as a Tour** in the command palette. It is made
+  only when asked for.
+- In a review, a change made alike in many places, such as a new name, is one
+  slide, accepted or rejected once. Asked for again, slides whose change is
+  the same keep your answers. The last slide names deleted files.
+- **Add to a tour** in the menu of a page puts it, or the lines selected on it,
+  on a slide of a tour you choose, or of a new one.
+- Agents get the tool `tour_changes`, which makes such a review. On any slide
+  they can show what they have changed by naming the place, without quoting
+  the old code.
+
+Impl details:
+- `codecloud.model.uncommitted` makes the cards from the snapshot's `:base-text`, by definition, by file, or by folder, whichever gives at most 24.
+- A change has two sides. `change/bring` gives the files either one, and `tour/decision` tells which side a pick stands for. `:was-made?` in the answers file says that the files had the change before.
+- `line-changes/hunks` tells the lines that differ, and moves a block that could begin at several lines to where it reads best.
+- `:gone-files` in the snapshot of the working tree names the files that the last commit has and the folder doesn't.
+- A tool's effects hold `:writes`, a text by path, in place of a single `:write`.
+- New jobs: `harness-review` and `vscode-review`.
+
+### 0.4.8-7
+
+BUGFIXES:
+- Escape closes the Tours pane, as it does the others.
+- The legend's words run into a second line. They ran past its edge.
+
+IMPROVEMENTS:
+- Tours has the Assistant's place in the toolbar and in the dock. The
+  Assistant opens with `Q`, or with **Ask the assistant** in the Coworkers
+  pane, as one of the ways to reach an agent.
+- Enter in the Tours pane asks for the tour, and Shift+Enter starts a line, as
+  in the other boxes.
+- A slide at rest is drawn four times a second in place of sixty, and only as
+  much of the sky as shows around the board.
+- The sky turns from day to night smoothly in a large cloud at rest, too.
+- `codecloud.toolbarColors` names `tours`.
+
+Impl details:
+- Tours use the same parts as the rest of CodeCloud, and new ones they needed are there for all: the dock's panes (`presentation.panes`, `hud.dock`), one box to type in (`hud.compose`), asking an agent for something (`presentation.agent-request`), places and edits in a text (`model.source`), and buttons with only an icon (`icons/button`).
+- `:open-panes` in the state holds which panes are open, in place of five flags.
+- `dom/rebuild!` keeps the focus and the scroll of a pane that is built anew.
+- `common/soon-in-turn!` runs a step in turn with the edits once things rest.
+- The browser tests share `dom/text-becomes!`, `dom/press!`, and `dom/type!`.
+
+### 0.4.8-6
+
+BUGFIXES:
+- A card whose `:kind` is no word is told as a mistake with its line. The
+  board stopped drawing.
+- Notices during a tour stand over the code. They covered the first slide's
+  Begin button.
+- An agent that asks where you are during a tour hears of the tour, and not of
+  the cloud behind the board.
+- The numbers on a card's buttons are readable in VS Code by night. The 2 on
+  **Modify** was light gray on yellow.
+
+IMPROVEMENTS:
+- The invitation to a tour names the agent it is from, and starting it follows
+  that agent.
+- A tour stays at the card it was at when its slides move.
+- CodeCloud's assistant counts as connected until its cloud closes. It left
+  after ten quiet minutes.
+- VS Code keeps the code of a cloud's view in half the memory, about 6 MB less
+  for each cloud.
+
+FEATURES:
+- You can talk on a tour's cards with the agent that gives the tour. The card
+  tells who hears you, and whether they wait for you, are at work, or have
+  left. An answer on another slide is told on the one you are on.
+- Ask for a tour in the Tours pane, or with **Ask for a tour of this** in the
+  menu of a page, a folder, or selected code. The agent you follow gets the
+  request, or Claude Code starts with it in a shell tab.
+- Agents get four tools: `tour_guide`, `tour_view`, `tour_cards`, and
+  `tour_answer`. Slides that don't fit the code are refused, with the reason.
+- An agent in any terminal can do the same through two files, without a
+  connection. The answers file tells what you picked and typed, and what is
+  wrong with a slide.
+- Sketches: cards that show an idea and touch no file until you accept them.
+- **Let the agent write**, on the first slide, has the agent's new changes made
+  at once, each to be undone. It starts off with each tour.
+- A change that an agent makes to a tour's code by itself is told as one from
+  outside the tour.
+- The assistant's models can give tours too.
+
+Impl details:
+- `codecloud.model.tour-writing` changes a tour's file as text, so what a person wrote and spaced in it stays.
+- `codecloud.presentation.tour-agent` tells who is on a tour, and where a request goes. Control characters are taken out of a request, since a file's name can hold them and the request is typed into a shell.
+- `codecloud.presentation.slide-code` finds what a card names in the files, apart from `slide`, which lays it out. The hub's tools check slides with it, so VS Code doesn't load the cloud's layout, layers, and highlighting for that.
+- The first line of an answers file says when it was written. `tour_view` and the guide give a command that ends once that has changed, which wakes Claude Code after its turn.
+- What the hub does for a tour happens in turn with what you do on it, so nothing is lost when both come at once.
+- New jobs: `harness-tour-talk`, `vscode-tour-agent`, in which the job is the agent, and `vscode-assistant`, with a model of its own.
+
+### 0.4.8-5
+
+IMPROVEMENTS:
+- The browser job that types on a slide passes on a slow machine too. It read
+  the slide before a change was drawn, and the harness answered with choices
+  from before the last key.
+- The tests of reading commits wait for the reads to end, not for a set time,
+  and pass on a busy machine too.
+
+FEATURES:
+- 3D models stand in the cloud itself, in front of the sky and among the
+  pages. `:models` in the cloud file names glTF files, and Python scripts that
+  build a scene in Blender.
+- A save of the code, or of a picture or data it reads, builds the model
+  again, in about a second for the lighthouse. The old one stands until the
+  new one is ready, and stays when the code has a mistake, which is told and
+  marked on its line.
+- A click on a part of a Blender scene marks the lines that made it, and a
+  double-click brings that page up beside it. The pointer or the caret on a
+  line lights up what the line made.
+- A model is as large as its cloud calls for, or as `:scale` says.
+- Models can move. Their light, shadows, and reflections follow the sky's
+  time of day.
+- A model can stand around the whole cloud, as a landscape of your own.
+- Any program can make models: `:run` in the cloud file names it, and
+  `runners/README.md` says what it has to do.
+- The lighthouse is an example, in `examples/lighthouse-scene/blender`.
+- `codecloud.blenderPath` says where Blender is, when CodeCloud doesn't find
+  it by itself.
+
+Impl details:
+- `codecloud.render.models` draws models after the sky and before the pages, into the same depth, with a scene and light of their own. Pages, lines, and folder clouds are now hidden by what is before them.
+- Models give way as pages do: near the eye, and before a page being read. They dissolve pixel by pixel, so nothing needs sorting.
+- `codecloud.io.workshop` keeps a maker's program open between builds, and `codecloud.model.makers` lists the makers. VS Code asks before the first run of each command.
+- A model is loaded in meters, and `seats` in `codecloud.presentation.models` gives it a place and a size, which grows in steps with the cloud.
+- Parts of more than 50,000 triangles, and the ground, are asked for at a click and not as the pointer moves.
+- `runners/blender.py` follows the script with `sys.settrace` to note which lines made each object, and stops following code that only calculates.
+- Shadows are kept in a texture with a stencil. VMware's virtual graphics card crashes on the ones three.js makes by itself.
+
+### 0.4.8-4
+
+BUGFIXES:
+- Pages near enough to read keep their colors on VMware's virtual graphics
+  card, which VirtualBox uses too. Some of them turned blue, green, magenta,
+  or white, with round corners or thick edges.
+- The cloud comes back by itself after a crash of the graphics, which any page
+  in VS Code's window can cause for all of them. It stayed white, with a sad
+  face in the corner. After two crashes VS Code refuses to draw for about two
+  minutes, and a notice says so.
+- A cloud opened during those two minutes says why it waits, and then opens.
+  It stayed empty.
+IMPROVEMENTS:
+- The guide to the browser jobs says what drawing in software can't show, and
+  when to use `--gpu`.
+- The browser job that types on a slide passes on a graphics card too. It
+  looked for hidden lines before the slide showed the rejection.
+Impl details:
+- `outlive-crashes!` in `codecloud.render.app` asks the browser for the lost drawing every three seconds, since the browser stops trying after a second crash. The text is drawn again too: a crash empties the canvases it was drawn on.
+- `app/start!` now calls back with the app map, once there is something to draw on.
+- On that card, attributes that are read from one shared buffer go wrong when the buffer holds a single instance. A run of pages now has room for two from the start.
+
+### 0.4.8-3
+
+BUGFIXES:
+- The names that light up while Ctrl is held are as sharp as the code around
+  them again. Since 0.4.8-1 they were drawn as if far away.
+- A slide shows its code while the cloud shows names only, where it used to
+  show only the names of its files.
+- The assistant's model picker, and the one that connects an agent, stay open
+  when VS Code gives the focus back to the cloud just after they open, which
+  used to close them now and then. Esc closes them, and a click elsewhere no
+  longer does.
+IMPROVEMENTS:
+- Modify puts the caret in the change on the slide, where it used to open the
+  file beside CodeCloud. A click on a file's name still opens it there.
+- A change in a long file is found about four times faster, on slides and in
+  the Changes layer.
+- Typing in a long file waits less at every key, in the cloud too, since the
+  nesting of its brackets is counted several times faster.
+- Esc on a slide stops typing first, and leaves the tour when pressed again.
+FEATURES:
+- The code on a tour's slide can be typed in, with the caret, selection,
+  undo, find, and evaluation of the cloud. It is saved on leaving the slide.
+- Typing in the lines that a change proposes makes the change first, as Modify
+  does. Undoing it all leaves the card open again.
+- A part of a file grows as you type in it, and opens where the caret comes to
+  lines that were left out. A click on the ⋯ between two parts shows them too.
+- Ctrl+click on a name shows its definition on the slide, with a Back button.
+- Templates: a tour can name what several of its cards share, such as their
+  kind and buttons. The card that proposes a change and the one that only
+  informs are templates too, which a tour can replace.
+- A card without a change has a Next button.
+Impl details:
+- `codecloud.presentation.kept-parts` moves the parts a slide shows along with the text, and `codecloud.presentation.proposal` has the text a change proposes, until the first key makes it.
+- `codecloud.render.board-gestures` has the pointer and keyboard of a slide. Caret, find, lit names, and results are drawn by the same code as in the cloud, on the board's page layer.
+- The view makes the change at once and tells the host which text it shows, so an answer that comes later takes back no key typed since.
+- The hidden cloud isn't laid out again until the tour ends.
+
+### 0.4.8-2
+
+FEATURES:
+- A tour can propose changes. The slide shows the old lines in red and the new
+  ones in green, and Accept, Modify, or Reject answers it. Modify opens the
+  file at the change.
+- A change names the words it replaces, which have to be in the file once. It
+  is made in every place it names or in none, and a slide whose change doesn't
+  fit the code says why.
+- A changed file is saved when you leave the slide, unless it had unsaved
+  changes of yours before. Undo on the card, or Ctrl+Z in VS Code, takes the
+  change back.
+- A card can have choices of its own: another change, shown before it is made,
+  another slide to go to, or an answer that is only noted down. The number
+  keys press them.
+- The first slide marks each card as open, accepted, changed, or rejected, and
+  can accept or undo several at once, or all of a kind.
+- What you pick is written to a file beside the tour, ending in
+  `.answers.edn`, which an agent can read. A tour you only look at writes
+  nothing.
+Impl details:
+- `codecloud.model.change` finds a change by its words, and takes it back wherever it has moved to. `codecloud.presentation.choices` has the buttons and marks, and `codecloud.vscode.session.choice-messages` makes the changes, all of a card's in one `WorkspaceEdit`.
+- The view sends only the titles and what was picked. The host looks up the change in the tour it read itself.
+- Slides show files the cloud leaves out.
+
+### 0.4.8-1
+
+IMPROVEMENTS:
+- The edge of a page's header is as sharp up close as the rest of the page.
+FEATURES:
+- Tours: slideshows of the code on a whiteboard in the place of the cloud, a
+  blackboard by night. Each slide has its code on the left, scaled to fit and
+  drawn as crisply as in an editor, and a card about it on the right.
+- A slide shows parts of a file, or of several, and leaves out what lies
+  between them. A part is named by its definition, by words in it, or by
+  lines, and the lines the card is about get a tint.
+- The first slide shows all the others small. The arrow keys walk through
+  them, Home goes back to the first, Up and Down go to other tours, and Esc
+  leaves for the cloud, which is as you left it.
+- The bar between code and card can be dragged to give either more room.
+- A tour is one file ending in `.tour.edn`, so any agent that can write a file
+  can write one. When a new one appears, CodeCloud asks whether to start it,
+  in the cloud, or in VS Code while no cloud is in view.
+- While a tour is open, the board follows its file as it is saved, and names
+  the line of a mistake in it.
+- A Tours pane lists the tours in the cloud's folder and makes new ones.
+- `tours/` has a tour of how CodeCloud works, and a guide to writing one.
+Impl details:
+- `codecloud.model.tour` reads the file and `codecloud.model.excerpt` finds the parts. `codecloud.presentation.slide` makes a page of each piece of code, and `codecloud.presentation.tour-state` has the slides, the tours found, and the invitation.
+- `codecloud.render.board` has a scene, a still camera, and a page layer of its own, made for the first tour. The stylesheet says where everything on the board goes, and the drawing reads it from there. The cloud isn't drawn while the board stands in its place.
+- Pages drawn with `:still?` have their text at exactly its size on screen, in place of one of six sizes.
+- The search and the watcher that find `.cld` files find tours too.
+
 ## 0.4.7, pre-alpha
 
 ### 0.4.7-10

@@ -8,8 +8,10 @@
 (defn shifted [[x y z] ^js direction distance]
   [(+ x (* distance (.-x direction))) (+ y (* distance (.-y direction))) (+ z (* distance (.-z direction)))])
 
-(defn viewport [app]
-  (:viewport @(:frame app) {:width 1280 :height 800}))
+(defn viewport
+  "In CSS pixels, of the screen or of a slide's view."
+  [{:keys [viewport frame]}]
+  (or viewport (:viewport @frame {:width 1280 :height 800})))
 
 (defn viewport-height [app]
   (:height (viewport app)))
@@ -69,14 +71,30 @@
 (defn distance-for-pixels-per-unit [app pixels-per-unit]
   (zoom/distance-for-scale pixels-per-unit navigation/field-of-view (viewport-height app)))
 
+(defn point-at-pixels
+  "World point under a screen point, as far away as code shows at `pixels`
+  per line."
+  [app [screen-x screen-y] pixels]
+  (let [{:keys [width height]} (viewport app)
+        {:keys [^js right ^js up ^js forward]} (basis app)
+        ^js eye (.-position ^js (:camera app))
+        depth (distance-for-pixels-per-unit app pixels)
+        world-per-pixel (/ 1 pixels)
+        across (* world-per-pixel (- screen-x (* 0.5 width)))
+        rise (* world-per-pixel (- (* 0.5 height) screen-y))]
+    [(+ (.-x eye) (* depth (.-x forward)) (* across (.-x right)) (* rise (.-x up)))
+     (+ (.-y eye) (* depth (.-y forward)) (* across (.-y right)) (* rise (.-y up)))
+     (+ (.-z eye) (* depth (.-z forward)) (* across (.-z right)) (* rise (.-z up)))]))
+
 (defn open-span
   "[left right] of the view beside the dock, all of it while the dock's
   panes are minimized."
   [app]
   (let [{:keys [width]} (viewport app)
         middle (* 0.5 width)
-        panel-gap 16]
-    (if-let [^js dock (.querySelector js/document ".hud-dock.has-expanded")]
+        panel-gap 16
+        ^js dock (when-not (:viewport app) (.querySelector js/document ".hud-dock.has-expanded"))]
+    (if dock
       (let [^js box (.getBoundingClientRect dock)]
         (if (.closest dock ".is-flipped")
           [(min middle (+ (.-right box) panel-gap)) width]
@@ -150,8 +168,8 @@
   [app [center-x center-y center-z] extents]
   (let [{:keys [^js right ^js up ^js forward]} (basis app)
         {:keys [height]} (viewport app)
-        title-and-timeline-pixels 190
-        open-share (/ (max 200 (- height title-and-timeline-pixels)) height)
+        title-and-timeline-pixels (if (:viewport app) 0 190)
+        open-share (/ (max (min 200 height) (- height title-and-timeline-pixels)) height)
         half-angle-tangent (js/Math.tan (/ (* navigation/field-of-view js/Math.PI) 360))
         tangent-vertical (* open-share half-angle-tangent)
         tangent-horizontal (* half-angle-tangent (/ (open-width app) height))
@@ -171,3 +189,9 @@
   (let [^js raycaster (three/Raycaster.)]
     (.setFromCamera raycaster (three/Vector2. ndc-x ndc-y) (:camera app))
     raycaster))
+
+(defn fly-to!
+  "Brings `position` to the middle of what the side panes leave open."
+  [app position distance duration]
+  (let [{:keys [right]} (basis app)]
+    (navigation/fly-to! (:controller app) (shifted position right (panel-shift app distance)) distance duration)))

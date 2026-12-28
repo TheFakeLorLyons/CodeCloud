@@ -2,6 +2,13 @@
   "The agents connected to the hub, one for each MCP session. Times are
   milliseconds passed in.")
 
+(def assistant-client
+  "The name a model of one's own connects by."
+  "codecloud-assistant")
+
+(defn assistant? [{:keys [client]}]
+  (= assistant-client client))
+
 (def ^:private client-names
   "What people call the clients that introduce themselves so."
   {"claude-code" "Claude Code"
@@ -79,13 +86,19 @@
 (defn closed [roster session-id]
   (dissoc roster session-id))
 
+(defn- stays?
+  "A model of one's own doesn't listen either, but it closes its session
+  itself."
+  [{:keys [calls] :as session}]
+  (and (assistant? session) (pos? calls)))
+
 (defn status
   ":connected, :reconnecting, :connecting, or :gone. An agent that never
   listens is connected for a while after each tool call."
-  [{:keys [streams seen-at listened? calls]} now]
+  [{:keys [streams seen-at listened? calls] :as session} now]
   (let [quiet (- now seen-at)]
     (cond
-      (pos? streams) :connected
+      (or (pos? streams) (stays? session)) :connected
       listened? (if (< quiet reconnect-grace-milliseconds) :reconnecting :gone)
       (pos? calls) (if (< quiet quiet-limit-milliseconds) :connected :gone)
       (< quiet connecting-limit-milliseconds) :connecting
@@ -99,8 +112,8 @@
 (defn next-change
   "Milliseconds until a status changes by itself, or nil."
   [roster now]
-  (let [changes (keep (fn [[_session-id {:keys [streams seen-at listened? calls]}]]
-                        (when (zero? streams)
+  (let [changes (keep (fn [[_session-id {:keys [streams seen-at listened? calls] :as session}]]
+                        (when (and (zero? streams) (not (stays? session)))
                           (let [limit (cond
                                         listened? reconnect-grace-milliseconds
                                         (pos? calls) quiet-limit-milliseconds

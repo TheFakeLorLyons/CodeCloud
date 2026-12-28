@@ -1,18 +1,23 @@
 (ns codecloud.render.hud.dock
   "The dock at the side. Panes minimize to their headers and share the
-  height by weights, set by dragging between them."
+  height by weights, set by dragging between them. A side pane is listed in
+  panes/ids, starts with a pane-header, and draws only while it is open."
   (:require [codecloud.presentation.panes :as panes]
             [codecloud.render.dom :as dom]
             [codecloud.render.icons :as icons]))
 
 (def pane-ids
   "Top to bottom."
-  [:inspector :views :arrange :coworkers :assistant])
+  (into [:inspector] panes/ids))
 
-(defn minimize-button [dispatch pane]
-  [:button.icon-button.pane-minimize {:type "button" :title "Minimize or expand" :aria-label "Minimize or expand"
-                                      :on-click #(dispatch [:toggle-pane-minimized pane])}
-   icons/chevron-up])
+(defn pane-header
+  "`actions` are buttons of the pane's own."
+  [dispatch pane title & actions]
+  [:header.panel-header
+   [:h2 title]
+   actions
+   (icons/button "Minimize or expand" icons/chevron-up #(dispatch [:toggle-pane-minimized pane]) {:class "pane-minimize"})
+   (icons/button "Close" icons/close #(dispatch [:toggle-pane pane]) {:aria-label (str "Close " title)})])
 
 (defn- expanded-slots
   "[[pane-id slot]]."
@@ -84,7 +89,9 @@
   (.add (.-classList pane-root) "dock-pane")
   (.appendChild (get slots pane) pane-root))
 
-(defn update-dock! [{:keys [^js root slots dragging?]} state]
+(defn update-dock!
+  "The inspector opens and minimizes by itself."
+  [{:keys [^js root slots dragging?]} state]
   (let [{:keys [width weights minimized]} (panes/shown-dock state)
         ;; A pane's share before the viewer sets one, in pixels as dragged
         ;; shares are.
@@ -93,13 +100,11 @@
       (.setProperty (.-style root) "--dock-width" (str width "px")))
     (doseq [[pane ^js slot] slots
             :let [^js pane-root (.-lastElementChild slot)
-                  own-minimizing? (= :inspector pane)
-                  minimized? (if own-minimizing?
-                               (.contains (.-classList pane-root) "is-minimized")
-                               (contains? minimized pane))]]
-      (when-not own-minimizing?
+                  inspector-is? (when (= :inspector pane) #(.contains (.-classList pane-root) %))
+                  minimized? (if inspector-is? (inspector-is? "is-minimized") (contains? minimized pane))]]
+      (when-not inspector-is?
         (dom/toggle-class! pane-root "is-minimized" minimized?))
-      (dom/toggle-class! slot "is-shown" (.contains (.-classList pane-root) "is-open"))
+      (dom/toggle-class! slot "is-shown" (if inspector-is? (inspector-is? "is-open") (panes/open? state pane)))
       (dom/toggle-class! slot "is-minimized" minimized?)
       (when-not @dragging?
         (.setProperty (.-style slot) "--pane-weight" (str (get weights pane default-weight)))))

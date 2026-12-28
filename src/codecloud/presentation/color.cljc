@@ -1,7 +1,8 @@
 (ns codecloud.presentation.color
   "Color math in Oklab and Oklch, where equal steps look equal. Colors are
   gamma-encoded [red green blue] from 0 to 1, or [lightness chroma hue]
-  with the hue in degrees.")
+  with the hue in degrees."
+  (:require [codecloud.collections :as collections]))
 
 (defn- linear-from-encoded [component]
   (if (<= component 0.04045)
@@ -79,7 +80,7 @@
                               (if (in-gamut? (oklab->linear-rgb (oklch->oklab [lightness middle hue])))
                                 (recur middle high (dec remaining))
                                 (recur low middle (dec remaining)))))))]
-    (mapv #(encoded-from-linear (max 0 (min 1 %)))
+    (mapv #(encoded-from-linear (collections/clamp 0 1 %))
           (oklab->linear-rgb (oklch->oklab [lightness fitted-chroma hue])))))
 
 (defn rgb->oklch [rgb]

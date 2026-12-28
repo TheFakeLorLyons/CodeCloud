@@ -25,6 +25,6 @@
      :save-view-state! (fn [view-state] (.setState api (pr-str view-state)))}))
 
 (defn init! []
-  (app/start! (js/document.getElementById "codecloud") (vscode-transport)))
+  (app/start! (js/document.getElementById "codecloud") (vscode-transport) identity))
 
 (init!)

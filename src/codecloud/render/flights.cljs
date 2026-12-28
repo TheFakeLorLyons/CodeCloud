@@ -5,6 +5,7 @@
             [codecloud.presentation.zoom :as zoom]
             [codecloud.render.camera :as camera]
             [codecloud.render.grid :as grid]
+            [codecloud.render.models :as models]
             [codecloud.render.navigation :as navigation]
             [codecloud.render.pages :as pages]
             [codecloud.render.placement :as placement]
@@ -16,18 +17,16 @@
   (swap! (:frame app) assoc :examined-id id))
 
 (defn frame-everything!
-  "With the windows, clear of the side panes."
+  "With the windows and models, clear of the side panes."
   [app duration]
   (when (placement/ready? app)
-    (let [all-extents (concat (placement/extents app) (windows/extents (:windows app) app))
+    (let [all-extents (concat (placement/extents app)
+                              (windows/extents (:windows app) app)
+                              (models/extents (:models app)))
           center (placement/center app all-extents)
-          distance (camera/fitting-distance app center all-extents)
-          {:keys [right]} (camera/basis app)]
+          distance (camera/fitting-distance app center all-extents)]
       (examine! app nil)
-      (navigation/fly-to! (:controller app)
-                          (camera/shifted center right (camera/panel-shift app distance))
-                          distance
-                          duration))))
+      (camera/fly-to! app center distance duration))))
 
 (declare offset-function)
 
@@ -63,10 +62,9 @@
     (when-let [position (placement/target-of app id)]
       (let [distance (camera/distance-for-pixels-per-unit
                       app (min (camera/open-fitting-pixels-per-unit app (:width geometry) (:height geometry))
-                               (camera/reading-pixels app)))
-            {:keys [right]} (camera/basis app)]
+                               (camera/reading-pixels app)))]
         (examine! app id)
-        (navigation/fly-to! (:controller app) (camera/shifted position right (camera/panel-shift app distance)) distance 1.0)))))
+        (camera/fly-to! app position distance 1.0)))))
 
 (defn- to-versions-middle
   "How far left of a line's code its two versions meet, side by side."
@@ -339,6 +337,55 @@
               :destination (if line-rows
                              (camera/shifted middle right (- (camera/panel-shift app distance)))
                              middle)})
+      (pivot-on-lift! app distance))))
+
+(defn- side-span
+  "[left right] of the open view beside the model, on its roomier side, or
+  half of the view when it leaves little."
+  [app window-id]
+  (let [[open-left open-right] (camera/open-span app)
+        [model-left model-right] (or (models/screen-span (:models app) app window-id) [open-right open-right])
+        margin 20
+        open-width (- open-right open-left)
+        least-share 0.35
+        before [(+ open-left margin) (- (min open-right model-left) margin)]
+        after [(+ (max open-left model-right) margin) (- open-right margin)]
+        width (fn [[left right]] (- right left))
+        roomier (if (>= (width before) (width after)) before after)]
+    (if (>= (width roomier) (* least-share open-width))
+      roomier
+      [(+ open-left margin) (+ open-left (* 0.5 open-width))])))
+
+(defn lift-beside!
+  "Brings a page up beside a model, filling the side, with the line in the
+  middle when the page is taller than the view."
+  [app {:keys [namespace-id path line window-id]}]
+  (when-let [{:keys [geometry] :as visual} (get-in @(:frame app) [:visuals namespace-id])]
+    (let [[left right] (side-span app window-id)
+          [open-left open-right] (camera/open-span app)
+          {view-width :width view-height :height} (camera/viewport app)
+          reading (camera/reading-pixels app)
+          smallest-text-share 0.55
+          pixels-per-unit (max (* smallest-text-share reading) (min reading (/ (- right left) (:width geometry))))
+          distance (camera/distance-for-pixels-per-unit app pixels-per-unit)
+          ;; One wider than its side covers some of the model instead of
+          ;; leaving the view.
+          margin 20
+          half-width (* 0.5 pixels-per-unit (:width geometry))
+          center-x (-> (* 0.5 (+ left right))
+                       (min (- open-right margin half-width))
+                       (max (+ open-left margin half-width)))
+          [_ line-y] (page/line-point visual path line)
+          ;; How far the page can slide and still fill the height.
+          spare (max 0 (* 0.5 (- (:height geometry) (/ (* 0.8 view-height) pixels-per-unit))))
+          across (/ (- center-x (* 0.5 view-width)) pixels-per-unit)
+          {:keys [right up]} (camera/basis app)]
+      (swap! (:frame app) assoc-in [:lifts :page]
+             {:id namespace-id
+              :beside-model? true
+              :destination (-> (camera/point-ahead app distance)
+                               (camera/shifted right across)
+                               (camera/shifted up (max (- spare) (min spare (- line-y)))))})
       (pivot-on-lift! app distance))))
 
 (defn lift-folder! [app directory]

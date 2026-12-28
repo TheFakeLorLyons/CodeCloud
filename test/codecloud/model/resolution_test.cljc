@@ -22,19 +22,21 @@
      :requirements []
      :imports (if (= path importing-path) [(assoc import-entry :line 1 :binds [])] [])}))
 
+(defn- resolved-files [file-facts manifests]
+  (:file-facts (resolution/resolve-imports nil languages/adapters file-facts manifests {})))
+
 (defn- resolved-target
   "A path, or [:external specifier]."
   ([paths importing-path import-entry] (resolved-target paths importing-path import-entry []))
   ([paths importing-path import-entry manifest-facts]
-   (let [resolved (resolution/resolve-imports languages/adapters (facts-of paths importing-path import-entry) manifest-facts)
+   (let [resolved (resolved-files (facts-of paths importing-path import-entry) manifest-facts)
          requirement (first (:requirements (first (filter #(= importing-path (:path %)) resolved))))]
      (if (:external? requirement) [:external (:target requirement)] (:target requirement)))))
 
 (deftest an-unknown-resolver-fails-loudly
   (is (thrown-with-msg? #?(:clj Exception :cljs ExceptionInfo) #"No resolver named :nonsense"
-                        (resolution/resolve-imports languages/adapters
-                         (facts-of ["src/a.py" "src/b.py"] "src/a.py" {:specifier "b" :kind :import :resolver :nonsense})
-                         []))))
+                        (resolved-files (facts-of ["src/a.py" "src/b.py"] "src/a.py" {:specifier "b" :kind :import :resolver :nonsense})
+                                        []))))
 
 (deftest joins-paths
   (is (= "a/c.js" (source/joined "a/b" "../c.js")))
@@ -84,8 +86,7 @@
   (let [importing (fn [bind] {:path "play.js" :language :javascript
                               :imports [{:specifier "./level.js" :kind :import :resolver :javascript :binds [bind]}]})
         references (fn [bind]
-                     (:resolved-references (first (resolution/resolve-imports languages/adapters
-                                                   [(importing bind) {:path "level.js" :language :javascript :default-name "Level"}] []))))]
+                     (:resolved-references (first (resolved-files [(importing bind) {:path "level.js" :language :javascript :default-name "Level"}] []))))]
     (is (= {"level.js" {"Level" 3}} (references {:local "Floor" :name "default" :uses {nil 2 "generate" 1}})))
     (is (= {"level.js" {}} (references {:local "Floor" :name "default" :passed-on? true}))
         "one a file only passes on is not a use")))
@@ -131,7 +132,7 @@
   "{[path target] {name uses}}."
   [& file-facts]
   (into {}
-        (for [{:keys [path requirements]} (resolution/resolve-imports languages/adapters file-facts [])
+        (for [{:keys [path requirements]} (resolved-files file-facts [])
               {:keys [target kind binds]} requirements
               :when (= :shared kind)]
           [[path target] (into {} (map (fn [{:keys [uses] local :local}] [local (get uses nil)])) binds)])))
@@ -159,10 +160,10 @@
   (let [taking (fn [& names] {:specifier "game" :resolver :shared-names :kind :import :line 1 :scope :game :drop-unresolved? true
                               :binds (mapv (fn [taken] {:local taken :name taken :uses {nil 1}}) names)})
         targets (fn [file-import]
-                  (let [[importing] (resolution/resolve-imports languages/adapters [(sharing-facts "a" [] {} {:imports [file-import]})
-                                                                 (sharing-facts "b" ["roll"] {} {:shares-in [:game]})
-                                                                 (sharing-facts "c" ["carve"] {} {:shares-in [:game]})]
-                                                                [])]
+                  (let [[importing] (resolved-files [(sharing-facts "a" [] {} {:imports [file-import]})
+                                                    (sharing-facts "b" ["roll"] {} {:shares-in [:game]})
+                                                    (sharing-facts "c" ["carve"] {} {:shares-in [:game]})]
+                                                   [])]
                     (into {} (map (juxt :target #(mapv :name (:binds %)))) (:requirements importing))))]
     (is (= {"b" ["roll"] "c" ["carve"]} (targets (taking "roll" "carve" "missing"))))
     (is (= {} (targets (taking "missing"))))))

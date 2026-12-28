@@ -34,6 +34,11 @@
       (let [called (-> opened (roster/called "second" (* 4 minute)) (roster/called "second" (* 5 minute)))]
         (is (= [["opencode" 2 :connected]] (map (juxt :name :calls :status) (roster/present-agents called (* 14 minute)))))
         (is (empty? (roster/present-agents called (* 16 minute))))))
+    (testing "CodeCloud's assistant is connected until it closes its session"
+      (let [asked (-> opened (roster/opened "ours" {"name" roster/assistant-client} "2025-06-18" 0) (roster/called "ours" 1))]
+        (is (= ["ours"] (map :session (roster/present-agents asked (* 60 minute)))))
+        (is (nil? (roster/next-change asked (* 60 minute))))
+        (is (empty? (roster/present-agents (roster/closed asked "ours") (* 60 minute))))))
     (testing "an ended session leaves, and changes to unknown sessions change nothing"
       (is (= ["second"] (keys (roster/closed opened "first"))))
       (is (= opened (roster/seen opened "missing" 5)))

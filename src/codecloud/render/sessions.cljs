@@ -41,8 +41,7 @@
   "Grows the last entry, so a stream of output costs little. Follows the
   newest when scrolled to the end."
   [^js log-element shown log]
-  (let [end-slack 24
-        following? (< (- (.-scrollHeight log-element) (.-scrollTop log-element) (.-clientHeight log-element)) end-slack)
+  (let [following? (dom/at-end? log-element)
         first-number (:number (first log))
         last-number (:number (peek log))
         [dropped kept] (split-with #(< (:number %) (or first-number js/Infinity)) (:rendered @shown))
@@ -65,7 +64,7 @@
                                (map #(shown-entry log-element %)))
                          log))))
     (when following?
-      (set! (.-scrollTop log-element) (.-scrollHeight log-element)))))
+      (dom/scroll-to-end! log-element))))
 
 ;; Typing into a log's line
 
@@ -223,6 +222,9 @@
 
 (defn clear! [{:keys [state]} tab]
   (some-> (get-in @state [:views tab :terminal]) terminal-view/clear!))
+
+(defn paste! [{:keys [state]} {:keys [tab text]}]
+  (some-> (get-in @state [:views tab :terminal]) (terminal-view/paste! text)))
 
 ;; Where each view stands
 

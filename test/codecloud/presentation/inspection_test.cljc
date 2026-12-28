@@ -36,6 +36,10 @@
                                              {:line 0 :start (count before) :text token-text}))
         before)))
 
+(deftest a-name-that-is-not-marked-is-read-as-a-word
+  (is (= "soil" (inspection/word-at token-lines [4 36] :clojure)))
+  (is (nil? (inspection/word-at token-lines [4 26] :clojure)) "a number isn't one"))
+
 (deftest a-marked-name-is-read-with-its-mark
   (let [name-at (fn [language-id lines line column]
                   (when-let [{:keys [name start end text]} (inspection/name-at (highlight/tokenize-lines language-id lines)

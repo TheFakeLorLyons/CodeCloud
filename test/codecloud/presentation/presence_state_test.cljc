@@ -1,5 +1,6 @@
 (ns codecloud.presentation.presence-state-test
   (:require [clojure.test :refer [deftest is testing]]
+            [codecloud.agents.roster :as roster]
             [codecloud.presentation.presence-state :as presence-state]))
 
 (def ^:private minute 60000)
@@ -110,17 +111,21 @@
     (is (nil? (presence-state/chip-words presence-state/initial)))))
 
 (deftest changes-to-open-files-raise-notices
-  (let [[first-notices first-latest] (presence-state/change-notices [opencode] #{"src/app/db.clj"} #{} nil)]
+  (let [[first-notices first-latest] (presence-state/change-notices [opencode] {:open-paths #{"src/app/db.clj"} :dirty-paths #{}} nil)]
     (is (= [] first-notices) "a view opening late raises nothing for changes made before")
     (is (= (* 3 minute) first-latest))
     (let [later (update opencode :changes conj {:path "src/app/db.clj" :start 9 :end 9 :added 1 :removed 1 :at (* 4 minute)})
-          [notices latest] (presence-state/change-notices [later claude] #{"src/app/db.clj"} #{} first-latest)]
+          [notices latest] (presence-state/change-notices [later claude] {:open-paths #{"src/app/db.clj"} :dirty-paths #{}} first-latest)]
       (is (= ["opencode changed src/app/db.clj, which is open here."] notices))
       (is (= (* 4 minute) latest))
       (is (= ["opencode changed src/app/db.clj on disk while edits made here are unsaved. Saving them, VS Code asks whether to overwrite the agent's change."]
-             (first (presence-state/change-notices [later claude] #{"src/app/db.clj"} #{"src/app/db.clj"} first-latest)))
-          "a change under unsaved edits says what saving them will do"))
-    (is (= [] (first (presence-state/change-notices [opencode] #{"src/app/core.clj"} #{} 0)))
+             (first (presence-state/change-notices [later claude] {:open-paths #{"src/app/db.clj"} :dirty-paths #{"src/app/db.clj"}}
+                                                   first-latest)))
+          "a change under unsaved edits says what saving them will do")
+      (is (= ["opencode changed src/app/db.clj by itself, outside the tour."]
+             (first (presence-state/change-notices [later claude] {:open-paths #{} :dirty-paths #{} :tour-paths #{"src/app/db.clj"}}
+                                                   first-latest)))))
+    (is (= [] (first (presence-state/change-notices [opencode] {:open-paths #{"src/app/core.clj"} :dirty-paths #{}} 0)))
         "a change to a file not open here raises nothing")))
 
 (deftest the-camera-keeps-up-with-the-agent-followed
@@ -198,3 +203,11 @@
         (is (nil? (presence-state/at-work waiting "opencode")) "nor is a wait for another program's agent")))
     (testing "another agent's presence says nothing of Claude Code"
       (is (nil? (presence-state/at-work (received presence-state/initial [opencode]) "Claude Code"))))))
+
+(deftest a-tour-is-from-an-agent
+  (let [assistant {:id "session-3" :name "Assistant" :client roster/assistant-client :present? true}
+        maker (fn [& agents] (:id (presence-state/tour-maker {:agents (vec agents)} "a.tour.edn")))]
+    (is (= "session-1" (maker opencode (assoc claude :tour "a.tour.edn")) (maker claude)))
+    (is (nil? (maker opencode claude)))
+    (is (= "session-1" (maker claude assistant)) "the assistant writes none by itself")
+    (is (nil? (maker)))))

@@ -21,4 +21,5 @@
      :in-view (vec (take most-reported in-view))
      :view-filter (:view-filter state)
      :visible-count (count (:visible-ids state))
-     :arrangement (:arrangement state)}))
+     :arrangement (:arrangement state)
+     :tour (some-> (:tour state) (select-keys [:slide :agent-writes?]))}))

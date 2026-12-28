@@ -105,25 +105,24 @@
             (.set label-of-visual visual label)
             label)))))
 
-(defn- page-labels
-  "For pages too far away to read their name band."
-  [app state lifting?]
+(defn- page-label-candidate
+  "For a page too far away to read its name band."
+  [{:keys [id visual on-screen? pixels-per-unit screen-x screen-y half-height-pixels opacity depth leaving?]}
+   {:keys [hovered-id]} lifting?]
   (let [readable-pixels 9
+        least-opacity 0.12
         label-gap 3]
-    (for [page-object (pages/all-pages (:page-layer app))
-          :let [{:keys [id visual on-screen? pixels-per-unit screen-x screen-y half-height-pixels opacity]} page-object]
-          :when (and on-screen? (< pixels-per-unit readable-pixels) (> (or opacity 0) 0.12)
-                     (not (:leaving? page-object))
-                     (not (and lifting? (< (:emphasis visual 1) 0.5))))]
+    (when (and on-screen? (< pixels-per-unit readable-pixels) (> opacity least-opacity) (not leaving?)
+               (not (and lifting? (< (:emphasis visual 1) 0.5))))
       {:label (page-label id visual)
        :x screen-x
-       :y (- screen-y (max 0 half-height-pixels) label-gap)
-       :depth (:depth page-object)
+       :y (- screen-y half-height-pixels label-gap)
+       :depth depth
        ;; Hovered and lifted pages first, then pages in a cycle, the top of a
        ;; ranked wall, and large, important pages.
        :priority (+ (:importance visual 0)
                     (* 0.004 half-height-pixels)
-                    (if (or (= id (:hovered-id state)) (:lifted? visual)) 10 0)
+                    (if (or (= id hovered-id) (:lifted? visual)) 10 0)
                     (if (:cyclic? visual) 0.5 0)
                     (if-let [rank (:rank visual)] (/ 4 rank) 0))})))
 
@@ -151,12 +150,12 @@
   [app]
   (let [state @(:state app)
         lifting? (seq (:lifts @(:frame app)))]
-    {:candidates (remove (fn [{:keys [x y]}] (grid/covers? app x y))
-                         (concat (when (arrangement/shows-folder-clouds? (:arrangement state))
-                                   (folder-labels app lifting?))
-                                 (when-not (= :names (:display-mode state))
-                                   (page-labels app state lifting?))
-                                 (windows/label-candidates (:windows app) app)))
+    {:candidates (cond->> (cond-> (into [] (windows/label-candidates (:windows app) app))
+                            (arrangement/shows-folder-clouds? (:arrangement state))
+                            (into (folder-labels app lifting?))
+                            (not= :names (:display-mode state))
+                            (into (keep #(page-label-candidate % state lifting?)) (pages/all-pages (:page-layer app))))
+                   (grid/shown-area app) (remove (fn [{:keys [x y]}] (grid/covers? app x y))))
      :clear? (clear-test app)}))
 
 (defn refresh-hover!
@@ -166,7 +165,7 @@
     (when (and (:moved? pointer) (nil? drag) (nil? carried))
       (swap! (:frame app) assoc-in [:pointer :moved?] false)
       (let [hit (when (:inside? pointer) (gestures/pick app (:ndc-x pointer) (:ndc-y pointer)))
-            hover (when hit (select-keys hit [:kind :id :node :origin :path]))
+            hover (when hit (select-keys hit [:kind :id :node :origin :path :part :source :place]))
             previous (:hover @(:frame app))]
         (inspect-view/refresh! app hit (gestures/readable-code? hit))
         (swap! (:frame app) #(cond-> (assoc % :hover hover)
@@ -187,7 +186,7 @@
   (when (:carried @(:frame app))
     (set! (.. ^js (.-domElement ^js (:renderer app)) -style -cursor) "grabbing")))
 
-(defn- line-problems [state {:keys [origin]}]
+(defn line-problems [state {:keys [origin]}]
   (let [line (dec (:line origin 0))
         rank {:error 0 :warning 1 :information 2 :hint 3}]
     (sort-by (comp rank :severity)
@@ -222,4 +221,5 @@
                           :rank (get-in visuals [(:id hover) :rank])
                           :ranked-by (:label (arrangement/arrangement (:arrangement state)))
                           :moved? (contains? (:moved-pages state) (:id hover)))
+        :part hover
         nil))))

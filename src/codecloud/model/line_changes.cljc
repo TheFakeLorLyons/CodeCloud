@@ -160,14 +160,28 @@
         (into between)
         (into (map (fn [offset] [(+ old-to offset) (+ new-to offset)])) (range trailing)))))
 
-(defn- shared-lines
-  "[[old-index new-index]] over both versions."
+(defn shared-lines
+  "[[old-index new-index]] over both versions. Only what differs between
+  their starts and ends is numbered, which in a long file is most of the
+  work."
   [old-lines new-lines]
-  (let [[old-numbers new-numbers] (line-numbers old-lines new-lines)]
-    (matched-pairs old-numbers new-numbers 0 (count old-lines) 0 (count new-lines))))
+  (let [old-count (count old-lines)
+        new-count (count new-lines)
+        shorter-count (min old-count new-count)
+        leading (run-length (fn [index] (and (< index shorter-count) (= (nth old-lines index) (nth new-lines index)))))
+        trailing (run-length (fn [from-end]
+                               (and (< from-end (- shorter-count leading))
+                                    (= (nth old-lines (- old-count from-end 1)) (nth new-lines (- new-count from-end 1))))))
+        old-end (- old-count trailing)
+        new-end (- new-count trailing)
+        [old-numbers new-numbers] (line-numbers (subvec (vec old-lines) leading old-end) (subvec (vec new-lines) leading new-end))]
+    (-> (mapv (fn [index] [index index]) (range leading))
+        (into (map (fn [[old-index new-index]] [(+ leading old-index) (+ leading new-index)]))
+              (matched-pairs old-numbers new-numbers 0 (- old-end leading) 0 (- new-end leading)))
+        (into (map (fn [index] [(+ old-end index) (+ new-end index)])) (range trailing)))))
 
-(defn- hunks
-  "[{:removed :added}], each a range of line indexes."
+(defn- between-shared
+  "What `hunks` tells, as the matching left it."
   [old-lines new-lines]
   (let [end-of-both [(count old-lines) (count new-lines)]
         matches (shared-lines old-lines new-lines)]
@@ -181,16 +195,52 @@
                (inc new-index)
                (if (and (= old-next old-index) (= new-next new-index))
                  found
-                 (conj found {:removed (range old-next old-index) :added (range new-next new-index)})))
+                 (conj found {:old [old-next old-index] :new [new-next new-index]})))
         found))))
+
+(defn- best-shift
+  "How far to move a run of added or removed `lines`, [from to], which can
+  often begin a few lines earlier or later just as well. Best is after an
+  empty line, as a new definition does, then at one, then as late as it
+  can. `above` and `below` are how many shared lines it can move over."
+  [lines [from to] above below]
+  (let [blank? #(string/blank? (nth lines %))
+        up (run-length (fn [step] (and (< step above) (= (nth lines (- from step 1)) (nth lines (- to step 1))))))
+        down (run-length (fn [step] (and (< step below) (= (nth lines (+ from step)) (nth lines (+ to step))))))
+        reads-well (fn [shift]
+                     (let [start (+ from shift)]
+                       (cond
+                         (blank? start) 1
+                         (or (zero? start) (blank? (dec start))) 2
+                         :else 0)))]
+    (apply max-key reads-well (range (- up) (inc down)))))
+
+(defn hunks
+  "[{:old [from to] :new [from to]}] of the lines that differ, as indexes,
+  `to` being the first line after them."
+  [old-lines new-lines]
+  (let [old-count (count old-lines)]
+    (loop [[{[old-from old-to :as old] :old [new-from new-to :as new] :new :as hunk} & more] (between-shared old-lines new-lines)
+           found []]
+      (if (nil? hunk)
+        found
+        (let [old-before (if-let [before (peek found)] (inc (second (:old before))) 0)
+              old-after (if-let [after (first more)] (dec (first (:old after))) old-count)
+              above (- old-from old-before)
+              below (- old-after old-to)
+              shift (cond
+                      (= old-from old-to) (best-shift new-lines new above below)
+                      (= new-from new-to) (best-shift old-lines old above below)
+                      :else 0)]
+          (recur more (conj found (update-vals hunk (partial mapv #(+ shift %))))))))))
 
 ;; Measuring a change
 
 (defn change-counts
   "{:changes :changed-lines}. Code replaced by other code is one change."
   [old-lines new-lines]
-  (let [edited-spots (hunks old-lines new-lines)
-        lines-taken (fn [{:keys [removed added]}] (max (count removed) (count added)))]
+  (let [edited-spots (between-shared old-lines new-lines)
+        lines-taken (fn [{[old-from old-to] :old [new-from new-to] :new}] (max (- old-to old-from) (- new-to new-from)))]
     {:changes (count edited-spots)
      :changed-lines (reduce + 0 (map lines-taken edited-spots))}))
 
@@ -308,22 +358,17 @@
   "Steps in order, each {:kind :same, :changed, :removed, or :added} with
   its :old and :new line indexes."
   [old-lines new-lines]
-  (let [matches (shared-lines old-lines new-lines)]
-    (loop [remaining (seq (conj matches [(count old-lines) (count new-lines)]))
+  (let [end-of-both {:old [(count old-lines)] :new [(count new-lines)]}]
+    (loop [[{[old-from old-to] :old [new-from new-to] :new} & more] (conj (hunks old-lines new-lines) end-of-both)
            old-next 0
            new-next 0
-           steps (transient [])]
-      (if-let [[old-index new-index] (first remaining)]
-        (let [hunk (if (and (= old-next old-index) (= new-next new-index))
-                     []
-                     (hunk-steps old-lines new-lines old-next old-index new-next new-index))]
-          (recur (next remaining)
-                 (inc old-index)
-                 (inc new-index)
-                 (cond-> (reduce conj! steps hunk)
-                   ;; The last bound is the end of both, not a shared line.
-                   (next remaining) (conj! {:kind :same :old old-index :new new-index}))))
-        (persistent! steps)))))
+           steps []]
+      (let [steps (into steps
+                        (map (fn [offset] {:kind :same :old (+ old-next offset) :new (+ new-next offset)}))
+                        (range (- old-from old-next)))]
+        (if old-to
+          (recur more old-to new-to (into steps (hunk-steps old-lines new-lines old-from old-to new-from new-to)))
+          steps)))))
 
 (defn changed-spans
   "[[old-start old-end] [new-start new-end]], what is left past the shared

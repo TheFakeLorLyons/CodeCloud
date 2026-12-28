@@ -2,7 +2,7 @@
   "A stand-in for Claude Code's command line. `mcp get`, `add`, and `remove`
   keep the registration in the file CODECLOUD_STANDIN_CONFIG names. As an
   agent it connects to the hub in `--mcp-config`'s file, else to the
-  registered one."
+  registered one, and repeats the first message it was started with."
   (:require ["fs" :as fs]
             [clojure.string :as string]
             [codecloud.e2e.agent :as agent]
@@ -39,6 +39,8 @@
   (if-let [hub (or (hub-in-config-file arguments) (agent/registration config-file))]
     (p/let [_ (agent/connect! hub)]
       (println "Claude Code (stand-in) connected to CodeCloud's hub")
+      (when-not (string/starts-with? (str (first arguments) "--") "--")
+        (println (str "It was asked: " (first arguments))))
       ;; Stays connected until the terminal or the driver stops it.
       (js/setInterval (fn []) 60000)
       nil)

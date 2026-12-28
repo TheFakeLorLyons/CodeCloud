@@ -37,7 +37,9 @@
      [:span.tooltip-problem-message message]
      (when (seq reporter) [:span.tooltip-problem-source reporter])]))
 
-(defn- tooltip-content [{:keys [kind node origin folder rank ranked-by moved? unit-words editable? history? problems]}]
+(defn- tooltip-content [{:keys [kind node path origin folder rank ranked-by moved? unit-words editable? history? problems
+                                part place namespace-id]
+                         model-source :source}]
   (case kind
     :namespace (let [{:keys [metrics parse-error?]} node]
                  (list [:strong (words/name-heading (scene/label-parts node))]
@@ -70,10 +72,20 @@
                         alt-name (if mac? "Option" "Alt")]
                     [:span.tooltip-hint (str "Hold " key-name " over a name to see its definition, "
                                              key-name "-click to go there" (when history? " as it is now") ", and " alt-name "+Left to come back")])))
+    :seam (list [:span.tooltip-hint "Click to show the lines left out here"])
+    :name (list [:strong path]
+                [:span.tooltip-hint (if namespace-id
+                                      "Click to go to it in the cloud, right-click for more"
+                                      "Click to open the file beside CodeCloud, since the cloud leaves it out")])
     :folder (list [:strong (words/name-heading folder)]
                   [:span (let [[singular plural] (or unit-words ["namespace" "namespaces"])]
                            (counting/counted (count (:member-ids folder)) singular plural))]
                   [:span.tooltip-hint "Click to bring closer"])
+    :part (list [:strong (:name part)]
+                (when place [:span (str "Made at " (source/file-name (:path place)) ", line " (:line place))])
+                [:span.tooltip-hint (if place
+                                      "Click to mark the lines that made it, double-click to bring them here"
+                                      (str "Of " (source/file-name model-source)))])
     nil))
 
 (defn place-beside-pointer!

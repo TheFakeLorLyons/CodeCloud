@@ -197,7 +197,9 @@
 
 ;; Comparing texts
 
-(defn- common-prefix [first-text second-text]
+(defn common-prefix
+  "How many characters both begin with."
+  [first-text second-text]
   (let [limit (min (count first-text) (count second-text))]
     (loop [index 0]
       (if (and (< index limit) (= (character-code first-text index) (character-code second-text index)))
@@ -653,8 +655,8 @@
              :close close
              :matched? (= (get bracket-partners open-text) close-text)}))))))
 
-(defn- selected-lines
-  "Leaves out a line the selection only reaches the start of."
+(defn selected-lines
+  "As indexes. Leaves out a line the selection only reaches the start of."
   [current]
   (let [[[start-line] [end-line end-column]] (ordered current)]
     (range start-line (inc (if (and (> end-line start-line) (zero? end-column)) (dec end-line) end-line)))))

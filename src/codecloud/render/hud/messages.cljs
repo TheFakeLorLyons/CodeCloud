@@ -1,7 +1,9 @@
 (ns codecloud.render.hud.messages
   "Reading progress, a chord waiting for its second key, notices, and the
   empty cloud's message."
-  (:require [codecloud.render.dom :as dom]
+  (:require [codecloud.model.tour :as tour]
+            [codecloud.presentation.presence-state :as presence-state]
+            [codecloud.render.dom :as dom]
             [codecloud.render.icons :as icons]))
 
 (defn- chord-status [first-key]
@@ -22,20 +24,31 @@
                (let [^js fill (dom/find-in root ".status-fill")]
                  (set! (.. fill -style -width) (str (* 100 (or (:progress shown) 0)) "%")))))})
 
+(defn- invitation-notice [dispatch {:keys [path] :as invitation} maker-name]
+  (let [[whose what] (tour/invitation-words maker-name invitation)]
+    [:p.notice.tour-invitation
+     [:span [:b whose] what]
+     [:button.action-button.is-primary {:type "button" :on-click #(dispatch [:start-tour path])} "Start"]
+     [:button.action-button {:type "button" :title "It waits in the Tours pane" :on-click #(dispatch [:put-off-tour])} "Later"]]))
+
 (def notices-panel
   {:id :notices
    :mount (fn [_dispatch]
             {:root (dom/element [:div.hud-notices {:role "status"}])})
-   :update (fn [{:keys [root dispatch shown]} {:keys [notices]}]
-             (dom/on-change! shown :notices notices
-                             #(dom/replace-children!
-                               root
-                               (map-indexed (fn [index notice]
-                                              [:p.notice [:span notice]
-                                               [:button.icon-button {:aria-label "Dismiss"
-                                                                     :on-click (fn [_] (dispatch [:dismiss-notice index]))}
-                                                icons/close]])
-                                            notices))))})
+   :update (fn [{:keys [root dispatch shown]} {:keys [notices tours presence drawing-lost?]}]
+             (let [{:keys [later? path] :as invitation} (:invitation tours)
+                   maker-name (when invitation (:name (presence-state/tour-maker presence path)))]
+               (dom/on-change! shown :notices [notices invitation maker-name drawing-lost?]
+                               #(dom/replace-children!
+                                 root
+                                 (list
+                                  (when drawing-lost?
+                                    [:p.notice [:span "The graphics crashed. The cloud comes back by itself, within about two minutes."]])
+                                  (when (and invitation (not later?)) (invitation-notice dispatch invitation maker-name))
+                                  (map-indexed (fn [index notice]
+                                                 [:p.notice [:span notice]
+                                                  (icons/button "Dismiss" icons/close (fn [_] (dispatch [:dismiss-notice index])))])
+                                               notices))))))})
 
 (def empty-panel
   {:id :empty

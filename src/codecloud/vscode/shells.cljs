@@ -65,15 +65,15 @@
 
 (defn- start-agent-in-terminal!
   "Shows the terminal, since the tab only reads lines."
-  [{:keys [post! agent-command!]} tab joined label]
-  (task/then (agent-command! (terminals/default-shell))
+  [{:keys [post! agent-command!]} tab joined label prompt]
+  (task/then (agent-command! (terminals/default-shell) prompt)
              (fn [command]
                (terminals/send-to-terminal! joined command true)
                (terminals/show-terminal! joined)
                (post! (protocol/message :host/agent-launched {:agent "Claude Code" :tab tab :terminal label :at (js/Date.now)})))))
 
 (defn- open-in-terminal!
-  [{:keys [shells root-directory] :as context} {:keys [tab start-agent?] terminal-wanted :terminal}]
+  [{:keys [shells root-directory] :as context} {:keys [tab start-agent? prompt] terminal-wanted :terminal}]
   (let [integration-patience-milliseconds 4000
         existing (when terminal-wanted
                    (some #(when (= terminal-wanted (terminal-id %)) %) (terminals/open-terminals)))
@@ -94,7 +94,7 @@
                               (ready! context tab))
                            integration-patience-milliseconds))
           (when start-agent?
-            (start-agent-in-terminal! context tab joined label))))))
+            (start-agent-in-terminal! context tab joined label prompt))))))
 
 (defn open!
   "In a pseudoterminal, else in the terminal the request names, else in a new one."
@@ -111,69 +111,81 @@
                     (update-in tabs [tab :running] (if running? (fnil conj #{}) disj) id)
                     tabs))))
 
+;; A stream is a command's output on its way to the view: its :context, its
+;; :request, {:tab :id}, and its :state.
+
+(defn- post-gathered! [{:keys [context request state]}]
+  (let [{:keys [gathered]} @state]
+    (swap! state assoc :gathered "" :gather-timer nil)
+    (when (seq gathered)
+      (post-output! context (assoc request :text gathered)))))
+
+(defn- gather!
+  "Sends together what comes close together."
+  [{:keys [state] :as stream} text]
+  (let [gather-milliseconds 50]
+    (when (seq text)
+      (swap! state update :gathered str text)
+      (when-not (:gather-timer @state)
+        (swap! state assoc :gather-timer (js/setTimeout #(post-gathered! stream) gather-milliseconds))))))
+
+(defn- show-unfinished-line!
+  "Such as a prompt, which waits on its line."
+  [{:keys [state] :as stream}]
+  (let [{:keys [lines] reader :state} (terminal/flush-line (:reader @state))]
+    (swap! state assoc :reader reader)
+    (gather! stream lines)))
+
+(defn- leave-to-terminal!
+  "For a full-screen program."
+  [{:keys [context request state]}]
+  (swap! state assoc :redraws? true :gathered "")
+  (post-output! context (assoc request :note (str "This program draws over the screen, which the tab shows only line by line, "
+                                                  "so VS Code's terminal shows it instead, from now on.")))
+  (some-> (get-in @(:shells context) [(:tab request) :terminal]) terminals/show-terminal!))
+
+(defn- take-output! [{:keys [state] :as stream} received]
+  (js/clearTimeout (:line-timer @state))
+  (when-not (:redraws? @state)
+    (let [pause-milliseconds 300
+          {:keys [lines redraws?] reader :state} (terminal/feed (:reader @state) received)]
+      (swap! state assoc :reader reader)
+      (if redraws?
+        (leave-to-terminal! stream)
+        (do (gather! stream lines)
+            (swap! state assoc :line-timer (js/setTimeout #(show-unfinished-line! stream) pause-milliseconds)))))))
+
+(defn- finish!
+  "Once the output has ended and the exit code has come."
+  [{{:keys [shells] :as context} :context {:keys [tab id] :as request} :request :keys [state] :as stream}]
+  (let [{:keys [output-ended? exited? exit-code redraws? finished?]} @state]
+    (when (and output-ended? exited? (not finished?))
+      (swap! state assoc :finished? true)
+      (mark-running! context tab id false)
+      (js/clearTimeout (:gather-timer @state))
+      (when-not redraws?
+        (show-unfinished-line! stream))
+      (post-gathered! stream)
+      (post-output! context (assoc request :done? true :exit-code exit-code :cwd (some-> (get @shells tab) working-directory))))))
+
 (defn- stream-output!
-  "Batched lines. A prompt without a newline shows after a pause, and a
-  full-screen program moves to VS Code's terminal."
+  "Its :exited! takes the exit code."
   [context tab id execution]
-  (let [pause-milliseconds 300
-        gather-milliseconds 50
-        exit-code-patience-milliseconds 1500
-        state (atom {:reader terminal/empty-state :stream-done? false :ended? false :exit-code nil :timer nil :finished? false
-                     :redraw-noted? false :gathered "" :gather-timer nil})
-        send-gathered! (fn []
-                         (let [{:keys [gathered]} @state]
-                           (swap! state assoc :gathered "" :gather-timer nil)
-                           (when (seq gathered) (post-output! context {:tab tab :id id :text gathered}))))
-        send-text! (fn [text]
-                     (when (seq text)
-                       (swap! state update :gathered str text)
-                       (when-not (:gather-timer @state)
-                         (swap! state assoc :gather-timer (js/setTimeout send-gathered! gather-milliseconds)))))
-        note-redraws! (fn []
-                        (when-not (:redraw-noted? @state)
-                          (swap! state assoc :redraw-noted? true :reader terminal/empty-state :gathered "")
-                          (post-output! context {:tab tab :id id
-                                                 :note (str "This program draws over the screen, which the tab shows only line "
-                                                            "by line, so VS Code's terminal shows it instead, from now on.")})
-                          (some-> (get-in @(:shells context) [tab :terminal]) terminals/show-terminal!)))
-        finish! (fn []
-                  (let [{:keys [stream-done? ended? exit-code finished?]} @state]
-                    (when (and stream-done? ended? (not finished?))
-                      (swap! state assoc :finished? true)
-                      (mark-running! context tab id false)
-                      (js/clearTimeout (:gather-timer @state))
-                      (let [{:keys [lines]} (if (:redraw-noted? @state) {:lines ""} (terminal/flush-line (:reader @state)))]
-                        (send-text! lines)
-                        (send-gathered!)
-                        (post-output! context {:tab tab :id id :done? true :exit-code exit-code
-                                               :cwd (some-> (get @(:shells context) tab) working-directory)})))))]
+  (let [exit-code-patience-milliseconds 1500
+        state (atom {:reader terminal/empty-state :gathered ""})
+        stream {:context context :request {:tab tab :id id} :state state}
+        exited! (fn [exit-code]
+                  (swap! state assoc :exited? true :exit-code exit-code)
+                  (finish! stream))]
     (mark-running! context tab id true)
     (terminals/read-execution! execution
-                               (fn [received]
-                                 (js/clearTimeout (:timer @state))
-                                 (when-not (:redraw-noted? @state)
-                                   (let [{:keys [lines redraws?] reader :state} (terminal/feed (:reader @state) received)]
-                                     (swap! state assoc :reader reader)
-                                     (if redraws?
-                                       (note-redraws!)
-                                       (send-text! lines)))
-                                   (swap! state assoc :timer
-                                          (js/setTimeout (fn []
-                                                           (when-not (:redraw-noted? @state)
-                                                             (let [{:keys [lines] reader :state} (terminal/flush-line (:reader @state))]
-                                                               (swap! state assoc :reader reader)
-                                                               (send-text! lines))))
-                                                         pause-milliseconds))))
+                               #(take-output! stream %)
                                (fn []
-                                 (js/clearTimeout (:timer @state))
-                                 (swap! state assoc :stream-done? true)
-                                 (finish!)
-                                 ;; An exit code that never comes still ends the request.
-                                 (js/setTimeout #(do (swap! state assoc :ended? true) (finish!))
-                                                exit-code-patience-milliseconds)))
-    {:ended! (fn [exit-code]
-               (swap! state assoc :ended? true :exit-code exit-code)
-               (finish!))}))
+                                 (js/clearTimeout (:line-timer @state))
+                                 (swap! state assoc :output-ended? true)
+                                 (finish! stream)
+                                 (js/setTimeout #(exited! nil) exit-code-patience-milliseconds)))
+    {:exited! exited!}))
 
 (defonce ^:private watched-executions (js/WeakMap.))
 
@@ -242,8 +254,8 @@
                                                    :at (js/Date.now)}))))
 
 (defn- execution-ended! [execution exit-code]
-  (when-let [{:keys [ended!]} (.get watched-executions execution)]
-    (ended! exit-code)))
+  (when-let [{:keys [exited!]} (.get watched-executions execution)]
+    (exited! exit-code)))
 
 (defn interrupt! [{:keys [shells] :as context} {:keys [tab] :as request}]
   (if (pty-tab? context tab)

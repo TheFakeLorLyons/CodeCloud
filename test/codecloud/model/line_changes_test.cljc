@@ -51,6 +51,39 @@
     (is (= [[:added nil 0] [:added nil 1]] (kinds (line-changes/line-diff [] ["a" "b"]))))
     (is (= {:changes 1 :changed-lines 2} (line-changes/change-counts [] ["a" "b"])))))
 
+(deftest a-block-begins-where-it-reads-best
+  (let [definition (fn [definition-name] [(str "(defn " definition-name " [x]") "  (trim x))" ""])
+        file (fn [& names] (into ["(ns app)" ""] (mapcat definition) names))
+        both-ways (fn [this-file that-file] [(line-changes/hunks this-file that-file) (line-changes/hunks that-file this-file)])]
+    (testing "with a definition's first line, though its last ones are the same as those above it"
+      (is (= [[{:old [8 8] :new [8 11]}] [{:old [8 11] :new [8 8]}]] (both-ways (file "a" "b" "d") (file "a" "b" "c" "d"))))
+      (is (= [{:old [2 3] :new [2 3]} {:old [8 8] :new [8 11]}] (line-changes/hunks (file "a" "b" "d") (file "z" "b" "c" "d")))
+          "with other changes in the file, too"))
+    (testing "or as late as it can, without empty lines"
+      (is (= [{:old [2 2] :new [2 3]}] (line-changes/hunks ["(a)" "(b)" "(c)"] ["(a)" "(b)" "(b)" "(c)"]))))))
+
+(defn- rebuilt
+  "The new lines, out of the old ones and what the hunks replace, or nil
+  when two hunks touch."
+  [old-lines new-lines]
+  (let [hunks (line-changes/hunks old-lines new-lines)]
+    (when (every? (fn [[above below]] (< (second (:old above)) (first (:old below)))) (partition 2 1 hunks))
+      (loop [[{[old-from old-to] :old [new-from new-to] :new} & more] (conj hunks {:old [(count old-lines)] :new [(count new-lines)]})
+             old-next 0
+             lines []]
+        (let [lines (into lines (subvec old-lines old-next old-from))]
+          (if old-to
+            (recur more old-to (into lines (subvec new-lines new-from new-to)))
+            lines))))))
+
+(deftest hunks-tell-one-version-from-the-other
+  (let [most-lines 5
+        files (mapcat identity (take (inc most-lines) (iterate (fn [files] (for [file files, line ["" "a"]] (conj file line))) [[]])))]
+    (is (empty? (for [old-lines files, new-lines files
+                      :when (not= new-lines (rebuilt old-lines new-lines))]
+                  [old-lines new-lines]))
+        "wherever its blocks could begin as well")))
+
 (deftest each-edited-spot-is-one-change
   (testing "whether code was added, changed, or removed there, and however many lines it takes"
     (let [edited ["(ns app.core)"

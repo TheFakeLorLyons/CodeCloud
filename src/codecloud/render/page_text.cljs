@@ -23,15 +23,18 @@
     (vswap! build-spent + (- (js/performance.now) started))
     built))
 
-(defn tile-level [pixels-per-unit device-pixel-ratio]
+(defn tile-level
+  "Exactly the size on screen for pages that stand still."
+  [pixels-per-unit {:keys [device-pixel-ratio still?]}]
   (let [needed (* pixels-per-unit device-pixel-ratio)]
-    (or (first (filter #(>= % needed) tile-levels)) (peek tile-levels))))
+    (if still?
+      (js/Math.round needed)
+      (or (first (filter #(>= % needed) tile-levels)) (peek tile-levels)))))
 
 (defn- flat-mesh [^js texture]
   (let [^js material (three/MeshBasicMaterial. #js {:map texture
                                                     :transparent true
                                                     :depthWrite false
-                                                    :depthTest false
                                                     :opacity 0})
         ^js mesh (three/Mesh. planes/unit-plane material)]
     (set! (.-renderOrder mesh) 2)
@@ -51,7 +54,8 @@
   (assoc page-object :tiles {} :title nil :text-share 0.0))
 
 (defn dispose-name! [page-object]
-  (dispose-flat-mesh! (get-in page-object [:name :mesh])))
+  (dispose-flat-mesh! (get-in page-object [:name :mesh]))
+  (assoc page-object :name nil))
 
 (defn- tile-span [{:keys [rows row-count column-width] :as geometry} column tile-index]
   (let [first-row (* tile-index text/tile-lines)
@@ -61,7 +65,7 @@
         top (- (page/code-top geometry) first-row)]
     {:first-line first-line
      :end-line end-line
-     :center-x (+ left (* 0.5 column-width))
+     :left left
      :center-y (- top (* 0.5 (- end-line first-line)))
      :width column-width
      :height (- end-line first-line)}))
@@ -75,10 +79,10 @@
     (into #{}
           (for [column (range columns)
                 tile-index (range (js/Math.ceil (/ rows text/tile-lines)))
-                :let [{:keys [center-x center-y first-line end-line] tile-width :width tile-height :height}
+                :let [{:keys [center-y first-line end-line] tile-left :left tile-width :width tile-height :height}
                       (tile-span geometry column tile-index)
-                      left (+ screen-x (* pixels-per-unit (- center-x (* 0.5 tile-width))))
-                      right (+ screen-x (* pixels-per-unit (+ center-x (* 0.5 tile-width))))
+                      left (+ screen-x (* pixels-per-unit tile-left))
+                      right (+ left (* pixels-per-unit tile-width))
                       top (- screen-y (* pixels-per-unit (+ center-y (* 0.5 tile-height))))
                       bottom (- screen-y (* pixels-per-unit (- center-y (* 0.5 tile-height))))]
                 :when (and (< first-line end-line)
@@ -90,7 +94,7 @@
   "Draws new tiles while the frame has time. `lines` has one for each row."
   [page-object lines level frame]
   (let [{:keys [tiles overlay visual]} page-object
-        {:keys [theme-name editor-font code-colors]} frame
+        {:keys [theme-name editor-font code-colors still?]} frame
         geometry (:geometry visual)
         wanted (wanted-tiles page-object frame)
         ;; A tile stays while it is about as sharp as the screen needs, and
@@ -101,8 +105,7 @@
                      (let [{:keys [first-line end-line]} (tile-span geometry column tile-index)]
                        (subvec lines (min first-line (count lines)) (min end-line (count lines)))))
         current? (fn [tile tile-key]
-                   (and (>= (:level tile) (* 0.9 level))
-                        (<= (:level tile) (* 2.5 level))
+                   (and (if still? (= (:level tile) level) (<= (* 0.9 level) (:level tile) (* 2.5 level)))
                         (= (:theme tile) theme-name)
                         (= (:colors tile) code-colors)
                         (= (:font tile) editor-font)
@@ -126,14 +129,18 @@
                       [all-tiles false]
 
                       :else
-                      (let [{:keys [first-line end-line center-x center-y width height]}
+                      (let [{:keys [first-line end-line left center-y width height]}
                             (tile-span geometry column tile-index)
                             {:keys [texture]} (building frame
                                                         #(text/tile-texture editor-font geometry lines first-line end-line
                                                                             level code-colors theme-name))
-                            ^js mesh (flat-mesh texture)]
+                            ^js mesh (flat-mesh texture)
+                            ;; The canvas is a whole number of pixels wide.
+                            ;; Squeezing it by part of one would blur it.
+                            drawn-width (/ (.. texture -image -width) level)
+                            width (if (< (js/Math.abs (- drawn-width width)) (/ 2 level)) drawn-width width)]
                         (when existing (dispose-flat-mesh! (:mesh existing)))
-                        (.set (.-position mesh) center-x center-y 0)
+                        (.set (.-position mesh) (+ left (* 0.5 width)) center-y 0)
                         (.set (.-scale mesh) width height 1)
                         (.add ^js overlay mesh)
                         [(assoc all-tiles tile-key {:mesh mesh :level level :theme theme-name :colors code-colors
@@ -152,15 +159,17 @@
       page-object
       (let [{:keys [texture aspect]} (building frame #(text/title-texture editor-font label level theme-name))
             ^js mesh (flat-mesh texture)
-            {:keys [width height]} (:geometry visual)
-            text-height 1.4
+            {:keys [width]} (:geometry visual)
+            text-height (/ (.. texture -image -height) level)
             natural-width (* aspect text-height)
             fitted-width (min natural-width (- width (* 2 page/padding)))
-            fitted-height (* text-height (/ fitted-width natural-width))]
+            fitted-height (* text-height (/ fitted-width natural-width))
+            ;; On a whole pixel above the code.
+            bottom (/ (js/Math.round (* level 0.5 (- page/header-height fitted-height))) level)]
         (dispose-flat-mesh! (:mesh title))
         (.set (.-position mesh)
               (+ (- (/ width 2)) page/padding (* 0.5 fitted-width))
-              (- (/ height 2) page/padding (* 0.5 page/header-height))
+              (+ (page/code-top (:geometry visual)) bottom (* 0.5 fitted-height))
               0)
         (.set (.-scale mesh) fitted-width fitted-height 1)
         (.add ^js overlay mesh)

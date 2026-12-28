@@ -2,14 +2,13 @@
   "Where every page belongs, by a force simulation or a ranked wall, and
   the spacing. The frame holds :placement, :spacing, and :targets."
   (:require [codecloud.presentation.arrangement :as arrangement]
+            [codecloud.presentation.easing :as easing]
             [codecloud.presentation.layout :as layout]
             [codecloud.presentation.pairing :as pairing]
             [codecloud.presentation.scene :as scene]
             [codecloud.render.camera :as camera]
             [codecloud.render.folders :as folders]
             [codecloud.render.navigation :as navigation]))
-
-(def ^:private spacing-tolerance 0.0005)
 
 (defn- add [first-vector second-vector] (mapv + first-vector second-vector))
 
@@ -51,13 +50,13 @@
 
 (defn- shown-pages
   "The visuals to place, with paired pages as one, and their nodes and links."
-  [visuals snapshot visible-ids]
+  [visuals snapshot edge-bases]
   (let [placed (pairing/layout-visuals visuals)]
     {:visuals visuals
      :snapshot snapshot
      :placed placed
      :nodes (scene/layout-nodes placed)
-     :edges (pairing/placed-links (scene/layout-links snapshot visible-ids) visuals)}))
+     :edges (pairing/placed-links (scene/layout-links edge-bases) visuals)}))
 
 (defn- simulation-shape
   "A new simulation starts when this changes."
@@ -99,11 +98,11 @@
 (defn sync!
   "`rebuild` :always starts over. :new-snapshot does when pages, folders,
   or links changed."
-  [app {:keys [visuals previous-visuals snapshot visible-ids arrangement-key rebuild]}]
+  [app {:keys [visuals previous-visuals snapshot edge-bases arrangement-key rebuild]}]
   (let [{:keys [placement]} @(:frame app)
         changed-arrangement? (not= arrangement-key (:arrangement placement))]
     (if (or rebuild changed-arrangement? (nil? placement))
-      (let [shown (shown-pages visuals snapshot visible-ids)
+      (let [shown (shown-pages visuals snapshot edge-bases)
             same-shape? (and (= :new-snapshot rebuild)
                              (:simulation placement)
                              (= (:shape placement) (simulation-shape arrangement-key (:nodes shown) (:edges shown))))]
@@ -123,7 +122,7 @@
                 (layout/set-radius! simulation id (scene/layout-radius (:geometry visual))))
               (layout/reheat! simulation resize-alpha))
             (swap! (:frame app) assoc :placement
-                   (start-placement app arrangement-key (shown-pages visuals snapshot visible-ids)
+                   (start-placement app arrangement-key (shown-pages visuals snapshot edge-bases)
                                     (layout-positions app) false))))))))
 
 (defn settled? [app]
@@ -161,9 +160,8 @@
 (defn- ease-spacing! [app elapsed]
   (let [{:keys [scale target anchor-world anchor-layout] :as current} (spacing app)
         rate 5.0]
-    (when (and target anchor-layout (> (js/Math.abs (- target scale)) spacing-tolerance))
-      (let [eased (+ scale (* (- target scale) (- 1 (js/Math.exp (- (* rate elapsed))))))
-            next-scale (if (< (js/Math.abs (- target eased)) spacing-tolerance) target eased)]
+    (when (and target anchor-layout (not= target scale))
+      (let [next-scale (easing/approach scale target rate elapsed)]
         (swap! (:frame app) assoc :spacing
                (assoc current
                       :scale next-scale
@@ -171,7 +169,7 @@
 
 (defn spacing-moving? [app]
   (let [{:keys [scale target]} (spacing app)]
-    (and target (> (js/Math.abs (- target scale)) spacing-tolerance))))
+    (and target (not= target scale))))
 
 ;; Each frame
 
@@ -242,14 +240,30 @@
     ((row-placer app) anchor (get-in @(:frame app) [:visuals id :pair-shift]))))
 
 (defn extents
-  "[{:position :width :height}] where the pages belong."
+  "[{:position :width :height}] where the pages belong, or those of
+  `page-ids`."
+  ([app] (extents app nil))
+  ([app page-ids]
+   (let [{:keys [visuals]} @(:frame app)
+         place (row-placer app)]
+     (keep (fn [[id anchor]]
+             (when-let [{:keys [geometry pair-shift]} (get visuals id)]
+               {:position (place anchor pair-shift) :width (:width geometry) :height (:height geometry)}))
+           (cond-> (targets app) page-ids (select-keys page-ids))))))
+
+(defn box
+  "[least most] corners around where the pages belong."
   [app]
-  (let [{:keys [visuals]} @(:frame app)
-        place (row-placer app)]
-    (keep (fn [[id anchor]]
-            (when-let [{:keys [geometry pair-shift]} (get visuals id)]
-              {:position (place anchor pair-shift) :width (:width geometry) :height (:height geometry)}))
-          (targets app))))
+  (let [page-extents (extents app)]
+    (if (empty? page-extents)
+      [[0 0 0] [0 0 0]]
+      (reduce (fn [[[least-x least-y least-z] [most-x most-y most-z]] {[x y z] :position :keys [width height]}]
+                (let [half-width (* 0.5 width)
+                      half-height (* 0.5 height)]
+                  [[(min least-x (- x half-width)) (min least-y (- y half-height)) (min least-z (- z half-width))]
+                   [(max most-x (+ x half-width)) (max most-y (+ y half-height)) (max most-z (+ z half-width))]]))
+              [[##Inf ##Inf ##Inf] [##-Inf ##-Inf ##-Inf]]
+              page-extents))))
 
 (defn- camera-box
   "[least-across most-across least-rise most-rise nearest farthest]."

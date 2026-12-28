@@ -2,7 +2,7 @@
   "What the cloud's tools share: wording, arguments, paths, and finding
   pages and definitions."
   (:require [clojure.string :as string]
-            [codecloud.counting :refer [counted]]
+            [codecloud.counting :refer [counted some-of]]
             [codecloud.languages.catalog :as catalog]
             [codecloud.model.source :as source :refer [forward-slashes]]
             [codecloud.presentation.page :as page]))
@@ -28,18 +28,6 @@
   [value]
   (let [scaled (Math/round (* 100.0 (double value)))]
     (str (quot scaled 100) "." (when (< (rem scaled 100) 10) "0") (rem scaled 100))))
-
-(defn line-span [line end-line]
-  (if (or (nil? end-line) (= line end-line))
-    (str "line " line)
-    (str "lines " line "-" end-line)))
-
-(defn some-of
-  "The first `most-listed`, and how many more there are."
-  [items most-listed]
-  (let [total (count items)]
-    (str (string/join ", " (take most-listed items))
-         (when (> total most-listed) (str ", and " (- total most-listed) " more")))))
 
 (defn language-label [language-id]
   (:label (catalog/language language-id)))
@@ -210,7 +198,7 @@
   [node]
   (if (page/named-by-path? node)
     (:id node)
-    (str (:id node) " (" (:path (page/primary-file node)) ")")))
+    (str (:id node) " (" (page/primary-path node) ")")))
 
 (defn page-lines [node]
   (get-in node [:metrics :lines] 0))
@@ -221,8 +209,7 @@
 (defn clipped
   "Trimmed too."
   [text longest]
-  (let [trimmed (string/trim text)]
-    (if (> (count trimmed) longest) (str (subs trimmed 0 longest) "…") trimmed)))
+  (source/clipped (string/trim text) longest))
 
 (defn folder-label [directory]
   (if (= "" directory) "." directory))

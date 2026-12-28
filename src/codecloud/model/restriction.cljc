@@ -4,17 +4,17 @@
   (:require [codecloud.model.importance :as importance]))
 
 (defn totals [namespaces cycles edges]
-  (let [nodes (vals namespaces)
-        files (mapcat :files nodes)
-        kind-count (fn [kind] (count (filter #(= kind (:kind %)) nodes)))]
-    {:namespaces (kind-count :namespace)
-     :scripts (kind-count :script)
-     :modules (kind-count :module)
+  (let [nodes (vec (vals namespaces))
+        kinds (frequencies (map :kind nodes))
+        sum (fn [amount-of] (transduce (map amount-of) + 0 nodes))]
+    {:namespaces (:namespace kinds 0)
+     :scripts (:script kinds 0)
+     :modules (:module kinds 0)
      :languages (into (sorted-map) (frequencies (map :language nodes)))
-     :files (count files)
-     :lines (reduce + 0 (map #(get-in % [:metrics :lines] 0) nodes))
-     :definitions (reduce + 0 (map #(get-in % [:metrics :definitions] 0) nodes))
-     :parse-errors (count (filter :parse-error files))
+     :files (sum (comp count :files))
+     :lines (sum #(:lines (:metrics %) 0))
+     :definitions (sum #(:definitions (:metrics %) 0))
+     :parse-errors (transduce (comp (mapcat :files) (filter :parse-error) (map (constantly 1))) + 0 nodes)
      :cycles (count (filter #(= :error (:severity %)) cycles))
      :cycle-warnings (count (filter #(= :warning (:severity %)) cycles))
      :edges (count edges)}))

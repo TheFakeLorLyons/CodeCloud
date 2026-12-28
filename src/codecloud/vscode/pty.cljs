@@ -139,11 +139,11 @@
 
 (defn- start-agent!
   "Once for each shell."
-  [{:keys [shells agent-command! post!]} tab]
+  [{:keys [shells agent-command! post!]} tab prompt]
   (when-let [{:keys [label file started-agent?]} (get @shells tab)]
     (when-not started-agent?
       (swap! shells assoc-in [tab :started-agent?] true)
-      (task/then (agent-command! file)
+      (task/then (agent-command! file prompt)
                  (fn [command]
                    ;; A path with spaces can hide the program from a reader of
                    ;; the line, so the launch is reported by name.
@@ -154,8 +154,9 @@
 ;; Tabs
 
 (defn open!
-  "`start-agent?` starts Claude Code once the prompt shows."
-  [{:keys [shells root-directory post!] :as context} {:keys [tab start-agent?]}]
+  "`start-agent?` starts Claude Code once the shell is ready, with `prompt`
+  as its first message."
+  [{:keys [shells root-directory post!] :as context} {:keys [tab start-agent? prompt]}]
   (let [^js node-pty (available)
         {:keys [file arguments environment]} (shell-launch)
         label (string/replace (path/basename file) #"(?i)\.exe$" "")
@@ -178,7 +179,7 @@
                        (take-output! context tab data)
                        (when (and start-agent? (not (get-in @shells [tab :prompted?])))
                          (swap! shells assoc-in [tab :prompted?] true)
-                         (js/setTimeout #(start-agent! context tab) prompt-pause-milliseconds))))
+                         (js/setTimeout #(start-agent! context tab prompt) prompt-pause-milliseconds))))
         (.onExit pty (fn [^js exit]
                        (flush-output! context tab)
                        (swap! shells dissoc tab)
@@ -188,7 +189,7 @@
                          (note! context tab message)
                          (post! (protocol/message :host/shell-status {:tab tab :status :closed :terminal? true :message message})))))
         (when start-agent?
-          (js/setTimeout #(start-agent! context tab) prompt-patience-milliseconds)))
+          (js/setTimeout #(start-agent! context tab prompt) prompt-patience-milliseconds)))
       (catch :default error
         (let [message (str "The shell did not start: " (.-message error))]
           (post! (protocol/message :host/shell-status {:tab tab :status :failed :terminal? true :message message}))

@@ -18,6 +18,7 @@
             [codecloud.presentation.handling :refer [changed quietly send-effect unchanged with-notice]]
             [codecloud.presentation.ignored-state :as ignored-state]
             [codecloud.presentation.jump-trail :as jump-trail]
+            [codecloud.presentation.kept-parts :as kept-parts]
             [codecloud.presentation.layer-coloring :as layer-coloring]
             [codecloud.presentation.layers :as layers]
             [codecloud.presentation.navigation :as navigation]
@@ -31,6 +32,8 @@
             [codecloud.presentation.search :as search]
             [codecloud.presentation.shown :as shown]
             [codecloud.presentation.switches :as switches]
+            [codecloud.presentation.tour-agent :as tour-agent]
+            [codecloud.presentation.tour-state :as tour-state]
             [codecloud.presentation.view-filters :as view-filters]
             [codecloud.presentation.visibility :as visibility]
             [codecloud.presentation.windows-state :as windows-state]))
@@ -60,6 +63,7 @@
     :color-layers nil
     :custom-layers []
     :layer-registry layers/built-in
+    :coloring nil
     :layer-contexts {}
     :active-layers #{}
     :default-layers #{}
@@ -71,12 +75,11 @@
     :color-chooser nil
     :spread 1.0
     :moved-pages {}
-    :arrange-open? false
+    :open-panes #{}
     :dock panes/dock-defaults
     :left-dock panes/dock-defaults
     :named-views {}
     :view-filter visibility/no-filter
-    :views-open? false
     :open-folders #{""}
     :menu nil
     :preview preview-state/initial
@@ -85,6 +88,7 @@
     :search search/closed
     :legend-open? false
     :status nil
+    :drawing-lost? false
     :notices []
     :sources {}
     :source-order []
@@ -108,8 +112,14 @@
     :assistant assistant-state/initial
     :windows []
     :window-contents {}
+    ;; The cloud file's models, by file, and the part a click chose.
+    :listed-models {}
+    :chosen-part nil
     :windows-menu-open? false
     :grid {:cells [] :shown? false :splits windows-state/even-splits}
+    :tours tour-state/none-found
+    :tour nil
+    :board-split (tour-state/board-split nil)
     :ignored-open? false
     :ignored-listing {}
     :open-ignored-folders #{}
@@ -120,8 +130,8 @@
 (defn- take-init
   "`sessions` are those the host still has. The grid's others start afresh."
   [state {:keys [settings theme-kind sky-mode simple-color spaces cloud-name editor-font display-mode view-filter
-                 arrangement header-mode color-layers color-overrides repl-geometry left-repl-geometry dock left-dock windows grid
-                 shown-ignored sessions intents] cloud-spread :spread :as message}]
+                 arrangement header-mode color-layers color-overrides repl-geometry left-repl-geometry dock left-dock board-split
+                 windows grid shown-ignored tour-places sessions intents] cloud-spread :spread :as message}]
   (let [chosen-layers (when (sequential? color-layers) (filterv keyword? color-layers))
         described-spaces (if (sequential? spaces) (vec spaces) [])
         chosen-colors (if (map? color-overrides) color-overrides {})
@@ -138,12 +148,15 @@
                                :editor-font editor-font
                                :dock (panes/dock-layout dock)
                                :left-dock (panes/dock-layout left-dock)
+                               :board-split (tour-state/board-split board-split)
                                :color-layers chosen-layers
                                :color-overrides chosen-colors
+                               :coloring nil
                                :view-filter shown-filter
                                :header-mode shown-headers
                                :shown-ignored (ignored/chosen-paths shown-ignored))
                   display-mode (assoc :display-mode display-mode)
+                  (map? tour-places) (assoc-in [:tours :places] tour-places)
                   arrangement (assoc :arrangement (:key (arrangement/arrangement arrangement)))
                   cloud-spread (assoc :spread (arranging/bounded-spread cloud-spread))
                   (repl-state/valid-geometry repl-geometry) (assoc-in [:repl :geometry] (repl-state/valid-geometry repl-geometry))
@@ -153,24 +166,25 @@
         (windows-state/restored (cond
                                   (or (not= shown-filter (:view-filter state)) (not= shown-headers (:header-mode state)))
                                   (shown/with-visibility updated)
-                                  (not= chosen-colors (:color-overrides state)) (layer-coloring/recolored updated true)
-                                  (not= chosen-layers (:color-layers state)) (layer-coloring/recolored updated false)
+                                  (or (not= chosen-colors (:color-overrides state)) (not= chosen-layers (:color-layers state)))
+                                  (layer-coloring/recolored updated)
                                   :else updated)
                                 {:windows windows :grid grid})
         {revived :state revive-effects :effects} (repl-state/revived restored sessions)]
     {:state revived :effects (into restore-effects revive-effects)}))
 
-(defn- take-views [state {:keys [views color-layers]}]
+(defn- take-views [state {:keys [views color-layers models commands]}]
   (let [custom-layers (vec color-layers)
         named-views (or views {})
         layers-changed? (not= custom-layers (:custom-layers state))
         views-changed? (not= named-views (:named-views state))
-        updated (cond-> (assoc state :named-views named-views)
+        updated (cond-> (assoc state :named-views named-views :cloud-commands commands)
                   layers-changed? (assoc :custom-layers custom-layers :layer-registry (layers/registry custom-layers)))]
-    (unchanged (cond
-                 views-changed? (shown/with-visibility updated)
-                 layers-changed? (layer-coloring/recolored updated true)
-                 :else updated))))
+    (windows-state/with-listed-models (cond
+                                        views-changed? (shown/with-visibility updated)
+                                        layers-changed? (layer-coloring/recolored updated)
+                                        :else updated)
+                                      models)))
 
 (defn- take-snapshot [state {received :snapshot}]
   (let [snapshot (editor-features/with-editor-definitions received (:editor-answers state))
@@ -245,6 +259,7 @@
    new-files/message-handlers
    windows-state/message-handlers
    page-commands/message-handlers
+   tour-state/message-handlers
    ignored-state/message-handlers
    repl-state/message-handlers
    assistant-state/message-handlers])
@@ -287,6 +302,8 @@
    assistant-state/handlers
    windows-state/handlers
    page-commands/handlers
+   tour-state/handlers
+   tour-agent/handlers
    ignored-state/handlers])
 
 (def ^:private event-handlers
@@ -296,6 +313,7 @@
                     (handler state message)
                     (unchanged state)))
           :ready (fn [state] (changed state (send-effect :view/ready {})))
+          :drawing-lost (quietly (fn [state lost?] (assoc state :drawing-lost? lost?)))
           :open-menu (quietly (fn [state menu] (assoc state :menu menu :preview preview-state/initial)))
           :dismiss-notice (quietly (fn [state notice-index]
                                      (update state :notices
@@ -308,5 +326,5 @@
   "`event` is [type & arguments]. An unknown one changes nothing."
   [state [event-type & arguments]]
   (if-let [handler (get event-handlers event-type)]
-    (apply handler state arguments)
+    (navigation/with-tour-steps state (update (apply handler state arguments) :state #(kept-parts/follow state %)))
     (unchanged state)))

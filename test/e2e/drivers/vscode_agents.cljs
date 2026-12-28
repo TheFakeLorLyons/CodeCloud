@@ -95,6 +95,21 @@
           gone (wait/until #(p/let [text (dom/text frame ".agents-count")] (string/blank? text)) 20000)]
     (check! "an agent that quits leaves the count" gone)))
 
+(defn- asking
+  "Registering the hub leads to starting Claude Code too."
+  [page frame]
+  (p/let [_ (dom/click! frame ".tours-button")
+          _ (.fill (.locator frame ".hud-tours .compose-input") "how totals work")
+          _ (dom/click! frame ".ask-agent")
+          _ (vscode/pick-choice! page "Register the hub with Claude Code")
+          _ (dom/click-text! page ".notifications-toasts .monaco-button" "Start Claude Code Here")
+          shell-text #(p/let [rows (dom/texts frame ".hud-repl .xterm-rows")] (string/replace (string/join " " rows) #"\s+" " "))
+          started (wait/until #(p/let [text (shell-text)] (string/includes? text "connected to CodeCloud's hub")) 60000)
+          _ (wait/until #(p/let [text (shell-text)] (string/includes? text "It was asked: Give me a tour")) 5000)
+          shown (shell-text)]
+    (check! "Claude Code started once the hub is registered is asked for the tour"
+            (and started (string/includes? shown "how totals work")) shown)))
+
 (check/run!
  (fn []
    (p/let [folder (fixtures/copy! "test/e2e/fixtures/demo")
@@ -110,4 +125,5 @@
            (typing editor page folder)
            (p/let [cloud (vscode/enter-cloud! page)]
              (p/do (making editor page cloud folder)
-                   (quitting cloud session)))))))
+                   (quitting cloud session)
+                   (asking page cloud)))))))

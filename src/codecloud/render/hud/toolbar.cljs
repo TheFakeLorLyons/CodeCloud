@@ -5,6 +5,7 @@
             [codecloud.presentation.display-settings :as display-settings]
             [codecloud.presentation.environments :as environments]
             [codecloud.presentation.palette :as palette]
+            [codecloud.presentation.panes :as panes]
             [codecloud.presentation.presence-state :as presence-state]
             [codecloud.presentation.visibility :as visibility]
             [codecloud.presentation.windows-state :as windows-state]
@@ -137,60 +138,41 @@
                                                                :on-click #(dispatch [:show-editor-tab tab])}
                                     [:span label]])))))
 
+(defn- tool
+  "`icon-name` is what the toolbar's colors are set by. `badge` goes over
+  the icon."
+  ([class-name icon-name title icon on-click] (tool class-name icon-name title icon on-click nil))
+  ([class-name icon-name title icon on-click badge]
+   (conj (icons/button title icon on-click {:class class-name :data-icon icon-name})
+         (when badge [badge {:aria-hidden "true"}]))))
+
 (def panel
   {:id :toolbar
    :mount (fn [dispatch]
             {:root (dom/element
                     [:nav.hud-toolbar {:aria-label "Cloud controls"}
-                     [:button.icon-button.search-button {:title "Find (/)" :aria-label "Find" :data-icon "search"
-                                                         :on-click #(dispatch [:open-search])}
-                      icons/search]
-                     [:button.icon-button.new-file-button {:title "New file" :aria-label "New file" :data-icon "newFile"
-                                                           :on-click #(dispatch [:new-file nil])}
-                      icons/new-file]
-                     [:button.icon-button.views-button {:title "Views" :data-icon "views"
-                                                        :aria-label "Views"
-                                                        :on-click #(dispatch [:toggle-views-panel])}
-                      icons/views]
-                     [:button.icon-button.arrange-button {:title "Arrange (A)" :data-icon "arrange"
-                                                          :aria-label "Arrange"
-                                                          :on-click #(dispatch [:toggle-arrange-panel])}
-                      icons/arrange]
-                     [:button.icon-button.repl-button {:title "REPL (R)" :data-icon "repl"
-                                                       :aria-label "REPL"
-                                                       :on-click #(dispatch [:toggle-repl])}
-                      icons/repl]
-                     [:button.icon-button.agents-button {:data-icon "agents" :on-click #(dispatch [:toggle-coworkers])}
-                      icons/agents
-                      [:span.agents-count {:aria-hidden "true"}]]
-                     [:button.icon-button.assistant-button {:title "Assistant (Q)" :data-icon "assistant"
-                                                            :aria-label "Assistant"
-                                                            :on-click #(dispatch [:toggle-assistant])}
-                      icons/assistant]
+                     (tool "search-button" "search" "Find (/)" icons/search #(dispatch [:open-search]))
+                     (tool "new-file-button" "newFile" "New file" icons/new-file #(dispatch [:new-file nil]))
+                     (tool "views-button" "views" "Views (V)" icons/views #(dispatch [:toggle-pane :views]))
+                     (tool "arrange-button" "arrange" "Arrange (A)" icons/arrange #(dispatch [:toggle-pane :arrange]))
+                     (tool "repl-button" "repl" "REPL (R)" icons/repl #(dispatch [:toggle-repl]))
+                     (tool "agents-button" "agents" "Coworkers" icons/agents #(dispatch [:toggle-pane :coworkers]) :span.agents-count)
+                     (tool "tours-button" "tours" "Tours (T)" icons/tours #(dispatch [:toggle-pane :tours]) :span.tours-waiting)
                      [:div.windows-picker
-                      [:button.icon-button.windows-button {:title "Windows" :aria-label "Windows" :aria-haspopup "menu" :data-icon "windows"
-                                                           :on-click #(dispatch [:toggle-windows-menu])}
-                       icons/windows]
+                      (icons/button "Windows" icons/windows #(dispatch [:toggle-windows-menu])
+                                    {:class "windows-button" :data-icon "windows" :aria-haspopup "menu"})
                       (windows-menu dispatch)]
-                     [:button.icon-button.grid-button {:title "Grid (G)" :aria-label "Grid" :data-icon "grid"
-                                                       :on-click #(dispatch [:toggle-grid])}
-                      icons/grid
-                      [:span.grid-count {:aria-hidden "true"}]]
+                     (tool "grid-button" "grid" "Grid (G)" icons/grid #(dispatch [:toggle-grid]) :span.grid-count)
                      [:div.sky-picker
                       [:button.icon-button.sky-button {:aria-haspopup "menu" :data-icon "environment" :on-click #(dispatch [:cycle-sky-mode])}]
                       [:div.sky-menu
                        [:div.sky-menu-panel
                         [:div.sky-menu-list {:role "menu" :aria-label "Environments"}]
                         (simple-color-row dispatch)]]]
-                     [:button.icon-button {:title "Show the whole cloud (Home)" :aria-label "Show the whole cloud" :data-icon "wholeCloud"
-                                           :on-click #(dispatch [:frame-all])}
-                      icons/frame-all]
-                     [:button.icon-button.legend-button {:title "Legend (?)" :data-icon "legend"
-                                                         :aria-label "Legend"
-                                                         :on-click #(dispatch [:toggle-legend])}
-                      icons/legend]])})
+                     (tool nil "wholeCloud" "Show the whole cloud (Home)" icons/frame-all #(dispatch [:frame-all]))
+                     (tool "legend-button" "legend" "Legend (?)" icons/legend #(dispatch [:toggle-legend]))])})
    :update (fn [{:keys [root dispatch shown]}
-                {:keys [sky-mode spaces legend-open? views-open? view-filter arrange-open? repl agents presence assistant
+                {:keys [sky-mode spaces legend-open? view-filter repl tours agents presence
                         windows windows-menu-open? grid editor-tabs]
                  :as state}]
              (dom/on-change! shown :windows windows #(show-window-list! root dispatch windows))
@@ -210,19 +192,19 @@
              (set! (.-disabled (dom/find-in root ".new-file-button")) (not= :working-tree (get-in state [:snapshot :id])))
              (dom/toggle-class! (dom/find-in root ".legend-button") "is-active" legend-open?)
              (dom/toggle-class! (dom/find-in root ".repl-button") "is-active" (:open? repl))
-             (dom/toggle-class! (dom/find-in root ".assistant-button") "is-active"
-                                (or (:open? assistant) (:running? assistant)))
+             (dom/toggle-class! (dom/find-in root ".tours-button") "is-active" (panes/open? state :tours))
+             (dom/set-text! (dom/find-in root ".tours-waiting") (if (:invitation tours) "1" ""))
              (let [connected (presence-state/connected-agents presence)
                    button (dom/find-in root ".agents-button")]
                (dom/on-change! shown :agents [agents (mapv :name connected)]
                                (fn []
-                                 (let [title (agents-title agents connected)]
+                                 (let [title (str (agents-title agents connected) " (C)")]
                                    (.setAttribute button "title" title)
                                    (.setAttribute button "aria-label" title)
                                    (dom/set-text! (dom/find-in root ".agents-count") (if (seq connected) (count connected) ""))
                                    (dom/toggle-class! button "has-problem" (some? (:problem agents))))))
-               (dom/toggle-class! button "is-active" (or (:pane-open? presence) (seq connected))))
+               (dom/toggle-class! button "is-active" (or (panes/open? state :coworkers) (seq connected))))
              (dom/toggle-class! (dom/find-in root ".views-button") "is-active"
-                                (or views-open? (visibility/filtering? view-filter)))
+                                (or (panes/open? state :views) (visibility/filtering? view-filter)))
              (dom/toggle-class! (dom/find-in root ".arrange-button") "is-active"
-                                (or arrange-open? (not (arranging/arranged-by-default? state)))))})
+                                (or (panes/open? state :arrange) (not (arranging/arranged-by-default? state)))))})

@@ -1,5 +1,6 @@
 (ns codecloud.presentation.sky-state
-  "How dark the sky is, from 0 for day to 1 for night.")
+  "How dark the sky is, from 0 for day to 1 for night."
+  (:require [codecloud.presentation.easing :as easing]))
 
 (defn clock-night-amount
   "Day from 7 to 17 and night from 20 to 5."
@@ -7,13 +8,12 @@
   (let [dawn-start 5.0
         dawn-end 7.0
         dusk-start 17.0
-        dusk-end 20.0
-        ease (fn [fraction] (* fraction fraction (- 3 (* 2 fraction))))]
+        dusk-end 20.0]
     (cond
       (< hour dawn-start) 1.0
-      (< hour dawn-end) (- 1 (ease (/ (- hour dawn-start) (- dawn-end dawn-start))))
+      (< hour dawn-end) (- 1 (easing/smoothstep dawn-start dawn-end hour))
       (< hour dusk-start) 0.0
-      (< hour dusk-end) (ease (/ (- hour dusk-start) (- dusk-end dusk-start)))
+      (< hour dusk-end) (easing/smoothstep dusk-start dusk-end hour)
       :else 1.0)))
 
 (defn night-amount
@@ -34,19 +34,10 @@
   neither look reads."
   [night]
   (let [turn-start 0.2
-        turn-end 0.32
-        fraction (max 0.0 (min 1.0 (/ (- night turn-start) (- turn-end turn-start))))]
-    (* fraction fraction (- 3 (* 2 fraction)))))
+        turn-end 0.32]
+    (easing/smoothstep turn-start turn-end night)))
 
 (defn dusk-amount
   "Strongest halfway."
   [night]
   (- 1 (Math/abs (- (* 2 night) 1))))
-
-(defn approach
-  "Eases at the same pace at any frame rate."
-  [current target elapsed-seconds]
-  (let [seconds-to-close-most 1.2
-        ;; Three time constants close 95 percent of the gap.
-        time-constant (/ seconds-to-close-most 3)]
-    (+ current (* (- target current) (- 1 (Math/exp (/ (- elapsed-seconds) time-constant)))))))

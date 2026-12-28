@@ -4,7 +4,6 @@
   dashed."
   (:require ["three" :as three]
             [codecloud.presentation.palette :as palette]
-            [codecloud.presentation.scene :as scene]
             [codecloud.render.planes :as planes]
             [codecloud.render.shaders :as shaders]))
 
@@ -16,6 +15,7 @@
   "Name and size of what holds one value per edge."
   {"edgeStart" 3
    "edgeEnd" 3
+   "endShifts" 4
    "endRadii" 2
    "startColor" 4
    "endColor" 3
@@ -67,19 +67,12 @@
     (set! (.-instanceCount geometry) edge-count)
     geometry))
 
-(defn- edge-look [{:keys [cyclic? cycle-warning? heavy? role kind emphasis]}]
-  (let [quiet? (contains? scene/quiet-edge-kinds kind)]
-    {:alpha (* emphasis (cond cyclic? 1.0 cycle-warning? 0.9 role 0.95 heavy? 0.85 quiet? 0.4 :else 0.6))
-     :width (cond cyclic? 4.0 heavy? 3.6 cycle-warning? 3.2 role 3.0 quiet? 1.6 :else 2.2)
-     :flow (cond cyclic? 1.0 cycle-warning? 0.8 role 0.7 heavy? 0.5 :else 0.15)}))
-
 (defn sync-edges!
-  "Rebuilds the mesh only when the set of edges changes."
+  "Rebuilds the mesh only when the number of edges changes."
   [{:keys [^js scene material drawn]} edge-visuals]
-  (let [{:keys [edges] ^js previous :mesh} @drawn
-        ends (fn [edge-list] (mapv (juxt :from :to) edge-list))]
-    (swap! drawn assoc :edges (mapv (fn [edge] (assoc edge :look (edge-look edge))) edge-visuals))
-    (when (not= (ends edge-visuals) (ends edges))
+  (let [{:keys [edges] ^js previous :mesh} @drawn]
+    (swap! drawn assoc :edges edge-visuals)
+    (when (not= (count edge-visuals) (count edges))
       (when previous
         (.remove scene previous)
         (.dispose (.-geometry previous)))
@@ -90,6 +83,10 @@
                  (set! (.-renderOrder edge-mesh) 0)
                  (.add scene edge-mesh)
                  edge-mesh))))))
+
+(defn- write-two! [^js vertex-array start [first-value second-value]]
+  (aset vertex-array start first-value)
+  (aset vertex-array (+ start 1) second-value))
 
 (defn- write-three! [^js vertex-array start [first-value second-value third-value]]
   (aset vertex-array start first-value)
@@ -102,6 +99,7 @@
   (let [array-of (fn [attribute-name] (.-array (.getAttribute geometry attribute-name)))
         start-array (array-of "edgeStart")
         end-array (array-of "edgeEnd")
+        shifts-array (array-of "endShifts")
         radii-array (array-of "endRadii")
         start-color-array (array-of "startColor")
         end-color-array (array-of "endColor")
@@ -109,17 +107,18 @@
         flow-array (array-of "flow")
         dashed-array (array-of "dashed")]
     (dotimes [edge-index (count edge-list)]
-      (let [{:keys [from to cyclic? cycle-warning? into-declaration? look]} (nth edge-list edge-index)
+      (let [{:keys [from to cyclic? cycle-warning? into-declaration? alpha width flow]} (nth edge-list edge-index)
             from-end (ends-of from)
             to-end (ends-of to)
-            {:keys [alpha width flow]} look
-            {start-position :position start-radius :radius start-presence :presence start-color :color} (or from-end missing-end)
-            {end-position :position end-radius :radius end-presence :presence end-color :color} (or to-end missing-end)
+            {start-position :position start-shift :shift start-radius :radius start-presence :presence start-color :color} (or from-end missing-end)
+            {end-position :position end-shift :shift end-radius :radius end-presence :presence end-color :color} (or to-end missing-end)
             presence (if (and from-end to-end) (min start-presence end-presence) 0)
             loop-color (cond cyclic? cycle-color cycle-warning? warning-color :else nil)
             triple (* 3 edge-index)]
         (write-three! start-array triple start-position)
         (write-three! end-array triple end-position)
+        (write-two! shifts-array (* 4 edge-index) start-shift)
+        (write-two! shifts-array (+ 2 (* 4 edge-index)) end-shift)
         (aset radii-array (* 2 edge-index) start-radius)
         (aset radii-array (inc (* 2 edge-index)) end-radius)
         (write-three! start-color-array (* 4 edge-index) (or loop-color start-color plain-color))
@@ -132,7 +131,8 @@
       (set! (.-needsUpdate (.getAttribute geometry attribute-name)) true))))
 
 (defn update-edges!
-  "`ends-of` gives an id's {:position :radius :presence :color} or nil.
+  "`ends-of` gives an id's {:position :shift :radius :presence :color} or
+  nil, the shift being across and up as the camera looks.
   Writes only when the edges, the pages, or the sky changed."
   [{:keys [^js material drawn]} {:keys [ends-of ink ^js camera viewport-width viewport-height pixel-ratio motion pages-version]
                                  clock :time}]
@@ -148,7 +148,7 @@
                         {:cycle (palette/blended-rgb :cycle ink)
                          :warning (palette/blended-rgb :cycle-warning ink)
                          :plain plain-color
-                         :missing {:position [0 0 0] :radius 0 :presence 0 :color plain-color}})))
+                         :missing {:position [0 0 0] :shift [0 0] :radius 0 :presence 0 :color plain-color}})))
       (.set (.-value (.-viewport uniforms)) (* viewport-width pixel-ratio) (* viewport-height pixel-ratio))
       (.setFromMatrixColumn (.-value (.-cameraRight uniforms)) world 0)
       (.setFromMatrixColumn (.-value (.-cameraUp uniforms)) world 1)

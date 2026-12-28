@@ -1,6 +1,6 @@
 (ns codecloud.agents.cloud-tools
   "The cloud's tools for agents. Each has a namespace under this one,
-  giving {:spec :answer :paths-to-read :touched}."
+  giving {:spec :answer :paths-to-read :touched :writes?}."
   (:require [clojure.string :as string]
             [codecloud.agents.cloud-tools.cloud-overview :as cloud-overview]
             [codecloud.agents.cloud-tools.cloud-view :as cloud-view]
@@ -8,13 +8,16 @@
             [codecloud.agents.cloud-tools.page-details :as page-details]
             [codecloud.agents.cloud-tools.path-between :as path-between]
             [codecloud.agents.cloud-tools.reports :as reports]
+            [codecloud.agents.cloud-tools.tours :as tours]
             [codecloud.agents.cloud-tools.uses-of :as uses-of]
             [codecloud.agents.cloud-tools.viewer-focus :as viewer-focus]
             [codecloud.model.source :as source]))
 
 (def ^:private registry
   "In the order the hub lists them. Only :spec and :answer are required."
-  [cloud-overview/tool page-details/tool uses-of/tool path-between/tool cloud-view/tool viewer-focus/tool reports/announce-work reports/point-out reports/coworkers])
+  [cloud-overview/tool page-details/tool uses-of/tool path-between/tool cloud-view/tool viewer-focus/tool
+   tours/guide tours/view tours/reply tours/cards tours/changes
+   reports/announce-work reports/point-out reports/coworkers])
 
 (def tools (mapv :spec registry))
 
@@ -53,6 +56,11 @@
 (defn tool? [tool-name]
   (contains? tools-by-name tool-name))
 
+(defn writes?
+  "Whether it writes in a file it has read, so that only one may at a time."
+  [tool-name]
+  (boolean (:writes? (tools-by-name tool-name))))
+
 (defn touched-places
   "[{:path :start :end :doing}], one-based. A page read whole has no lines."
   [{:keys [snapshot] :as context} tool-name arguments]
@@ -74,14 +82,15 @@
         :else (str "Paths are relative to " root ", the cloud's folder.")))))
 
 (defn paths-to-read
-  "Relative paths whose text the answer needs."
+  "Relative paths whose text the answer needs. Those already in the
+  context's :texts can name more."
   [{:keys [snapshot] :as context} tool-name arguments]
   (if-let [paths (when snapshot (:paths-to-read (tools-by-name tool-name)))]
     (paths context (or arguments {}))
     []))
 
 (defn answer
-  "{:text} or {:error}. announce_work and point_out also give an :effect."
+  "{:text} or {:error}. Tools that show something also give an :effect."
   [{:keys [snapshot] :as context} tool-name arguments]
   (let [arguments (or arguments {})
         answered (cond

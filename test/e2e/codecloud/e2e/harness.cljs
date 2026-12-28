@@ -1,7 +1,8 @@
 (ns codecloud.e2e.harness
   "Drives the browser harness, dev/index.html, through the hooks
-  codecloud.render.harness-main sets."
-  (:require [clojure.edn :as edn]
+  codecloud.harness.hooks sets."
+  (:require ["path" :as path]
+            [clojure.edn :as edn]
             [clojure.string :as string]
             [codecloud.e2e.browser :as browser]
             [codecloud.e2e.check :as check]
@@ -86,6 +87,12 @@
                            [namespace-id file-path line column])]
     (some-> found js->clj)))
 
+(defn view-of
+  "[x y z distance azimuth] of the cloud's camera, or of that on a slide."
+  [page on-slide?]
+  (p/let [found (dom/evaluate page "onSlide => window.codecloudView(onSlide)" on-slide?)]
+    (js->clj found)))
+
 (defn flying? [page]
   (dom/evaluate page "() => window.codecloudFlying()"))
 
@@ -110,6 +117,12 @@
                         in-flight (flying? page)]
                   (and layout-settled (not in-flight)))
                patience)))
+
+(defn drawn!
+  "Waits until what the page has been told is on screen. In software a frame
+  can take longer than any pause in a job."
+  [page]
+  (dom/evaluate page "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))))"))
 
 (defn state-becomes!
   "Resolves to the last value read."
@@ -146,6 +159,7 @@
   (p/let [url (harness-url)
           page (.newPage chromium (clj->js {:viewport {:width 1280 :height 800}
                                             :deviceScaleFactor (job/scale)}))]
+    (.addInitScript page #js {:path (path/join (job/root) "test" "e2e" "drawing_watch.js")})
     (.on page "pageerror" (fn [error] (swap! page-errors update page (fnil conj []) (.-message error))))
     (browser/screenshot-on-failure! page "harness")
     (p/do (.goto page (str url "?" (query-string options)))

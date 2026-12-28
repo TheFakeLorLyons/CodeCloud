@@ -8,7 +8,8 @@
             [codecloud.model.selection :as selection]
             [codecloud.presentation.color :as color]
             [codecloud.presentation.page :as page]
-            [codecloud.presentation.palette :as palette]))
+            [codecloud.presentation.palette :as palette]
+            [codecloud.steps :as steps]))
 
 ;; Blending
 
@@ -398,18 +399,19 @@
 
 (defn- page-color
   "{:day :night}, or nil when no layer colors it."
-  [layers contexts enabled node]
-  (blend-themes (keep (fn [{layer-key :key :keys [weight] :as layer}]
-                        (when (contains? enabled layer-key)
-                          (some->> (layer-color layer (get contexts layer-key) node)
-                                   (vector (or weight 1)))))
-                      layers)))
+  [layers contexts coloring node]
+  (when-not (:ignored? node)
+    (blend-themes (keep (fn [{layer-key :key :keys [weight] :as layer}]
+                          (when (contains? coloring layer-key)
+                            (some->> (layer-color layer (get contexts layer-key) node)
+                                     (vector (or weight 1)))))
+                        layers))))
 
-(defn page-colors [layers contexts enabled snapshot]
-  (let [coloring (coloring-keys layers enabled)]
-    (into {}
-          (map (fn [[id node]] [id (when-not (:ignored? node) (page-color layers contexts coloring node))]))
-          (:namespaces snapshot))))
+(defn color-pages
+  "The step, after `before`, whose results are the pages' colors."
+  [before layers contexts enabled snapshot]
+  (steps/each before [page-color layers contexts (coloring-keys layers enabled)]
+              (update-vals (:namespaces snapshot) vector)))
 
 (defn folder-hues
   "Leaves out pages shown though ignored, which stay gray."

@@ -6,6 +6,7 @@
             [codecloud.model.ignored :as ignored]
             [codecloud.presentation.display-settings :as display-settings]
             [codecloud.presentation.page :as page]
+            [codecloud.presentation.panes :as panes]
             [codecloud.presentation.scene :as scene]
             [codecloud.presentation.visibility :as visibility]
             [codecloud.presentation.windows-state :as windows-state]
@@ -110,7 +111,7 @@
     :on? :title-summary-hidden?}
    {:class "toolbar-colors-toggle" :label "Color the toolbar's icons" :event [:toggle-toolbar-colors]
     :on? #(not= :plain (get-in % [:settings :toolbar-colors]))}
-   {:class "auto-hide-toggle" :label "Auto-hide the toolbars (T)" :event [:toggle :auto-hide-bars?] :on? :auto-hide-bars?
+   {:class "auto-hide-toggle" :label "Auto-hide the toolbars (H)" :event [:toggle :auto-hide-bars?] :on? :auto-hide-bars?
     :title "Hides the toolbar, the cloud's name, and the timeline until the pointer reaches their edge"}
    {:class "hide-inspector-toggle" :label "Hide the inspector (I)" :event [:toggle :inspector-hidden?] :on? :inspector-hidden?
     :title "Keeps the details of the page or folder brought closer from showing at all"}])
@@ -144,10 +145,7 @@
 
 (defn- views-content [dispatch {:keys [snapshot named-views open-folders cloud-name]} tree]
   (list
-   [:header.panel-header
-    [:h2 "Views"]
-    (dock/minimize-button dispatch :views)
-    [:button.icon-button {:aria-label "Close" :on-click #(dispatch [:toggle-views-panel])} icons/close]]
+   (dock/pane-header dispatch :views "Views")
    (display-section dispatch)
    (peeking-section dispatch)
    (view-options dispatch named-views)
@@ -166,12 +164,11 @@
    (save-view-form dispatch)))
 
 (defn- show-windows! [^js root dispatch windows]
-  (let [kind-words {:web "Web page" :html "HTML" :markdown "Markdown" :notebook "Notebook" :pdf "PDF" :image "Image"}
-        ^js section (dom/find-in root ".windows-section")
-        ^js active (.-activeElement js/document)
-        focused-window (when (and active (.contains section active)) (.getAttribute active "data-window"))]
+  (let [kind-words {:web "Web page" :html "HTML" :markdown "Markdown" :notebook "Notebook" :pdf "PDF" :image "Image"
+                    :model "Model"}
+        ^js section (dom/find-in root ".windows-section")]
     (dom/toggle-class! section "is-hidden" (empty? windows))
-    (dom/replace-children!
+    (dom/rebuild!
      (dom/find-in section ".window-list")
      (for [{:keys [id kind hidden?] :as window} windows
            :let [title (windows-state/window-title window)]]
@@ -184,11 +181,7 @@
                                      (not hidden?) (assoc :checked true))]
          [:button.visibility-name.window-name {:type "button" :title "Fly to it" :on-click #(dispatch [:fly-to-window id])}
           title]
-         [:span.visibility-count (get kind-words kind)]]]))
-    (when focused-window
-      (some-> (some #(when (= focused-window (.getAttribute ^js % "data-window")) %)
-                    (array-seq (.querySelectorAll section "[data-window]")))
-              .focus))))
+         [:span.visibility-count (get kind-words kind)]]]))))
 
 (def ^:private reason-words
   {:git "Git" :cloud "CodeCloud" :type "Not read"})
@@ -237,23 +230,8 @@
        (pos? more) (list [:li.ignored-note (str "And " more " more")])))
     (list [:li.ignored-note "Reading…"])))
 
-(def ^:private ignored-attributes ["data-ignored" "data-ignored-disclosure"])
-
-(defn- show-ignored!
-  "Keeps the focus, or puts it on `refocus`, an [attribute value]."
-  [^js root dispatch {:keys [ignored-open?] :as state} refocus]
-  (let [^js section (dom/find-in root ".ignored-section")
-        ^js active (.-activeElement js/document)
-        focused (or (when (and active (.contains section active))
-                      (some (fn [attribute] (when (.hasAttribute active attribute) [attribute (.getAttribute active attribute)]))
-                            ignored-attributes))
-                    (when (some #{(first refocus)} ignored-attributes) refocus))]
-    (dom/replace-children! (dom/find-in section ".ignored-list")
-                           (when ignored-open? (ignored-rows dispatch state "")))
-    (when-let [[attribute value] focused]
-      (some-> (some #(when (= value (.getAttribute ^js % attribute)) %)
-                    (array-seq (.querySelectorAll section (str "[" attribute "]"))))
-              .focus))))
+(defn- show-ignored! [^js root dispatch {:keys [ignored-open?] :as state}]
+  (dom/rebuild! (dom/find-in root ".ignored-list") (when ignored-open? (ignored-rows dispatch state ""))))
 
 (defn- folders-by-path [tree]
   (into {} (map (juxt :path identity)) (tree-seq map? :folders tree)))
@@ -289,13 +267,6 @@
         (.setAttribute button "aria-pressed" (str on?))))
     (some-> (dom/find-in root ".save-view")
             (dom/toggle-class! "is-hidden" (not (visibility/filtering? view-filter))))))
-
-(defn- focused-control [^js root]
-  (let [^js active (.-activeElement js/document)]
-    (when (and active (.contains root active))
-      (some (fn [attribute] (when (.hasAttribute active attribute) [attribute (.getAttribute active attribute)]))
-            ["data-page" "data-folder" "data-language" "data-view" "data-section" "data-disclosure" "data-ignored"
-             "data-ignored-disclosure"]))))
 
 (defn- entry-at
   "{:page id}, {:folder path}, or nil."
@@ -350,18 +321,6 @@
     (.addEventListener js/window "keyup" follow-key! true)
     (.addEventListener js/window "blur" #(light-reachable! reachable (:row @reachable) false))))
 
-(defn- rebuild!
-  "Keeps the scroll and the focus."
-  [^js root dispatch state tree]
-  (let [scroll (.-scrollTop root)
-        [attribute value] (focused-control root)]
-    (dom/replace-children! root (views-content dispatch state tree))
-    (set! (.-scrollTop root) scroll)
-    (when attribute
-      (some-> (some #(when (= value (.getAttribute ^js % attribute)) %)
-                    (array-seq (.querySelectorAll root (str "[" attribute "]"))))
-              .focus))))
-
 (def panel
   {:id :views
    :mount (fn [dispatch]
@@ -370,23 +329,21 @@
               (listen-for-entries! root dispatch)
               {:root root}))
    :update (fn [{:keys [root dispatch shown]}
-                {:keys [views-open? snapshot named-views open-folders cloud-name visible-ids view-filter windows] :as state}]
-             (dom/toggle-class! root "is-open" views-open?)
-             (when (and views-open? snapshot)
+                {:keys [snapshot named-views open-folders cloud-name visible-ids view-filter windows] :as state}]
+             (when (and snapshot (panes/open? state :views))
                (let [build-key [snapshot named-views open-folders cloud-name]
-                     rebuilding? (not= build-key (:built @shown))
-                     ;; This box brings in pages and so rebuilds the panel,
-                     ;; which gives the focus back once the list is filled.
-                     refocus (when rebuilding? (focused-control root))]
-                 (when rebuilding?
+                     fill-lists! (fn []
+                                   (dom/on-change! shown :windows windows #(show-windows! root dispatch windows))
+                                   (dom/on-change! shown :ignored
+                                                   (select-keys state [:ignored-open? :ignored-listing :open-ignored-folders
+                                                                       :shown-ignored])
+                                                   #(show-ignored! root dispatch state)))]
+                 (if (= build-key (:built @shown))
+                   (fill-lists!)
                    (let [{:keys [built tree]} @shown
                          tree (if (identical? snapshot (first built)) tree (visibility/folder-tree snapshot))]
                      (reset! shown {:built build-key :tree tree})
-                     (rebuild! root dispatch state tree)))
-                 (dom/on-change! shown :windows windows #(show-windows! root dispatch windows))
-                 (dom/on-change! shown :ignored
-                                 (select-keys state [:ignored-open? :ignored-listing :open-ignored-folders :shown-ignored])
-                                 #(show-ignored! root dispatch state refocus))
+                     (dom/rebuild! root (views-content dispatch state tree) fill-lists!)))
                  (dom/on-change! shown :visible [visible-ids view-filter]
                                  #(show-visibility! root state (folders-by-path (:tree @shown))))
                  (show-sections! root state)

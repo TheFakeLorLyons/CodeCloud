@@ -2,6 +2,7 @@
   "Typing into the cloud, through a hidden text area at the caret."
   (:require [clojure.string :as string]
             [codecloud.presentation.editing-state :as editing-state]
+            [codecloud.presentation.shown :as shown]
             [codecloud.render.dom :as dom]))
 
 (defn mac? []
@@ -177,7 +178,7 @@
                                                      :autocapitalize "off"
                                                      :wrap "off"
                                                      :tabindex "-1"}])
-        typing (atom {:composing? false :chord-waiting? false :editing-path nil})
+        typing (atom {:composing? false :chord-waiting? false :place nil})
         typed! (fn [text]
                  (when (seq text) (dispatch [:edit :type text]))
                  (when-let [buffer (current-buffer)] (mirror! area buffer)))
@@ -212,21 +213,22 @@
     (.appendChild container area)
     {:area area :typing typing}))
 
-(defn sync-input! [{:keys [^js area typing] :as input} {:keys [editing buffers]}]
-  (let [{:keys [composing? editing-path]} @typing
-        path (:path editing)
-        buffer (get buffers path)]
+(defn sync-input!
+  "Takes the keyboard when the caret comes to another text."
+  [{:keys [^js area typing] :as input} {:keys [editing] :as state}]
+  (let [{:keys [composing?] place-before :place} @typing
+        buffer (shown/edited-buffer state)
+        place (when buffer (select-keys editing [:path :piece]))]
     (cond
-      (and path buffer)
+      buffer
       (do (when-not composing? (mirror! area buffer))
-          (when (not= path editing-path)
-            (focus! input))
-          (swap! typing assoc :editing-path path))
+          (when (not= place place-before)
+            (focus! input)))
 
-      editing-path
-      (do (swap! typing assoc :editing-path nil)
-          (set! (.-value area) "")
-          (.blur area)))))
+      place-before
+      (do (set! (.-value area) "")
+          (.blur area)))
+    (swap! typing assoc :place place)))
 
 (defn place!
   "So input methods open beside the caret."

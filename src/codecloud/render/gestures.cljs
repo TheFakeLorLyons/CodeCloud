@@ -5,9 +5,11 @@
             [codecloud.presentation.committed-view :as committed-view]
             [codecloud.presentation.edit-session :as edit-session]
             [codecloud.presentation.editing-state :as editing-state]
+            [codecloud.presentation.file-texts :as file-texts]
             [codecloud.presentation.page :as page]
             [codecloud.presentation.preview-state :as preview-state]
             [codecloud.presentation.shown :as shown]
+            [codecloud.presentation.tour-state :as tour-state]
             [codecloud.presentation.zoom :as zoom]
             [codecloud.render.camera :as camera]
             [codecloud.render.editing-view :as editing-view]
@@ -15,6 +17,7 @@
             [codecloud.render.grid :as grid]
             [codecloud.render.hud :as hud]
             [codecloud.render.inspect-view :as inspect-view]
+            [codecloud.render.models :as models]
             [codecloud.render.navigation :as navigation]
             [codecloud.render.pages :as pages]
             [codecloud.render.placement :as placement]
@@ -44,16 +47,29 @@
                  :node (get-in @(:state app) [:visible-snapshot :namespaces (:id page-object)])}
           line (assoc :origin (:origin line) :panel-line (:panel-line line)))))))
 
-(defn- page-hit
-  "Leaves out pages in the grid, which are on layers of their own."
-  [app ^js raycaster]
-  (body-hit app raycaster (pages/body-meshes (:page-layer app))))
+(defn- nearest-hit [hits]
+  (when-let [found (seq (remove nil? hits))]
+    (apply min-key :distance found)))
 
-(defn- cell-hit [app ^js raycaster {:keys [item layer]}]
+(defn- solid-hit
+  "A page, or the part of a model before it. Leaves out pages in the grid,
+  which are on layers of their own."
+  [app ^js raycaster]
+  (nearest-hit [(body-hit app raycaster (pages/body-meshes (:page-layer app)))
+                (models/hit (:models app) app raycaster)]))
+
+(defn- page-hit [app ^js raycaster]
+  (when-let [hit (solid-hit app raycaster)]
+    (when-not (= :part (:kind hit)) hit)))
+
+(defn- cell-hit
+  "Also has the cell's :zoom."
+  [app ^js raycaster {:keys [item layer zoom]}]
   (when (= :page (:kind item))
     (.set (.-layers raycaster) layer)
-    (body-hit app raycaster (filter (fn [[_mesh page-object]] (= (:id item) (:id page-object)))
-                                    (pages/body-meshes (:page-layer app))))))
+    (some-> (body-hit app raycaster (filter (fn [[_mesh page-object]] (= (:id item) (:id page-object)))
+                                            (pages/body-meshes (:page-layer app))))
+            (assoc :zoom zoom))))
 
 (defn- folder-hit
   "The innermost whose circle on screen holds the pointer."
@@ -78,20 +94,28 @@
     [(* 0.5 (+ 1 ndc-x) width) (* 0.5 (- 1 ndc-y) height)]))
 
 (defn pick
-  "What is under the pointer: a page and its line, a window, a folder
-  cloud, or nothing."
+  "What is under the pointer: a page and its line, a window, a part of a
+  model, a folder cloud, or nothing."
   [app ndc-x ndc-y]
   (let [[x y] (screen-of app ndc-x ndc-y)
         raycaster (camera/pointer-ray app ndc-x ndc-y)]
     (if-let [placed (grid/cell-at app x y)]
       (cell-hit app raycaster placed)
       (when-not (grid/covers? app x y)
-        (let [page (page-hit app raycaster)
-              window (windows/hit (:windows app) raycaster)]
-          (cond
-            (and window (or (nil? page) (< (:distance window) (:distance page)))) window
-            page page
-            :else (folder-hit app)))))))
+        (or (nearest-hit [(solid-hit app raycaster) (windows/hit (:windows app) raycaster)])
+            (folder-hit app))))))
+
+(defn- pick-by-click
+  "As `pick`, and also a model's detailed parts, and its ground where
+  nothing else is."
+  [app ndc-x ndc-y]
+  (let [quick (pick app ndc-x ndc-y)
+        [x y] (screen-of app ndc-x ndc-y)
+        part (when-not (grid/covers? app x y)
+               (models/hit-by-click (:models app) app (camera/pointer-ray app ndc-x ndc-y)))]
+    (if (and quick (:ground? part))
+      quick
+      (or (nearest-hit [(when (:distance quick) quick) part]) quick))))
 
 ;; Zooming and diving into the editor
 
@@ -114,7 +138,7 @@
                                (dispatch! app [:dive (:origin hit)]))
       :else (swap! (:frame app) assoc :dive {:pressure next-pressure :last-push now}))))
 
-(defn- wheel-pixels [^js event]
+(defn wheel-pixels [^js event]
   (let [line-pixels 16
         page-pixels 800]
     (* (.-deltaY event) (case (.-deltaMode event) 1 line-pixels 2 page-pixels 1))))
@@ -142,7 +166,7 @@
         zoom-rate 0.0015
         largest-step 400
         factor (js/Math.pow (+ 1 zoom-rate) (max (- largest-step) (min largest-step pixels)))
-        hit (page-hit app (camera/pointer-ray app ndc-x ndc-y))
+        hit (solid-hit app (camera/pointer-ray app ndc-x ndc-y))
         controller (:controller app)
         editor-pixels (camera/reading-pixels app)
         code-pixels (when (= :code (:kind hit)) (get-in hit [:page :pixels-per-unit]))
@@ -186,17 +210,13 @@
 (defn- editable-code? [app {:keys [node origin] :as hit}]
   (and (readable-code? hit) (edit-session/editable? @(:state app) node (:path origin))))
 
-(defn- editing-buffer [app]
-  (let [{:keys [editing buffers]} @(:state app)]
-    (get buffers (:path editing))))
-
 (defn- buffer-under
   "From the source text when none is open, or nil before it arrives."
   [app {:keys [id origin]}]
   (let [state @(:state app)
         path (:path origin)]
     (or (get-in state [:buffers path])
-        (when-let [source-text (some #(when (= path (:path %)) (:text %)) (shown/source-of state id))]
+        (when-let [source-text (some #(when (= path (:path %)) (:text %)) (file-texts/source-of state id))]
           (assoc (editing-state/buffer source-text) :path path)))))
 
 (defn- begin-editing-at!
@@ -229,11 +249,11 @@
 (defn- on-edited-page? [app {:keys [id page local]}]
   (let [{:keys [editing]} @(:state app)]
     (and (= id (:namespace-id editing))
-         (editing-buffer app)
+         (shown/edited-buffer @(:state app))
          local
          (< (second local) (page/code-top (get-in page [:visual :geometry]))))))
 
-(defn- count-press!
+(defn count-press!
   "One to three quick presses in one spot."
   [app ^js event]
   (let [now (js/performance.now)
@@ -251,7 +271,7 @@
   "Shift extends the selection. The second press takes a word, the third a line."
   [app {:keys [page local]} ^js event presses]
   (navigation/cancel-flight! (:controller app))
-  (let [buffer (editing-buffer app)
+  (let [buffer (shown/edited-buffer @(:state app))
         position (editing-view/text-position page local buffer true)]
     (case presses
       1 (dispatch! app [:edit :place position (.-shiftKey event)])
@@ -266,7 +286,7 @@
 (defn- extend-selection! [app]
   (let [{:keys [ndc-x ndc-y]} (:pointer @(:frame app))
         {:keys [editing]} @(:state app)
-        buffer (editing-buffer app)]
+        buffer (shown/edited-buffer @(:state app))]
     (when-let [page-object (when buffer (pages/page-of (:page-layer app) (:namespace-id editing)))]
       (when-let [local (page-plane-local app page-object ndc-x ndc-y)]
         (dispatch! app [:edit :place (editing-view/text-position page-object local buffer true) true])))))
@@ -278,21 +298,11 @@
   [^js event]
   (or (.-ctrlKey event) (.-metaKey event) (.-altKey event)))
 
-(defn- word-under
-  "For a click where the lexer finds no name. nil without a letter."
-  [app {:keys [node page origin local] :as hit}]
-  (when-let [buffer (buffer-under app hit)]
-    (when-let [position (editing-view/text-position page local buffer false)]
-      (let [language (some #(when (= (:path origin) (:path %)) (:language %)) (:files node))
-            [[line start] [_ end]] (editing-state/word-range buffer position language)]
-        (re-find #".*[A-Za-z_].*" (subs (nth (:lines buffer) line) start end))))))
-
 (defn- jump-to-name!
   "With Shift, asks for uses instead. True when there was a name."
   [app {:keys [id origin references?] :as hit}]
-  (let [{written :name :as named} (or (inspect-view/name-place app hit) {:name (word-under app hit)})
-        {:keys [x y]} (:pointer @(:frame app))]
-    (when written
+  (let [{:keys [x y]} (:pointer @(:frame app))]
+    (when-let [named (inspect-view/name-place app hit)]
       (dispatch! app [(if references? :list-references :jump-to-name)
                       (assoc named
                              :namespace-id id :x x :y y
@@ -364,7 +374,7 @@
 
 ;; Pointer
 
-(defn- update-pointer! [app ^js event]
+(defn update-pointer! [app ^js event]
   (let [^js bounds (.getBoundingClientRect ^js (.-domElement ^js (:renderer app)))
         x (- (.-clientX event) (.-left bounds))
         y (- (.-clientY event) (.-top bounds))]
@@ -461,12 +471,14 @@
     (:code :namespace) {:kind :page :id (:id hit) :x x :y y}
     :folder {:kind :folder :path (:path hit) :x x :y y}
     :window {:kind :window :id (:id hit) :x x :y y}
+    :part {:kind :part :id (get-in hit [:part :window-id]) :part (select-keys hit [:part :made-by]) :x x :y y}
     {:kind :sky :x x :y y}))
 
 (defn- click-event [hit]
   (case (:kind hit)
     (:code :namespace) [:click-namespace (:id hit)]
     :folder [:click-folder (:path hit)]
+    :part [:click-part (:part hit)]
     [:click-empty]))
 
 (defn- on-pointer-up
@@ -487,7 +499,7 @@
         (navigation/release-drag! (:controller app) (> (- (js/performance.now) last-move) pause-limit)))
       (when-not moved?
         (let [{:keys [ndc-x ndc-y] :as pointer} (:pointer @(:frame app))
-              hit (pick app ndc-x ndc-y)
+              hit (pick-by-click app ndc-x ndc-y)
               double-click-window 240]
           (case button
             0 (when-not (or (and jump (jump-to-name! app jump))
@@ -514,7 +526,7 @@
   (update-pointer! app event)
   (swap! (:frame app) dissoc :pending-click)
   (let [{:keys [ndc-x ndc-y]} (:pointer @(:frame app))
-        hit (pick app ndc-x ndc-y)]
+        hit (pick-by-click app ndc-x ndc-y)]
     (when-not (or (and (contains? #{:code :namespace} (:kind hit)) (on-edited-page? app hit))
                   (let [{:keys [x y]} (:pointer @(:frame app))] (grid/covers? app x y)))
       (case (:kind hit)
@@ -522,6 +534,9 @@
         :folder (dispatch! app [:frame-directory (:path hit)])
         :window (do (dispatch! app [:fly-to-window (:id hit)])
                     (windows/activate! (:windows app) (:id hit)))
+        :part (dispatch! app (if-let [place (:place hit)]
+                               [:bring-code-to-part (:part hit) place]
+                               [:fly-to-window (get-in hit [:part :window-id])]))
         (dispatch! app [:frame-all])))))
 
 ;; Keyboard
@@ -541,15 +556,16 @@
                     "ArrowRight" (dispatch! app [:step-history 1])
                     " " (dispatch! app [:toggle-playback])
                     ("n" "N") (dispatch! app [:toggle-display-mode])
-                    ("a" "A") (dispatch! app [:toggle-arrange-panel])
+                    ("a" "A") (dispatch! app [:toggle-pane :arrange])
+                    ("v" "V") (dispatch! app [:toggle-pane :views])
                     ("r" "R") (dispatch! app [:toggle-repl])
-                    ("q" "Q") (dispatch! app [:toggle-assistant])
                     ("g" "G") (dispatch! app [:toggle-grid])
-                    ("t" "T") (dispatch! app [:toggle :auto-hide-bars?])
+                    ("h" "H") (dispatch! app [:toggle :auto-hide-bars?])
+                    ("t" "T") (dispatch! app [:toggle-pane :tours])
                     ("l" "L") (dispatch! app [:toggle :lines-hidden?])
                     ("i" "I") (dispatch! app [:toggle :inspector-hidden?])
                     ("f" "F") (dispatch! app [:toggle-following])
-                    ("c" "C") (dispatch! app [:pick-command-for-page-in-hand])
+                    ("c" "C") (dispatch! app [:toggle-pane :coworkers])
                     "?" (dispatch! app [:toggle-legend])
                     "[" (dispatch! app [:step-spread -1])
                     "]" (dispatch! app [:step-spread 1])
@@ -573,7 +589,7 @@
 (defn- open-find!
   "With no file being edited, starts editing the page in hand, or says why
   it can't."
-  [app replace?]
+  [app options]
   (let [{:keys [editing focused-id notices]} @(:state app)
         {:keys [ndc-x ndc-y inside?]} (:pointer @(:frame app))
         hit (when (and (nil? editing) inside?) (pick app ndc-x ndc-y))
@@ -584,7 +600,7 @@
       focused-id (begin-editing-at-top! app focused-id))
     (let [after @(:state app)]
       (when (or (:editing after) (identical? notices (:notices after)))
-        (dispatch! app [:open-find {:replace? replace?}])))))
+        (dispatch! app [:open-find options])))))
 
 (defn- find-options
   "{:replace?} for Ctrl+F and Ctrl+H, Cmd+F and Cmd+Option+F on macOS, else nil."
@@ -598,14 +614,15 @@
       (and plain? (not mac?) (= "h" typed)) {:replace? true}
       (and mac? command? (.-altKey event) (= "KeyF" (.-code event))) {:replace? true})))
 
-(defn- on-find-keys
-  "Ahead of VS Code, while no field has the keyboard."
-  [app ^js event]
+(defn on-find-keys
+  "Ahead of VS Code, while no field has the keyboard. `open!` takes the app
+  and {:replace?}."
+  [app open! ^js event]
   (when-not (typing/uses-key? event)
-    (if-let [{:keys [replace?]} (find-options event)]
+    (if-let [options (find-options event)]
       (do (.preventDefault event)
           (.stopPropagation event)
-          (open-find! app replace?))
+          (open! app options))
       (when (and (= "F3" (.-key event)) (get-in @(:state app) [:find :open?]))
         (.preventDefault event)
         (.stopPropagation event)
@@ -693,7 +710,9 @@
     (dispatch! app [:frame-all])))
 
 (defn attach! [app]
-  (let [^js canvas (.-domElement ^js (:renderer app))]
+  (let [^js canvas (.-domElement ^js (:renderer app))
+        ;; During a tour the cloud is out of sight, and so are its keys.
+        in-cloud (fn [handle!] (fn [event] (when-not (tour-state/touring? @(:state app)) (handle! app event))))]
     (.addEventListener canvas "wheel" #(on-wheel app %) #js {:passive false})
     (.addEventListener canvas "pointerdown" #(on-pointer-down app %))
     ;; While a file is edited, a press on the canvas leaves the keyboard with
@@ -708,14 +727,12 @@
     (.addEventListener canvas "pointerenter" #(update-pointer! app %))
     (.addEventListener canvas "dblclick" #(on-double-click app %))
     (.addEventListener canvas "contextmenu" #(.preventDefault ^js %))
-    (.addEventListener js/window "keydown" #(on-page-command-keys app %) true)
+    (doseq [handle! [on-page-command-keys on-whole-cloud-keys #(on-find-keys %1 open-find! %2) on-side-by-side-keys]]
+      (.addEventListener js/window "keydown" (in-cloud handle!) true))
     (.addEventListener js/window "keydown" #(on-trail-keys app %) true)
-    (.addEventListener js/window "keydown" #(on-whole-cloud-keys app %) true)
-    (.addEventListener js/window "keydown" #(on-find-keys app %) true)
-    (.addEventListener js/window "keydown" #(on-side-by-side-keys app %) true)
     (doseq [event-type ["mousedown" "mouseup" "auxclick"]]
       (.addEventListener js/window event-type #(on-trail-button app %) true))
-    (.addEventListener js/window "keydown" #(on-key-down app %))
+    (.addEventListener js/window "keydown" (in-cloud on-key-down))
     (.addEventListener js/window "keydown" #(note-inspect-key! app %))
     (.addEventListener js/window "keyup" #(note-inspect-key! app %))
     (.addEventListener js/window "blur" #(swap! (:frame app) (fn [frame]

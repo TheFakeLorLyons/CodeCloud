@@ -1,32 +1,13 @@
 (ns codecloud.presentation.page-commands
   "Commands run for a page's file: a VS Code command at the caret, or a
-  command line in a terminal. They come from codecloud.pageCommands and
-  from what the host features, such as Calva's and Clay's."
+  command line in a terminal. They come from the cloud file's :commands,
+  from the setting codecloud.pageCommands, and from what the host features,
+  such as Calva's and Clay's. Each is {:title :command :args :shell :window}."
   (:require [clojure.string :as string]
             [clojure.walk :as walk]
             [codecloud.presentation.handling :refer [changed send-effect with-notice]]
             [codecloud.presentation.page :as page]
             [codecloud.presentation.windows-state :as windows-state]))
-
-(defn- trimmed-text [value]
-  (when (some? value)
-    (let [text (string/trim (str value))]
-      (when (seq text) text))))
-
-(defn from-setting
-  "`entry` has string keys. nil without a title and a command."
-  [entry]
-  (when (map? entry)
-    (let [title (trimmed-text (get entry "title"))
-          command (trimmed-text (get entry "command"))
-          shell (trimmed-text (get entry "shell"))
-          window (some-> (trimmed-text (get entry "window")) windows-state/web-address)]
-      (when (and title (or command shell))
-        (cond-> {:title title}
-          command (assoc :command command)
-          (and command (contains? entry "args")) (assoc :args (get entry "args"))
-          (and shell (not command)) (assoc :shell shell)
-          window (assoc :window window))))))
 
 (defn with-variables
   "Fills in ${name}. A string that is one variable takes its value whole.
@@ -60,13 +41,11 @@
     (when-let [file (page/primary-file (get-in snapshot [:namespaces namespace-id]))]
       {:path (:path file) :line 1 :column 1})))
 
-(defn- run-page-command [state index namespace-id]
-  (let [page-command (get-in state [:settings :page-commands index])
-        place (page-place state namespace-id)
-        closed (assoc state :menu nil)]
-    (if (and page-command place)
+(defn- run-page-command [state {:keys [window] :as page-command} namespace-id]
+  (let [closed (assoc state :menu nil)]
+    (if-let [place (page-place state namespace-id)]
       (let [run (send-effect :view/run-page-command (merge (dissoc page-command :window) place))]
-        (if-let [address (:window page-command)]
+        (if-let [address (windows-state/web-address window)]
           (update (windows-state/show-web-page closed address) :effects #(into [run] %))
           (changed closed run)))
       (changed closed))))
@@ -75,6 +54,11 @@
   (if-let [place (page-place state namespace-id)]
     (changed (assoc state :menu nil) (send-effect :view/pick-page-command place))
     (changed (assoc state :menu nil))))
+
+(defn listed
+  "The cloud file's, then the viewer's own."
+  [{:keys [cloud-commands settings]}]
+  (concat cloud-commands (:page-commands settings)))
 
 (defn featured-for
   "`place` is a language, :sky, or :folder."
@@ -86,17 +70,13 @@
 (defn folder-title [title folder]
   (str title " in " (if (string/blank? folder) "root" folder)))
 
-(defn- run-featured-command [state {:keys [title command]} namespace-id]
-  (let [closed (assoc state :menu nil)]
-    (if namespace-id
-      (if-let [place (page-place state namespace-id)]
-        (changed closed (send-effect :view/run-page-command (merge {:title title :command command} place)))
-        (changed closed))
-      (changed closed (send-effect :view/run-command {:title title :command command})))))
-
-(defn- run-folder-command [state {:keys [title command args]} folder]
+(defn- run-command
+  "For no page. With `folder`, its args name that folder."
+  [state {:keys [title] :as command} folder]
   (changed (assoc state :menu nil)
-           (send-effect :view/run-command {:title (folder-title title folder) :command command :args args :folder folder})))
+           (send-effect :view/run-command (if folder
+                                            (assoc command :title (folder-title title folder) :folder folder)
+                                            command))))
 
 (defn- page-in-hand
   "The page being edited, else lifted, else under the pointer."
@@ -110,8 +90,7 @@
 
 (def handlers
   {:run-page-command run-page-command
-   :run-featured-command run-featured-command
-   :run-folder-command run-folder-command
+   :run-command run-command
    :pick-page-command pick-page-command
    :pick-command-for-page-in-hand pick-command-for-page-in-hand})
 

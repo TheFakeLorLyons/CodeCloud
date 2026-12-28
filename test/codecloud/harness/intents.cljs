@@ -1,4 +1,4 @@
-(ns codecloud.render.harness-intents
+(ns codecloud.harness.intents
   "Stands in for the editor's language features in the harness, reading
   text by pattern."
   (:require [clojure.string :as string]

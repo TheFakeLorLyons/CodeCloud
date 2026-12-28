@@ -245,7 +245,7 @@
       (= :pdf kind) (pdf-view/show! body url)
       (= :image kind) (show-image! body url title))))
 
-(defn- sync-windows! [{:keys [state] :as layer} {window-states :windows contents :window-contents}]
+(defn- sync-windows! [{:keys [state] :as layer} window-states contents]
   (let [wanted (into {} (map (juxt :id identity)) window-states)]
     (doseq [window-id (keys (:windows @state))
             :when (not (contains? wanted window-id))]
@@ -268,18 +268,6 @@
 
 ;; Places
 
-(defn- cloud-box [app]
-  (let [extents (placement/extents app)]
-    (if (empty? extents)
-      [[0 0 0] [0 0 0]]
-      (reduce (fn [[[least-x least-y least-z] [most-x most-y most-z]] {[x y z] :position :keys [width height]}]
-                (let [half-width (* 0.5 width)
-                      half-height (* 0.5 height)]
-                  [[(min least-x (- x half-width)) (min least-y (- y half-height)) (min least-z (- z half-width))]
-                   [(max most-x (+ x half-width)) (max most-y (+ y half-height)) (max most-z (+ z half-width))]]))
-              [[##Inf ##Inf ##Inf] [##-Inf ##-Inf ##-Inf]]
-              extents))))
-
 (defn- window-homes
   "Worked out twice a second as the cloud settles."
   [{:keys [state]} app windows now]
@@ -290,7 +278,7 @@
         gap 40]
     (if (and at (< (- now at) refresh-milliseconds) (= window-keys for-windows))
       positions
-      (let [computed (windows-state/home-positions windows (cloud-box app) (/ 1 (camera/reading-pixels app)) gap)]
+      (let [computed (windows-state/home-positions windows (placement/box app) (/ 1 (camera/reading-pixels app)) gap)]
         (swap! state assoc :homes {:at now :positions computed :for-windows window-keys})
         computed))))
 
@@ -347,10 +335,8 @@
    (when-let [{:keys [position kind]} (get-in @state [:windows window-id])]
      (when position
        (let [[width height] (world-size app kind)
-             pixels-per-unit (min (camera/reading-pixels app) (camera/open-fitting-pixels-per-unit app width height))
-             distance (camera/distance-for-pixels-per-unit app pixels-per-unit)
-             {:keys [right]} (camera/basis app)]
-         (navigation/fly-to! (:controller app) (camera/shifted position right (camera/panel-shift app distance)) distance 1.0)
+             pixels-per-unit (min (camera/reading-pixels app) (camera/open-fitting-pixels-per-unit app width height))]
+         (camera/fly-to! app position (camera/distance-for-pixels-per-unit app pixels-per-unit) 1.0)
          true)))))
 
 (defn fly-to!
@@ -360,10 +346,11 @@
     (swap! (:state layer) assoc :pending-flight window-id)))
 
 (defn update-windows!
-  "Also starts a waiting flight."
+  "Also starts a waiting flight. `models` draws the models."
   [{layer-state :state :as layer} app state now]
-  (sync-windows! layer state)
-  (let [home-of (window-homes layer app (:windows state) now)
+  (let [framed (into [] (remove windows-state/model?) (:windows state))
+        _ (sync-windows! layer framed (:window-contents state))
+        home-of (window-homes layer app framed now)
         {:keys [windows drag pending-flight]} @layer-state
         units-per-pixel (/ 1 (camera/reading-pixels app))
         ^js camera (:camera app)]
@@ -385,6 +372,12 @@
     (when (and pending-flight
                (or (fly-now! layer app pending-flight) (not (contains? windows pending-flight))))
       (swap! layer-state assoc :pending-flight nil))))
+
+(defn put-away!
+  "Until `update-windows!`, for a view of the cloud without them."
+  [{:keys [state]}]
+  (doseq [{:keys [^js hole]} (vals (:windows @state))]
+    (set! (.-visible hole) false)))
 
 (defn extents
   "[{:position :width :height}] of windows in the cloud."

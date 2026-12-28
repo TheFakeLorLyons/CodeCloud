@@ -2,7 +2,7 @@
   "The viewer_focus tool: where the person's caret is, and what is on their screen."
   (:require [clojure.string :as string]
             [codecloud.agents.cloud-tools.common :as common]
-            [codecloud.counting :refer [ago counted]]))
+            [codecloud.counting :refer [ago counted line-span some-of]]))
 
 ;; viewer_focus
 
@@ -12,7 +12,7 @@
   (when (and root (:file caret))
     (first (common/cloud-paths (assoc context :workspace-roots []) (:file caret)))))
 
-(defn- caret-lines [{:keys [snapshot texts now] :as context} caret]
+(defn caret-lines [{:keys [snapshot texts now] :as context} caret]
   (let [most-selected-lines 30
         longest-code 200
         relative (caret-path context caret)
@@ -32,7 +32,7 @@
            (or relative (str (:file caret) ", outside the cloud"))
            (when (and page-id (not= page-id relative)) (str " (" page-id ")"))
            ", at line " line ", column " column
-           (when around (str ", inside " (:name around) " (" (common/line-span (:line around) (:end-line around)) ")"))
+           (when around (str ", inside " (:name around) " (" (line-span (:line around) (:end-line around)) ")"))
            (when (:at caret) (str ", " (ago now (:at caret))))
            ".")]
      (when lines
@@ -65,7 +65,10 @@
          ["The person has not placed a caret in a file since VS Code started CodeCloud."])
        (when (and editing (not= :cloud (:source caret)))
          [(str "In the cloud, " (:path editing) " is open for editing.")])
-       (when focus
+       (cond
+         (nil? focus) nil
+         (:tour focus) ["A tour is open in the cloud's place. tour_view tells which slide they are on, and what it shows."]
+         :else
          (concat
           (cond
             (:lifted focus) [(str "Lifted page: " (if-let [node (get nodes (:lifted focus))] (common/page-label node) (:lifted focus)) ".")]
@@ -75,7 +78,7 @@
             [(str "The cloud shows " (or (:snapshot-label focus) (str "commit " (:snapshot-id focus))) " rather than the working tree.")])
           (if-let [in-view (seq (:in-view focus))]
             [(str "On screen, largest first" (when (:at focus) (str ", as of " (ago now (:at focus)))) ": "
-                  (common/some-of in-view most-listed) ".")]
+                  (some-of in-view most-listed) ".")]
             ["No page is on screen."])))))}))
 
 (def tool

@@ -14,7 +14,8 @@
             [codecloud.model.selection :as selection]
             [codecloud.model.snapshot :as snapshot]
             [codecloud.model.snapshot-difference :as snapshot-difference]
-            [codecloud.model.source :as source]))
+            [codecloud.model.source :as source]
+            [codecloud.steps :as steps]))
 
 (def ^:private working-tree
   "Snapshot id of the files on disk."
@@ -27,11 +28,16 @@
 (def ^:private nothing-known
   "What an analyzer keeps between readings. :working-facts and
   :history-facts are {facts-key facts}, :stamps {path {:stamp :content-key
-  :settled?}}, and :repository-root joins them once git has said."
+  :settled?}}, and :repository-root joins them once git has said. The last
+  build, of the working tree or a commit, makes the next one quick, as do
+  the last :comparisons with the last commit and the last :own-paths."
   {:working-facts {}
    :history-facts {:recent {} :older {}}
    :stamps {}
-   :working-build nil
+   :own-paths nil
+   :comparisons {}
+   :last-build nil
+   :working-tree nil
    :snapshots {:order [] :by-id {}}})
 
 (defn create-analyzer
@@ -74,6 +80,9 @@
     (fn [path]
       (and (source-path? path)
            (selection/selected? scope path)))))
+
+(defn- own-paths [configuration paths]
+  (filterv (own-path-predicate configuration) paths))
 
 (defn- shown-paths [configuration]
   (ignored/chosen-paths (:shown-ignored configuration)))
@@ -205,7 +214,13 @@
 (defn forget-snapshots!
   "For when the configuration changes."
   [{:keys [known]}]
-  (swap! known merge (select-keys nothing-known [:snapshots :working-build :stamps])))
+  (swap! known merge (select-keys nothing-known [:snapshots :working-tree :stamps])))
+
+(defn forget-work!
+  "For a refresh, as when the editor learns a language, which no step sees.
+  Only what was read of each file stays."
+  [{:keys [known]}]
+  (swap! known merge (dissoc nothing-known :working-facts :history-facts)))
 
 (defn remembered-snapshot [{:keys [known]} sha]
   (get-in @known [:snapshots :by-id sha]))
@@ -224,14 +239,15 @@
              (fn [found] (vec (distinct (apply concat found))))))
 
 (defn- working-tree-paths [analyzer configuration]
-  (let [{:keys [git-executable root-directory]} analyzer
-        own? (own-path-predicate configuration)]
+  (let [{:keys [git-executable root-directory known]} analyzer
+        still-own (fn [paths]
+                    (:result (:own-paths (swap! known update :own-paths steps/whole [own-paths configuration paths]))))]
     (task/then (task/all [(task/then (repository-root analyzer)
                                      (fn [repository-root-path]
                                        (if repository-root-path
-                                         (task/then (git/working-tree-files git-executable root-directory)
-                                                    (fn [paths] (filterv own? paths)))
-                                         (files/walk-files root-directory (configured-rule-sets configuration) own?))))
+                                         (task/then (git/working-tree-files git-executable root-directory) still-own)
+                                         (files/walk-files root-directory (configured-rule-sets configuration)
+                                                           (own-path-predicate configuration)))))
                           (shown-files analyzer configuration)])
                (fn [[own shown]]
                  (let [own-set (set own)]
@@ -242,40 +258,56 @@
     (task/resolved text)
     (files/read-text (files/absolute-path (:root-directory analyzer) path))))
 
-(defn- working-file-reading
-  "An unchanged stamp saves the read, unless the last read was within
-  seconds of a change, which a coarse clock could hide."
-  [analyzer path measuring open-text]
-  (if-let [text (open-text path)]
-    (task/resolved {:path path :content-key (files/content-key text) :text text})
-    (let [file-path (files/absolute-path (:root-directory analyzer) path)
-          stamped-at (js/Date.now)
-          settle-milliseconds 3000]
-      (task/then
-       (files/stamp file-path)
-       (fn [stamp]
-         (let [last-read (get-in @(:known analyzer) [:stamps path])
-               known-facts (when (and stamp (:settled? last-read) (= stamp (:stamp last-read)))
-                             (cached-facts analyzer (facts-key path (:content-key last-read) measuring)))]
-           (cond
-             (nil? stamp) nil
-             known-facts {:path path :content-key (:content-key last-read) :facts known-facts}
-             :else (task/then (files/read-text file-path)
-                              (fn [text]
-                                (when text
-                                  (let [content-key (files/content-key text)]
-                                    (swap! (:known analyzer) assoc-in [:stamps path]
-                                           {:stamp stamp
-                                            :content-key content-key
-                                            :settled? (> (- stamped-at (first stamp)) settle-milliseconds)})
-                                    {:path path :content-key content-key :text text})))))))))))
+(defn- known-reading
+  "nil unless the file's stamp is that of its last read."
+  [{:keys [known] :as analyzer} path stamp measuring]
+  (let [{:keys [settled? content-key] last-stamp :stamp} (get-in @known [:stamps path])]
+    (when (and settled? (= stamp last-stamp))
+      (when-let [facts (cached-facts analyzer (facts-key path content-key measuring))]
+        {:path path :content-key content-key :facts facts}))))
+
+(defn- fresh-reading
+  "Promise of the file read. Its stamp won't do for the next time when it
+  changed within seconds of `stamped-at`, since a coarse clock could hide
+  one more change."
+  [{:keys [known root-directory]} path stamp stamped-at]
+  (let [settle-milliseconds 3000]
+    (task/then (files/read-text (files/absolute-path root-directory path))
+               (fn [text]
+                 (when text
+                   (let [content-key (files/content-key text)]
+                     (swap! known assoc-in [:stamps path] {:stamp stamp
+                                                           :content-key content-key
+                                                           :settled? (> (- stamped-at (first stamp)) settle-milliseconds)})
+                     {:path path :content-key content-key :text text}))))))
+
+(defn- working-readings
+  "Promise of a reading for each path, as `facts-of-readings` takes them."
+  [{:keys [root-directory] :as analyzer} paths measuring open-text]
+  (let [parallel-reads 16
+        stamped-at (js/Date.now)]
+    (task/then
+     (task/all (map #(files/stamp (files/absolute-path root-directory %)) paths))
+     (fn [stamps]
+       (let [stamp-of (zipmap paths stamps)
+             open-reading (fn [path]
+                            (when-let [text (open-text path)]
+                              {:path path :content-key (files/content-key text) :text text}))
+             at-hand (into {}
+                           (keep (fn [path]
+                                   (when-let [reading (or (open-reading path)
+                                                          (known-reading analyzer path (stamp-of path) measuring))]
+                                     [path reading])))
+                           paths)
+             unread (filterv #(and (stamp-of %) (not (contains? at-hand %))) paths)]
+         (task/then (task/map-limited parallel-reads #(fresh-reading analyzer % (stamp-of %) stamped-at) unread)
+                    (fn [fresh] (mapv (merge at-hand (zipmap unread fresh)) paths))))))))
 
 (defn- working-tree-facts [analyzer configuration paths on-progress open-text parse]
-  (let [parallel-reads 16
-        measuring (measuring-options configuration)
+  (let [measuring (measuring-options configuration)
         used (atom {})
         remember! (fn [cache-key facts] (swap! used assoc cache-key facts))]
-    (-> (task/map-limited parallel-reads #(working-file-reading analyzer % measuring open-text) paths)
+    (-> (working-readings analyzer paths measuring open-text)
         (task/then #(facts-of-readings analyzer % measuring parse remember! on-progress))
         (task/then (fn [facts-list]
                      (swap! (:known analyzer) #(-> %
@@ -283,68 +315,94 @@
                                                    (update :stamps select-keys paths)))
                      facts-list)))))
 
-(defn- compared-with-commit
-  "Promise of {path {:changes :changed-lines :base-key :base-text}} for the
-  files whose lines differ."
-  [{:keys [git-executable root-directory] :as analyzer} committed open-text]
-  (let [parallel-reads 16]
-    (task/then
-     (git/read-blobs git-executable root-directory (distinct (keep val committed)))
-     (fn [texts-by-blob]
-       (task/then
-        (task/map-limited
-         parallel-reads
-         (fn [[path blob]]
-           (task/then
-            (working-text analyzer open-text path)
-            (fn [text]
-              (when text
-                (let [base-text (source/normalize-text (get texts-by-blob blob ""))
-                      change-counts (line-changes/change-counts
-                                     (source/split-lines base-text)
-                                     (source/split-lines (source/normalize-text text)))]
-                  (when (pos? (:changes change-counts))
-                    [path (assoc change-counts
-                                 :base-key (or blob "new")
-                                 :base-text base-text)]))))))
-         committed)
-        (fn [entries] (into {} (filter some?) entries)))))))
-
-(defn- uncommitted-changes [{:keys [git-executable root-directory] :as analyzer} paths open-text]
+(defn- differing-files
+  "Promise of [committed gone-files]: {path blob} for the files that differ
+  from the last commit, unsaved ones included, nil for one it lacks, and the
+  paths of files that it has and the folder doesn't."
+  [{:keys [git-executable root-directory] :as analyzer} paths open-text]
   (-> (repository-root analyzer)
       (task/then
        (fn [repository-root-path]
          (if-not repository-root-path
-           (task/resolved {})
+           (task/resolved [{} []])
            (task/then
             (git/uncommitted-files git-executable root-directory)
             (fn [differing]
               ;; Unsaved text can differ while the file on disk doesn't.
-              (let [unsaved-only (filterv #(and (not (contains? differing %)) (open-text %)) paths)]
+              (let [unsaved-only (filterv #(and (not (contains? differing %)) (open-text %)) paths)
+                    gone? (fn [[path blob]] (and blob (not (files/path-exists? (files/absolute-path root-directory path)))))
+                    gone-files (vec (sort (map key (filter gone? differing))))]
                 (task/then
                  (if (empty? unsaved-only)
                    (task/resolved [])
                    (git/tree-files git-executable root-directory "HEAD" unsaved-only))
                  (fn [last-committed]
-                   (compared-with-commit analyzer
-                                         (merge (select-keys differing paths)
-                                                (into {} (map (juxt :path :blob)) last-committed))
-                                         open-text)))))))))
-      (task/recover (fn [_error] {}))))
+                   [(merge (select-keys differing paths) (into {} (map (juxt :path :blob)) last-committed))
+                    gone-files]))))))))
+      (task/recover (fn [_error] [{} []]))))
 
-(defn- working-snapshot [analyzer configuration facts changes]
-  (let [inputs [configuration (mapv (juxt :path :content-key) facts) changes]
-        {built-inputs :inputs built :snapshot} (:working-build @(:known analyzer))]
-    (if (= inputs built-inputs)
-      built
-      (let [snapshot-value (line-changes/with-uncommitted-changes
-                            (snapshot/build-snapshot facts {:id working-tree
-                                                            :label "Working tree"
-                                                            :time (js/Date.now)
-                                                            :weights (:weights configuration)
-                                                            :include-paths (:include-paths configuration)})
-                            changes)]
-        (swap! (:known analyzer) assoc :working-build {:inputs inputs :snapshot snapshot-value})
+(defn- compared
+  "What `comparisons` keeps for a file."
+  [blob base-text text]
+  {:blob blob
+   :content-key (files/content-key text)
+   :changes (assoc (line-changes/change-counts (source/split-lines base-text)
+                                               (source/split-lines (source/normalize-text text)))
+                   :base-key (or blob "new")
+                   :base-text base-text)})
+
+(defn- comparisons
+  "Promise of {path comparison} for the files in `committed`, {path blob}.
+  Only those that have changed on either side since the last time are
+  compared again."
+  [{:keys [git-executable root-directory known] :as analyzer} committed content-key-of open-text]
+  (let [parallel-reads 16
+        last-comparisons (:comparisons @known)
+        kept (into {}
+                   (filter (fn [[path {:keys [blob content-key]}]]
+                             (and (= content-key (content-key-of path)) (= [path blob] (find committed path)))))
+                   last-comparisons)
+        base-texts (into {} (map (fn [{:keys [blob changes]}] [blob (:base-text changes)])) (vals last-comparisons))
+        changed (into [] (remove #(contains? kept (key %))) committed)]
+    (-> (git/read-blobs git-executable root-directory (into [] (comp (keep val) (remove base-texts) (distinct)) changed))
+        (task/then (fn [texts-by-blob]
+                     (let [base-texts (merge base-texts (update-vals texts-by-blob source/normalize-text))]
+                       (task/map-limited parallel-reads
+                                         (fn [[path blob]]
+                                           (task/then (working-text analyzer open-text path)
+                                                      #(when % [path (compared blob (get base-texts blob "") %)])))
+                                         changed))))
+        (task/then (fn [entries]
+                     (:comparisons (swap! known assoc :comparisons (into kept (filter some?) entries)))))
+        (task/recover (fn [_error] {})))))
+
+(defn- uncommitted-changes
+  "Promise of [changes gone-files], the changes being {path {:changes
+  :changed-lines :base-key :base-text}} for the files whose lines differ."
+  [analyzer [committed gone-files] facts-list open-text]
+  (let [content-key-of (into {} (comp (filter :content-key) (map (juxt :path :content-key))) facts-list)]
+    (task/then (comparisons analyzer committed content-key-of open-text)
+               (fn [found]
+                 [(into {} (keep (fn [[path {:keys [changes]}]] (when (pos? (:changes changes)) [path changes]))) found)
+                  gone-files]))))
+
+(defn- built-snapshot
+  "Files on disk and in commits share their facts, so whatever was built
+  last will do to start from."
+  [{:keys [known]} configuration facts options]
+  (:snapshot (:last-build (swap! known update :last-build snapshot/build facts
+                                 (merge options (select-keys configuration [:weights :include-paths]))))))
+
+(defn- working-snapshot [{:keys [known] :as analyzer} configuration facts [changes gone-files :as uncommitted]]
+  (let [inputs [configuration (mapv (juxt :path :content-key) facts) uncommitted]
+        {last-inputs :inputs last-snapshot :snapshot} (:working-tree @known)]
+    (if (= inputs last-inputs)
+      last-snapshot
+      (let [snapshot-value (cond-> (built-snapshot analyzer configuration facts
+                                                   {:id working-tree :label "Working tree" :time (js/Date.now)})
+                             true (line-changes/with-uncommitted-changes changes)
+                             (seq gone-files) (assoc :gone-files gone-files))]
+        (swap! known assoc :working-tree {:inputs inputs :snapshot snapshot-value})
         snapshot-value))))
 
 (defn analyze-working-tree
@@ -361,14 +419,18 @@
        (task/then
         (tree-sitter/parser-for (:bundle-directory analyzer) analyzed-paths)
         (fn [{:keys [parse error]}]
-          (task/then (task/all [(working-tree-facts analyzer configuration analyzed-paths on-progress unsaved-text parse)
-                                (uncommitted-changes analyzer analyzed-paths unsaved-text)])
-                     (fn [[facts-list changes]]
-                       {:snapshot (working-snapshot analyzer configuration
-                                                    (wanted-facts configuration (marked-ignored facts-list shown))
-                                                    changes)
-                        :notices (filterv some? [(limit-notice (- (+ (count own) (count shown)) (count analyzed-paths)))
-                                                 (parser-notice error)])}))))))))
+          (task/then
+           (task/all [(working-tree-facts analyzer configuration analyzed-paths on-progress unsaved-text parse)
+                      (differing-files analyzer analyzed-paths unsaved-text)])
+           (fn [[facts-list committed-and-gone]]
+             (task/then
+              (uncommitted-changes analyzer committed-and-gone facts-list unsaved-text)
+              (fn [uncommitted]
+                {:snapshot (working-snapshot analyzer configuration
+                                             (wanted-facts configuration (marked-ignored facts-list shown))
+                                             uncommitted)
+                 :notices (filterv some? [(limit-notice (- (+ (count own) (count shown)) (count analyzed-paths)))
+                                          (parser-notice error)])}))))))))))
 
 (defn- commit-facts [analyzer measuring entries parse]
   (let [{:keys [git-executable root-directory]} analyzer
@@ -400,13 +462,7 @@
      :analyzed (vec (take file-limit kept-entries))}))
 
 (defn- commit-snapshot [analyzer configuration {:keys [sha subject] committed-at :time} facts]
-  (remember-snapshot! analyzer
-                      (snapshot/build-snapshot facts
-                                               {:id sha
-                                                :label subject
-                                                :time committed-at
-                                                :weights (:weights configuration)
-                                                :include-paths (:include-paths configuration)})))
+  (remember-snapshot! analyzer (built-snapshot analyzer configuration facts {:id sha :label subject :time committed-at})))
 
 (defn- analyze-commit-entries [analyzer configuration commit {:keys [kept shown analyzed]}]
   (task/then

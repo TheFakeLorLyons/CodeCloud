@@ -13,10 +13,10 @@
                :openai-chat (str "http://127.0.0.1:" port "/openai"))})
 
 (def ^:private tools
-  [{:name "cloud_overview" :title "The codebase at a glance" :description "The codebase's shape" :schema {"type" "object"}}])
+  [{:name "cloud_overview" :description "The codebase's shape" :schema {"type" "object"}}])
 
 (defn- question-run
-  "Resolves to {:conversation :tool-calls :changes :usages}, stopped after
+  "Resolves to {:conversation :tool-calls :usages}, stopped after
   `stop-after` changes when given."
   [provider api-key model question stop-after]
   (let [held (atom conversation/empty-conversation)
@@ -28,27 +28,18 @@
     (.then (runner/answer!
             {:conversation held
              :on-change on-change
-             :ask! (fn [turns on-progress]
+             :ask! (fn [turns]
                      (.then (runner/stream-reply! provider
                                                   (providers/reply-request provider api-key model
                                                                            {:system "Answer from the tools." :turns turns :tools tools
                                                                             :max-tokens conversation/reply-token-cap})
-                                                  nil
-                                                  on-progress)
+                                                  nil)
                             (fn [reply] (swap! usages conj (:usage reply)) reply)))
              :run-tool! (fn [tool-name input]
                           (swap! tool-calls conj [tool-name input])
                           (js/Promise.resolve {"content" [{"type" "text" "text" "orchard: 17 pages in 17 files\nMore lines."}]}))
-             :titles {"cloud_overview" "The codebase at a glance"}
              :stopped? #(and stop-after (>= @changes stop-after))})
-           (fn [_] {:conversation @held :tool-calls @tool-calls :changes @changes :usages @usages}))))
-
-(defn- entry-summary [entries]
-  (mapv (fn [{entry-name :name :keys [kind text status]}]
-          (case kind
-            :tool [kind status entry-name]
-            [kind text]))
-        entries))
+           (fn [_] {:conversation @held :tool-calls @tool-calls :usages @usages}))))
 
 (deftest questions-go-through-tools-with-either-kind-of-provider
   (async done
@@ -57,16 +48,11 @@
           (.then (fn [started]
                    (reset! stand-in started)
                    (question-run (provider-at (:port started) :anthropic) stand-ins/test-key "claude-test-large" "How big is this?" nil)))
-          (.then (fn [{:keys [conversation tool-calls changes usages]}]
+          (.then (fn [{:keys [conversation tool-calls usages]}]
                    (testing "Anthropic"
-                     (is (= [[:question "How big is this?"]
-                             [:answer "Let me look."]
-                             [:tool :done "cloud_overview"]
-                             [:answer "The overview says: orchard: 17 pages in 17 files"]]
-                            (entry-summary (:entries conversation))))
+                     (is (= "The overview says: orchard: 17 pages in 17 files" (:said conversation)))
                      (is (= [["cloud_overview" {"limit" 3}]] tool-calls) "the tool runs with the arguments streamed in pieces")
                      (is (= [:user :assistant :tool :assistant] (map :role (:turns conversation))))
-                     (is (< 6 changes) "the pane hears the reply as it streams")
                      (let [{:keys [headers body]} (last @(:requests @stand-in))]
                        (is (= "test-key" (get headers "x-api-key")))
                        (is (= [{"type" "tool_result" "tool_use_id" "toolu_1" "content" "orchard: 17 pages in 17 files\nMore lines."}]
@@ -79,7 +65,7 @@
           (.then (fn [{:keys [conversation tool-calls]}]
                    (testing "OpenAI's chat completions"
                      (is (= ["Let me look." "The overview says: orchard: 17 pages in 17 files"]
-                            (map :text (filter #(= :answer (:kind %)) (:entries conversation)))))
+                            (map :text (filter #(= :assistant (:role %)) (:turns conversation)))))
                      (is (= [["cloud_overview" {"limit" 3}]] tool-calls))
                      (let [{:keys [body]} (last @(:requests @stand-in))]
                        (is (= {"role" "tool" "tool_call_id" "call_1" "content" "orchard: 17 pages in 17 files\nMore lines."}
@@ -88,12 +74,11 @@
                            "the arguments go back as streamed")))
                    (question-run (provider-at (:port @stand-in) :openai-chat) "wrong-key" "test-chat" "Hello?" nil)))
           (.then (fn [{:keys [conversation]}]
-                   (is (= [:notice "The provider answered 401, refusing the key: Incorrect API key provided"]
-                          (last (entry-summary (:entries conversation))))
+                   (is (= "The provider answered 401, refusing the key: Incorrect API key provided" (:said conversation))
                        "a refused key says so in the pane")
-                   (question-run (provider-at (:port @stand-in) :anthropic) stand-ins/test-key "claude-test-large" "Stop soon." 3)))
+                   (question-run (provider-at (:port @stand-in) :anthropic) stand-ins/test-key "claude-test-large" "Stop soon." 2)))
           (.then (fn [{:keys [conversation]}]
-                   (is (= [:notice "Stopped."] (last (entry-summary (:entries conversation)))) "the person stops a question")
+                   (is (= "Stopped." (:said conversation)) "the person stops a question")
                    (is (= :tool (:role (last (:turns conversation)))) "every tool call it made still has an answer")
                    (js/Promise.all #js [(runner/list-models! (provider-at (:port @stand-in) :anthropic) stand-ins/test-key)
                                         (runner/list-models! (provider-at (:port @stand-in) :openai-chat) stand-ins/test-key)])))

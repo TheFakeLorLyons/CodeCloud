@@ -175,7 +175,7 @@
         leaf-width (text-width leaf-font leaf)
         tag-width (text-width prefix-font tag-text)
         prefix-width (text-width prefix-font prefix)
-        height (* 1.4 level)
+        height (js/Math.round (* 1.4 level))
         middle (/ height 2)
         ^js title-canvas (canvas (+ rank-width tag-width prefix-width leaf-width 4) height)
         ^js context (.getContext title-canvas "2d")]

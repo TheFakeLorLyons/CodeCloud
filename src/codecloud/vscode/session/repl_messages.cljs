@@ -14,29 +14,31 @@
             [codecloud.vscode.session.common :as common]
             [codecloud.vscode.shells :as shells]))
 
+(defn- post-reply!
+  "To the tab, and beside the code when an editor asked."
+  [{:keys [host] :as session} tab message]
+  (editor-evaluation/note-reply! (:editor-results host) message)
+  (common/post! session (assoc message :tab tab)))
+
 (defn repl-context
   "Makes the REPL when the tab is new."
-  [{:keys [host repls root-directory] :as session} tab]
+  [{:keys [repls root-directory] :as session} tab]
   {:repl (get (swap! repls #(if (contains? % tab) % (assoc % tab (repl-host/create)))) tab)
    :root-directory root-directory
-   :post! (fn [message]
-            (editor-evaluation/note-reply! (:editor-results host) message)
-            (common/post! session (assoc message :tab tab)))
+   :post! #(post-reply! session tab %)
    :read-text (common/text-reader session)})
 
 (defn with-calva-tab
   "Returns nil when `tab` isn't Calva's, else calls `act` with its context
   and returns true."
-  [{:keys [host calva-tabs root-directory] :as session} tab act]
+  [{:keys [calva-tabs root-directory] :as session} tab act]
   (when-let [calva-state (get @calva-tabs tab)]
     (task/then (vscode-extensions/calva-api)
                (fn [calva-api]
                  (act {:calva calva-state
                        :api calva-api
                        :root-directory root-directory
-                       :post! (fn [message]
-                                (editor-evaluation/note-reply! (:editor-results host) message)
-                                (common/post! session (assoc message :tab tab)))
+                       :post! #(post-reply! session tab %)
                        :read-text (common/text-reader session)
                        :interrupt-all! #(api/execute-command "calva.interruptAllEvaluations")})))
     true))
@@ -45,7 +47,7 @@
   {:shells shells
    :root-directory root-directory
    :post! #(common/post! session %)
-   :agent-command! #(agents/claude-code-command! host %)})
+   :agent-command! (partial agents/claude-code-command! host)})
 
 (defmethod common/handle-message :view/repl-connect [{:keys [calva-tabs] :as session} {:keys [tab via] :as message}]
   (if (= :calva via)

@@ -2,7 +2,7 @@
   "The cloud_overview tool: the codebase at a glance."
   (:require [clojure.string :as string]
             [codecloud.agents.cloud-tools.common :as common]
-            [codecloud.counting :refer [counted]]
+            [codecloud.counting :refer [counted some-of]]
             [codecloud.model.source :as source]
             [codecloud.presentation.page :as page]))
 
@@ -14,8 +14,8 @@
                           (frequencies (map page/language-of nodes)))]
     (if (= 1 (count by-count))
       (str "all " (common/language-label (ffirst by-count)))
-      (str "in " (common/some-of (map (fn [[language-id page-count]] (str (common/language-label language-id) " " page-count)) by-count)
-                                 most-listed)))))
+      (str "in " (some-of (map (fn [[language-id page-count]] (str (common/language-label language-id) " " page-count)) by-count)
+                          most-listed)))))
 
 (defn- under-folder? [folder node]
   (let [directory (page/directory node)]

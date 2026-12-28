@@ -136,8 +136,8 @@
                                       readings))))))
 
 (defn- show-effect!
-  "For announce_work and point_out."
-  [hub session-id {:keys [kind line intent note] effect-path :path named :name}]
+  "What announce_work, point_out, and the tour's tools say of the agent."
+  [hub session-id {:keys [kind line intent note doing] effect-path :path named :name}]
   (let [caller (agent-of hub session-id)
         now (js/Date.now)
         place (some-> effect-path path/normalize)
@@ -156,6 +156,7 @@
                                                             {:path place :line line :intent intent}
                                                             now)
                               :pin (presence/pinned current caller {:path place :line line :note note} now)
+                              :tour (presence/on-tour current caller {:path place :doing doing} now)
                               current)))))
 
 (defn note-change!
@@ -227,30 +228,54 @@
                                                      batch))
                                       (fn [pairs] (into texts (filter second) pairs))))))
             (task/resolved {})
-            (partition-all batch-size (distinct paths)))))
+            (partition-all batch-size paths))))
 
-(defn- run-cloud-tool! [{:keys [config] :as hub} session-id tool-name arguments]
+(defn- with-texts
+  "The context with the texts the tool needs, and those that they name in
+  turn, as a tour names files."
+  ([context tool-name arguments] (with-texts (assoc context :texts {}) tool-name arguments #{}))
+  ([context tool-name arguments asked]
+   (let [paths (into [] (comp (distinct) (remove asked)) (cloud-tools/paths-to-read context tool-name arguments))]
+     (if (empty? paths)
+       (task/resolved context)
+       (task/then (read-texts (:read-text context) paths)
+                  #(with-texts (update context :texts into %) tool-name arguments (into asked paths)))))))
+
+(defn- answer-from-cloud! [{:keys [config] :as hub} session-id tool-name arguments]
   (if-let [cloud (:cloud config)]
     (task/then (cloud)
                (fn [context]
                  (if (nil? context)
                    (mcp/failed-result "No folder is open in VS Code, so there is no cloud to read.")
-                   (task/then (read-texts (:read-text context) (cloud-tools/paths-to-read context tool-name arguments))
-                              (fn [texts]
-                                (let [context (assoc context :texts texts :now (js/Date.now)
-                                                     :presence (presence-summary hub) :caller session-id)
+                   (task/then (with-texts context tool-name arguments)
+                              (fn [context]
+                                (let [context (assoc context :now (js/Date.now) :presence (presence-summary hub) :caller session-id)
                                       in-folder (fn [relative]
                                                   (when (and relative (:root context)) (path/resolve (:root context) relative)))
-                                      {:keys [text error effect]} (cloud-tools/answer context tool-name arguments)]
+                                      {:keys [text error effect]} (cloud-tools/answer context tool-name arguments)
+                                      write-all! #(task/all (map (fn [[written-path written]] ((:write-text! context) written-path written)) %))]
                                   (cond
                                     error (mcp/failed-result error)
-                                    effect (do (show-effect! hub session-id (update effect :path in-folder))
-                                               (mcp/text-result text))
+                                    effect (task/then (write-all! (:writes effect))
+                                                      (fn [_]
+                                                        (show-effect! hub session-id (update effect :path in-folder))
+                                                        (mcp/text-result text)))
                                     :else (do (record-reads! hub session-id
                                                              (map #(update % :path in-folder)
                                                                   (cloud-tools/touched-places context tool-name arguments)))
                                               (mcp/text-result text)))))))))
     (task/resolved (mcp/failed-result "This hub serves no cloud."))))
+
+(defn- run-cloud-tool!
+  "Those that write wait for each other, or two calls at once would lose
+  what the first wrote."
+  [{:keys [state] :as hub} session-id tool-name arguments]
+  (let [answer! #(answer-from-cloud! hub session-id tool-name arguments)]
+    (if (cloud-tools/writes? tool-name)
+      (:writing (swap! state update :writing #(-> (or % (task/resolved nil))
+                                                  (task/recover (fn [_error] nil))
+                                                  (task/then (fn [_] (answer!))))))
+      (answer!))))
 
 (defn- shown-range
   "Zero-based [first last] of the lines shown in full, or nil."

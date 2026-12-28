@@ -38,9 +38,6 @@
 (defn- closer? [[kind text]]
   (and (= :bracket kind) (contains? #{")" "]" "}"} text)))
 
-(defn- ends-string? [body]
-  (boolean (re-find #"(?:^|[^\\])(?:\\\\)*\"$" body)))
-
 (defn- read-atom
   "[form next-index]. Joins a string the lexer split across lines."
   [tokens index]
@@ -49,12 +46,12 @@
                     [{:kind :atom :text text :start (token-start token) :end end :closed? closed?} next-index])]
     (if (and (= :string kind)
              (re-find #"^#?\"" text)
-             (not (ends-string? (string/replace-first text #"^#?\"" ""))))
+             (not (highlight/closes-string? (string/replace-first text #"^#?\"" ""))))
       (loop [position (inc index)]
         (let [piece (get tokens position)]
           (cond
             (or (nil? piece) (not= :string (first piece))) (atom-form (token-end (get tokens (dec position))) false position)
-            (ends-string? (second piece)) (atom-form (token-end piece) true (inc position))
+            (highlight/closes-string? (second piece)) (atom-form (token-end piece) true (inc position))
             :else (recur (inc position)))))
       (atom-form (token-end token) true (inc index)))))
 

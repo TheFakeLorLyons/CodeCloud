@@ -17,10 +17,10 @@
   [metrics-by-id weights]
   (let [weighted-metrics (keys weights)
         weight-of (fn [metric-key] (max 0 (get weights metric-key 0)))
+        all-metrics (vec (vals metrics-by-id))
         maxima (into {}
                      (map (fn [metric-key]
-                            [metric-key (reduce max 0 (map #(log-scaled (get % metric-key 0))
-                                                           (vals metrics-by-id)))]))
+                            [metric-key (transduce (map #(log-scaled (get % metric-key 0))) max 0 all-metrics)]))
                      weighted-metrics)
         total-weight (reduce + (map weight-of weighted-metrics))
         raw-score (fn [metrics]

@@ -40,7 +40,7 @@
                (>= occurrences (* majority (count names))))
       (str segment "."))))
 
-(defn- neighbor-ids [snapshot id]
+(defn neighbor-ids [snapshot id]
   (let [node (get-in snapshot [:namespaces id])]
     (into #{} (concat (:requires node) (:required-by node)))))
 
@@ -266,10 +266,6 @@
                                   :hue (mean-hue members)})]))
         (group-by :directory (vals visuals))))
 
-(def quiet-edge-kinds
-  "Drawn fainter, since nothing is loaded."
-  #{:alias :implicit :link})
-
 (defn drawn-edges
   "Marks edges :into-declaration?. Using a source through its header draws
   one line, to the header."
@@ -282,35 +278,46 @@
                        (cond-> edge (pairing/declaration? (get namespaces to)) (assoc :into-declaration? true)))))
           (:edges snapshot))))
 
+(defn edge-bases
+  "The drawn edges between visible pages, which only change when page-bases do."
+  [snapshot visible-ids]
+  (filterv (fn [{:keys [from to]}] (and (contains? visible-ids from) (contains? visible-ids to)))
+           (drawn-edges snapshot)))
+
+(def quiet-edge-kinds
+  "Drawn fainter, since nothing is loaded."
+  #{:alias :implicit :link})
+
 (defn edge-visuals
-  "Adds :emphasis, :heavy?, and a :role toward the lifted or hovered page."
-  [snapshot {:keys [focused-id hovered-id search arrangement active-layers lines-hidden?]} visible-ids]
+  "The look of each line, brightest at the lifted or hovered page."
+  [snapshot {:keys [focused-id hovered-id search arrangement active-layers lines-hidden?]} edge-bases]
   (let [anchor-id (or focused-id hovered-id)
         searching? (and (:open? search) (seq (search-matches snapshot (:query search))))
         wall-share (if (arrangement/ranked? arrangement) 0.35 1)
-        by-language? (contains? active-layers :language)]
-    (into []
-          (comp (filter (fn [{:keys [from to]}]
-                          (and (contains? visible-ids from) (contains? visible-ids to))))
-                (map (fn [{:keys [from to cross-language? kind] in-cycle? :cyclic? :as edge}]
-                       (let [role (cond (nil? anchor-id) nil
-                                        (= from anchor-id) :requires
-                                        (= to anchor-id) :required-by)
-                             heavy? (boolean (and by-language? cross-language?))
-                             base-emphasis (cond in-cycle? 1.0
-                                                 heavy? wall-share
-                                                 (contains? quiet-edge-kinds kind) (* wall-share 0.5)
-                                                 :else (* wall-share 0.8))]
-                         (assoc edge
-                                :role role
-                                :heavy? heavy?
-                                :emphasis (cond
-                                            searching? (* 0.4 base-emphasis)
-                                            role 1.0
-                                            focused-id (* 0.2 base-emphasis)
-                                            hovered-id (* 0.6 base-emphasis)
-                                            :else base-emphasis))))))
-          (when-not lines-hidden? (drawn-edges snapshot)))))
+        by-language? (contains? active-layers :language)
+        look (fn [{:keys [from to cross-language? kind cycle-warning? into-declaration?] in-cycle? :cyclic?}]
+               (let [anchored? (and (some? anchor-id) (or (= from anchor-id) (= to anchor-id)))
+                     heavy? (and by-language? cross-language?)
+                     quiet? (contains? quiet-edge-kinds kind)
+                     base-emphasis (cond in-cycle? 1.0
+                                         heavy? wall-share
+                                         quiet? (* wall-share 0.5)
+                                         :else (* wall-share 0.8))
+                     emphasis (cond
+                                searching? (* 0.4 base-emphasis)
+                                anchored? 1.0
+                                focused-id (* 0.2 base-emphasis)
+                                hovered-id (* 0.6 base-emphasis)
+                                :else base-emphasis)]
+                 {:from from
+                  :to to
+                  :cyclic? in-cycle?
+                  :cycle-warning? cycle-warning?
+                  :into-declaration? into-declaration?
+                  :alpha (* emphasis (cond in-cycle? 1.0 cycle-warning? 0.9 anchored? 0.95 heavy? 0.85 quiet? 0.4 :else 0.6))
+                  :width (cond in-cycle? 4.0 heavy? 3.6 cycle-warning? 3.2 anchored? 3.0 quiet? 1.6 :else 2.2)
+                  :flow (cond in-cycle? 1.0 cycle-warning? 0.8 anchored? 0.7 heavy? 0.5 :else 0.15)}))]
+    (if lines-hidden? [] (mapv look edge-bases))))
 
 (defn layout-radius
   "Pages always face the camera, so half the diagonal is about right."
@@ -328,9 +335,5 @@
 
 (defn layout-links
   "Hidden lines still pull."
-  [snapshot visible-ids]
-  (into []
-        (comp (filter (fn [{:keys [from to]}]
-                        (and (contains? visible-ids from) (contains? visible-ids to))))
-              (map #(select-keys % [:from :to])))
-        (drawn-edges snapshot)))
+  [edge-bases]
+  (mapv #(select-keys % [:from :to]) edge-bases))

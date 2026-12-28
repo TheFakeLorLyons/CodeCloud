@@ -9,7 +9,6 @@
             [codecloud.model.config :as config]
             [codecloud.model.facts :as facts]
             [codecloud.model.graph-test :as graph-test]
-            [codecloud.model.snapshot :as snapshot]
             [codecloud.model.source :as source]
             [codecloud.presentation.layers :as layers]
             [codecloud.presentation.scene :as scene]
@@ -133,7 +132,7 @@
         (fixtures/file-texts fixtures/polyglot-root)))
 
 (defn- polyglot-snapshot []
-  (snapshot/build-snapshot (vals (polyglot-facts)) {:id :working-tree :label "Working tree" :time 0}))
+  (fixtures/build-snapshot (vals (polyglot-facts)) {:id :working-tree :label "Working tree" :time 0}))
 
 (deftest file-types-stand-apart-from-languages
   (is (catalog/file-type? :markdown))
@@ -443,7 +442,7 @@
 
 (deftest a-sourcing-script-uses-what-it-sources
   (let [read-as (fn [path & lines] (languages/analyze-file path (string/join "\n" lines) {}))
-        built (snapshot/build-snapshot [(read-as "run.sh" "source lib/rng.sh" "bash lib/other.sh" "roll" "roll; echo \"${SEED}\"" "MASK=1")
+        built (fixtures/build-snapshot [(read-as "run.sh" "source lib/rng.sh" "bash lib/other.sh" "roll" "roll; echo \"${SEED}\"" "MASK=1")
                                         (read-as "lib/rng.sh" "SEED=1 MASK=2" "roll() { echo $((SEED & MASK)); }" "roll")
                                         (read-as "lib/other.sh" "SEED=3")]
                                        {})
@@ -500,7 +499,7 @@
 
 (deftest a-page-uses-what-its-sheets-and-scripts-define
   (let [read-as (fn [path & lines] (languages/analyze-file path (string/join "\n" lines) {}))
-        built (snapshot/build-snapshot
+        built (fixtures/build-snapshot
                [(read-as "a.html" "<link rel=\"stylesheet\" href=\"a.css\">" "<script src=\"a.js\"></script>"
                          "<script src=\"b.js\" type=\"module\"></script>"
                          "<p class=\"cell wide\" onclick=\"start()\" style=\"color: var(--ink)\">start</p>"

@@ -7,6 +7,7 @@
             [codecloud.presentation.edit-session :as edit-session]
             [codecloud.presentation.editing-state :as editing-state]
             [codecloud.presentation.event-runs :as event-runs]
+            [codecloud.presentation.file-texts :as file-texts]
             [codecloud.presentation.layer-coloring :as layer-coloring]
             [codecloud.presentation.panes :as panes]
             [codecloud.presentation.search :as search]
@@ -142,7 +143,7 @@
 (deftest lifting-and-sources
   (let [loaded (:state (run-events [[:host {:type :host/snapshot :snapshot (snapshot-with-id :working-tree)}]]))
         {clicked :state click-effects :effects} (ui-state/handle loaded [:click-namespace "app.db"])
-        db-key (shown/source-key (:snapshot loaded) "app.db")]
+        db-key (file-texts/source-key (:snapshot loaded) "app.db")]
     (is (= "app.db" (:focused-id clicked)))
     (is (some #{[:lift "app.db"]} click-effects))
     (is (= [:view/request-sources] (sent-types click-effects)))
@@ -152,7 +153,7 @@
             {with-source :state arrival-effects :effects}
             (ui-state/handle clicked [:host {:type :host/sources
                                              :entries [{:source-key db-key :namespace-id "app.db" :files files}]}])]
-        (is (= files (shown/source-of with-source "app.db")))
+        (is (= files (file-texts/source-of with-source "app.db")))
         (is (some #{[:source-arrived db-key]} arrival-effects))
         (is (empty? (sent-types (:effects (ui-state/handle with-source [:need-sources ["app.db"]])))))))
     (testing "requests come in batches of what is still missing"
@@ -404,7 +405,7 @@
       (is (= [:view/request-sources] (sent-types shown-effects)) "once the page shows, its text is asked for")
       (let [{:keys [state effects]} (ui-state/handle shown [:host {:type :host/sources
                                                                    :entries [{:namespace-id "app.extra"
-                                                                              :source-key (shown/source-key with-page "app.extra")
+                                                                              :source-key (file-texts/source-key with-page "app.extra")
                                                                               :files [{:path "src/app/extra.clj" :text "(ns app.extra)\n\n\n"}]}]}])]
         (is (some #{[:lift "app.extra"]} effects) "once its text is here, the page comes closer, as a click brings it")
         (is (= "app.extra" (:focused-id state)))
@@ -447,6 +448,21 @@
       (is (= #{:folder :dependents} (:active-layers loaded)))
       (is (= #{"app.core" "app.db"} (set (keys (:page-colors loaded)))))
       (is (layer-coloring/colored-by-default? loaded)))
+    (testing "a save colors only the pages it changes, and as if all were colored again"
+      (let [loaded (:state (ui-state/handle loaded [:set-color-layers [:folder :dependents :length]]))
+            saved-with (fn [change]
+                         (let [saved (update-in (snapshot-with-id :working-tree) [:namespaces "app.db"] change)
+                               {:keys [state]} (ui-state/handle loaded [:host {:type :host/snapshot :snapshot saved}])]
+                           (is (= (:page-colors (layer-coloring/recolored (assoc state :coloring nil))) (:page-colors state)))
+                           (:page-colors state)))
+            colors-before (:page-colors loaded)
+            retitled (saved-with #(assoc % :name "app.database"))
+            moved (saved-with #(assoc % :files [{:path "src/tools/db.clj" :line-count 4}]))]
+        (is (identical? (get colors-before "app.core") (get retitled "app.core")))
+        (is (= colors-before retitled))
+        (is (not= (get colors-before "app.db") (get moved "app.db")))))
+    (testing "what VS Code has taught may differ after an init, so nothing is kept over it"
+      (is (nil? (:coloring (:state (ui-state/handle loaded [:host {:type :host/init}]))))))
     (testing "changing the arrangement remembers it, puts moved pages back, and refits"
       (let [moved (:state (ui-state/handle loaded [:move-page "app.db" [1 2 3]]))
             {:keys [state effects]} (ui-state/handle moved [:set-arrangement :lines])]
@@ -629,6 +645,16 @@
     (testing "a click on another page still stops editing"
       (is (nil? (:editing (:state (ui-state/handle lifted [:click-namespace "app.core"]))))))))
 
+(deftest the-panes-of-the-dock-open-beside-each-other
+  (let [open-after (fn [& events] (:open-panes (:state (event-runs/handle-all ui-state/initial-state events))))
+        toggles (map (partial vector :toggle-pane) panes/ids)]
+    (is (= (set panes/ids) (apply open-after toggles)))
+    (is (= #{:views :coworkers} (open-after [:toggle-pane :views] [:open-pane :coworkers] [:open-pane :coworkers])))
+    (is (= #{:coworkers} (open-after [:toggle-pane :views] [:open-pane :coworkers] [:toggle-pane :views])))
+    (testing "Escape closes them from the top, one at a time"
+      (is (= (map (comp set #(drop % panes/ids)) (range 1 (inc (count panes/ids))))
+             (map #(apply open-after (concat toggles (repeat % [:escape]))) (range 1 (inc (count panes/ids)))))))))
+
 (deftest each-side-keeps-its-own-dock
   (let [handled (fn [state & events] (:state (event-runs/handle-all state events)))
         flipped (handled ui-state/initial-state [:resize-dock 420] [:toggle :ui-flipped?])
@@ -639,8 +665,8 @@
     (is (= 420 (:width (panes/shown-dock (handled left [:toggle :ui-flipped?])))) "and going back finds the right as it was")
     (is (= 500 (:width (panes/shown-dock (handled left [:toggle :ui-flipped?] [:toggle :ui-flipped?])))))
     (testing "a pane minimized on one side is whole on the other, and opens whole"
-      (let [minimized (handled flipped [:toggle-views-panel] [:toggle-pane-minimized :views])
-            {:keys [state effects]} (ui-state/handle (handled minimized [:toggle-views-panel]) [:toggle-views-panel])]
+      (let [minimized (handled flipped [:toggle-pane :views] [:toggle-pane-minimized :views])
+            {:keys [state effects]} (ui-state/handle (handled minimized [:toggle-pane :views]) [:toggle-pane :views])]
         (is (= [#{} #{:views}] (map (comp :minimized minimized) [:dock :left-dock])))
         (is (= #{} (:minimized (:left-dock state))))
         (is (= [:left-dock] (map :key (sent-messages effects))))))
@@ -726,29 +752,19 @@
                                                             [{:id "pin-1" :agent-id "session-1" :path "src/app/db.clj" :line 2
                                                               :note "look" :at 1000}])]]))]
     (is (= ["session-1"] (map :id (get-in shown [:presence :agents]))))
-    (testing "the agents button opens the Coworkers pane in the dock, beside the panes open there"
-      (let [opened (:state (ui-state/handle (assoc shown :views-open? true) [:toggle-coworkers]))
-            assisted (:state (ui-state/handle opened [:toggle-assistant]))]
-        (is (true? (get-in opened [:presence :pane-open?])))
-        (is (true? (:views-open? opened)))
-        (is (true? (get-in assisted [:presence :pane-open?])) "the assistant opens beside it")
-        (is (true? (get-in assisted [:assistant :open?])))
-        (is (true? (get-in (:state (ui-state/handle opened [:toggle-views-panel])) [:presence :pane-open?])))
-        (is (false? (get-in (:state (ui-state/handle (assoc opened :views-open? false) [:escape])) [:presence :pane-open?]))
-            "Escape closes it")))
     (testing "panes minimize to their headers and the dock keeps its layout"
       (let [{minimized :state minimize-effects :effects} (ui-state/handle shown [:toggle-pane-minimized :coworkers])
-            reopened (:state (ui-state/handle (:state (ui-state/handle minimized [:toggle-coworkers])) [:toggle-coworkers]))
+            reopened (:state (ui-state/handle (:state (ui-state/handle minimized [:toggle-pane :coworkers])) [:toggle-pane :coworkers]))
             widened (:state (ui-state/handle shown [:resize-dock 5000]))
-            shared (:state (ui-state/handle shown [:resize-panes {:coworkers 240 :assistant 480}]))]
+            shared (:state (ui-state/handle shown [:resize-panes {:coworkers 240 :tours 480}]))]
         (is (= #{:coworkers} (get-in minimized [:dock :minimized])))
         (is (= [{:type :view/save-preference :key :dock :value (:dock minimized)}] (sent-messages minimize-effects))
             "the layout is remembered")
         (is (= #{} (get-in reopened [:dock :minimized])) "opening a pane again shows it whole")
         (is (= 900 (get-in widened [:dock :width])) "the dock stays narrower than its widest")
-        (is (= {:coworkers 240 :assistant 480} (get-in shared [:dock :weights])))
-        (is (= {:width 360 :weights {:assistant 2} :minimized #{:views}}
-               (:dock (:state (ui-state/handle ui-state/initial-state [:host {:type :host/init :dock {:width "wide" :weights {:assistant 2 :views -1} :minimized [:views "x"]}}]))))
+        (is (= {:coworkers 240 :tours 480} (get-in shared [:dock :weights])))
+        (is (= {:width 360 :weights {:tours 2} :minimized #{:views}}
+               (:dock (:state (ui-state/handle ui-state/initial-state [:host {:type :host/init :dock {:width "wide" :weights {:tours 2 :views -1} :minimized [:views "x"]}}]))))
             "a remembered layout is read back, its unreadable parts left at their defaults")))
     (testing "Follow flies to the agent and keeps up with it"
       (let [{followed :state follow-effects :effects} (ui-state/handle shown [:follow-agent "session-1"])
@@ -921,6 +937,29 @@
         (is (not-any? #(= :return-to (first %)) stepped-effects))
         (is (= 0 (get-in stepped [:jump-trail :at])))))))
 
+(deftest parts-of-a-model-lead-to-their-code
+  (let [loaded (:state (run-events [[:host {:type :host/snapshot :snapshot trail-snapshot}]]))
+        lamp {:window-id "window-1" :name "lamp"}
+        place {:path "src/orchard/core.clj" :line 7}
+        chosen (:state (ui-state/handle loaded [:click-part lamp]))]
+    (testing "a click chooses a part, and another click or Escape lets go of it"
+      (is (= lamp (:chosen-part chosen)))
+      (is (nil? (:chosen-part (:state (ui-state/handle chosen [:click-part lamp])))))
+      (is (nil? (:chosen-part (:state (ui-state/handle chosen [:click-empty])))))
+      (is (nil? (:chosen-part (:state (ui-state/handle chosen [:escape]))))))
+    (testing "a click that closes a menu only does that"
+      (let [clicked (:state (ui-state/handle (assoc chosen :menu {:kind :page}) [:click-part {:window-id "window-1" :name "sea"}]))]
+        (is (nil? (:menu clicked)))
+        (is (not= "sea" (get-in clicked [:chosen-part :name])))))
+    (testing "its page comes up beside the model, at the line"
+      (let [{brought :state effects :effects} (ui-state/handle loaded [:bring-code-to-part lamp place])]
+        (is (= [lamp "orchard.core"] ((juxt :chosen-part :focused-id) brought)))
+        (is (some #{[:lift-beside {:namespace-id "orchard.core" :path "src/orchard/core.clj" :line 7 :window-id "window-1"}]} effects))))
+    (testing "going there leaves a trail back"
+      (is (some #(= :note-departure (first %)) (:effects (ui-state/handle loaded [:go-to-made-by place])))))
+    (testing "a file without a page opens in the editor"
+      (is (= [:view/open-location] (sent-types (:effects (ui-state/handle loaded [:bring-code-to-part lamp {:path "tools/own.py" :line 3}]))))))))
+
 (def ^:private earlier-snapshot
   "As trail-snapshot was at c2. Since then normalize moved up its page,
   plant moved to core, and prune went."
@@ -1038,7 +1077,7 @@
 
 (deftest featured-commands-run-in-a-folder
   (let [featured {:title "Start a REPL" :command "calva.jackIn" :args {:root ["${folder}"]}}
-        {:keys [effects]} (ui-state/handle ui-state/initial-state [:run-folder-command featured "src/app"])]
+        {:keys [effects]} (ui-state/handle ui-state/initial-state [:run-command featured "src/app"])]
     (is (= [{:type :view/run-command :title "Start a REPL in src/app" :command "calva.jackIn"
              :args {:root ["${folder}"]} :folder "src/app"}]
            (filter #(= :view/run-command (:type %)) (map second effects)))

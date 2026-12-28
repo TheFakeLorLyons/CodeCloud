@@ -28,15 +28,19 @@
             [codecloud.vscode.repl-host :as repl-host]
             [codecloud.vscode.session.agent-messages :as agent-messages]
             [codecloud.vscode.session.ask-messages]
+            [codecloud.vscode.session.choice-messages :as choice-messages]
             [codecloud.vscode.session.command-messages :as command-messages]
             [codecloud.vscode.session.common :as common]
             [codecloud.vscode.session.editing-messages :as editing-messages]
+            [codecloud.vscode.session.model-messages :as model-messages]
             [codecloud.vscode.session.repl-messages :as repl-messages]
             [codecloud.vscode.session.snapshots :as snapshots]
             [codecloud.vscode.session.tab-messages :as tab-messages]
+            [codecloud.vscode.session.tour-messages :as tour-messages]
             [codecloud.vscode.session.window-messages :as window-messages]
             [codecloud.vscode.settings :as settings]
             [codecloud.vscode.shells :as shells]
+            [codecloud.vscode.tours :as tours]
             [codecloud.vscode.webview :as webview]
             ["path" :as path]))
 
@@ -45,11 +49,12 @@
 
 (def ^:private cloud-preferences
   "Remembered for each cloud."
-  [:view-filter :arrangement :header-mode :color-layers :color-overrides :spread :windows :grid :shown-ignored])
+  [:view-filter :arrangement :header-mode :color-layers :color-overrides :spread :windows :grid :shown-ignored
+   :tour-places])
 
 (def ^:private viewer-preferences
   "Remembered for every cloud."
-  (into [:display-mode :repl-geometry :left-repl-geometry :dock :left-dock] (keys switches/starting)))
+  (into [:display-mode :repl-geometry :left-repl-geometry :dock :left-dock :board-split] (keys switches/starting)))
 
 (defn- viewer-preference-key [preference]
   (str "codecloud." (name preference)))
@@ -64,6 +69,7 @@
                                         :toolbar-colors (settings/toolbar-colors)
                                         :page-commands (settings/page-commands)
                                         :featured-commands (command-messages/featured-commands)
+                                        :tour-guide (tours/guide-file host)
                                         ;; As in VS Code's Clojure editors, Calva's
                                         ;; settings included.
                                         :pairs-brackets? (not= "never" (theme/editor-setting "clojure" "autoClosingBrackets"
@@ -98,11 +104,12 @@
     (common/post! session (init-message session))))
 
 (defn deliver-arrival!
-  "Waits until the view is ready."
-  [{:keys [state] :as session} arrival]
-  (if (:ready? @state)
-    (common/post! session (protocol/message :host/arrive arrival))
-    (swap! state assoc :pending-arrival arrival)))
+  "Waits until the view is ready. With :tour?, the tour at :path starts."
+  [{:keys [state] :as session} {:keys [path tour?] :as arrival}]
+  (cond
+    (not (:ready? @state)) (swap! state assoc :pending-arrival arrival)
+    tour? (tour-messages/open-tour! session path)
+    :else (common/post! session (protocol/message :host/arrive arrival))))
 
 (defn- cloud-problems
   "{relative-path problems}."
@@ -138,6 +145,9 @@
   (common/post! session (agent-messages/presence-message session @(:presence-summary host)))
   (assistant-host/announce! (agent-messages/assistant-context session))
   (tab-messages/send-tabs! session)
+  ;; A new view gives no tour.
+  (tour-messages/close-tour! session)
+  (tour-messages/send-tours! session)
   (if-let [configuration (:configuration @state)]
     (do (common/post! session (snapshots/views-message configuration))
         (when-let [snapshot (:working-snapshot @state)]
@@ -147,7 +157,7 @@
     (snapshots/load-configuration! session))
   (when-let [arrival (:pending-arrival @state)]
     (swap! state dissoc :pending-arrival)
-    (common/post! session (protocol/message :host/arrive arrival)))
+    (deliver-arrival! session arrival))
   (swap! state dissoc :posted-problems)
   (post-problems! session))
 
@@ -203,11 +213,75 @@
 
 ;; Lifetime
 
-(defn- follow-problems!
-  "Gathers reports that come together. Returns a disposable."
-  [session]
-  (let [settle-milliseconds 250]
-    (folders/on-diagnostics-change! #(common/debounce! session :problems settle-milliseconds (fn [] (post-problems! session))))))
+(defn- same-path? [first-path second-path]
+  (= (clouds/comparison-path first-path) (clouds/comparison-path second-path)))
+
+(defn- soon!
+  "Once nothing more has come for `work-key`."
+  [session work-key act!]
+  (let [settle-milliseconds 300]
+    (common/debounce! session work-key settle-milliseconds act!)))
+
+(declare stop!)
+
+(defn- follow-panel! [{:keys [host document panel state] :as session}]
+  [(panels/on-panel-message! panel (fn [text]
+                                     (when-let [message (protocol/decode text)]
+                                       (common/handle-message session message))))
+   (panels/on-panel-dispose! panel #(stop! session))
+   (panels/on-panel-view-state! panel (fn [changed-panel]
+                                        (when (panels/panel-active? changed-panel)
+                                          (reset! (:active-session host) session)
+                                          (panels/keep-preview-tab! changed-panel document))
+                                        ;; Back in view after the cloud opened a file, the
+                                        ;; view draws back from that page.
+                                        (let [visible? (panels/panel-visible? changed-panel)]
+                                          (when (and visible? (not (:visible? @state)))
+                                            (common/post! session (protocol/message :host/shown {})))
+                                          (swap! state assoc :visible? visible?))))])
+
+(defn- follow-settings! [{:keys [state] :as session}]
+  (let [recolor-code! #(soon! session :code-colors (fn [] (send-code-colors! session)))]
+    [(theme/on-theme-change! (fn [theme-kind]
+                               (common/post! session (protocol/message :host/theme {:theme-kind theme-kind}))
+                               (window-messages/resend-previews! session)
+                               (recolor-code!)))
+     (configuration/on-settings-change! (fn [affects?]
+                                          (when (:ready? @state)
+                                            (when (some affects? ["codecloud" "editor" "terminal.integrated.fontFamily"
+                                                                  "terminal.integrated.fontSize"])
+                                              (common/post! session (init-message session)))
+                                            (when (some affects? ["workbench" "editor" "window"])
+                                              (recolor-code!)))))]))
+
+(defn- follow-documents!
+  "Of the code, and those that set the cloud up: its own file and deps.edn."
+  [{:keys [cloud-file root-directory] :as session}]
+  (let [reload! #(soon! session :configuration (fn [] (snapshots/load-configuration! session)))]
+    [(documents/on-document-change! (fn [changed text-changed?]
+                                      (if (same-path? (documents/document-path changed) cloud-file)
+                                        (when-not (documents/document-dirty? changed) (reload!))
+                                        (do (editing-messages/follow-edited-document! session changed text-changed?)
+                                            (when text-changed?
+                                              (choice-messages/notice-undo! session))))))
+     (documents/on-document-save! (fn [saved]
+                                    (editing-messages/follow-edited-document! session saved false)
+                                    (when (same-path? (documents/document-path saved) (path/join root-directory "deps.edn"))
+                                      (reload!))))]))
+
+(defn- follow-problems! [session]
+  [(folders/on-diagnostics-change! #(soon! session :problems (fn [] (post-problems! session))))])
+
+(defn- follow-commits!
+  "One leaves the files alone but settles their changes."
+  [{:keys [host root-directory state] :as session}]
+  (when-let [git @(:git host)]
+    [(folders/watch-head! git
+                          (fn [repository-root] (some? (files/path-within repository-root root-directory)))
+                          #(soon! session :history (fn []
+                                                     (snapshots/load-history! session)
+                                                     (when (:configuration @state)
+                                                       (snapshots/analyze! session)))))]))
 
 (defn- analyzer-for
   "Shared by every panel on the cloud file."
@@ -230,7 +304,7 @@
     (reset! (:active-session host) nil)))
 
 (defn stop!
-  "Keeps the assistant's conversation for the cloud's next tab."
+  "Keeps the conversation with a model for the cloud's next tab."
   [{:keys [host cloud-file chat state disposables] :as session}]
   (swap! state assoc :disposed? true)
   (doseq [[_ timer] (:timers @state)] (js/clearTimeout timer))
@@ -242,12 +316,10 @@
     (repl-messages/with-calva-tab session tab calva/close!))
   (shells/release-all! (repl-messages/shell-context session))
   (window-messages/stop! session)
+  (tour-messages/close-tour! session)
   (assistant-host/close! (agent-messages/assistant-context session))
   (swap! (:conversations host) assoc (clouds/comparison-path cloud-file) (assistant-host/conversation-of chat))
   (unregister! session))
-
-(defn- same-path? [first-path second-path]
-  (= (clouds/comparison-path first-path) (clouds/comparison-path second-path)))
 
 (defn- take-kept-conversation!
   "Only one tab gets it."
@@ -275,67 +347,25 @@
                  :calva-tabs (atom {})
                  :shells (shells/create)
                  :chat (assistant-host/create-chat (take-kept-conversation! host cloud-file))
-                 :disposables (atom [])}
-        add! (fn [item] (swap! (:disposables session) conj item))
-        settle-milliseconds 300]
-    (webview/prepare! panel (:extension-uri host) (distinct [root-directory (window-messages/content-folder session)]))
-    (add! (panels/on-panel-message! panel (fn [text]
-                                            (when-let [message (protocol/decode text)]
-                                              (common/handle-message session message)))))
-    (add! (panels/on-panel-dispose! panel #(stop! session)))
-    (add! (agent-messages/follow-agents! session))
-    (add! (agent-messages/follow-presence! session))
-    (add! (agent-messages/follow-assistant! session))
-    (add! (follow-problems! session))
-    (doseq [item (window-messages/follow-editors! session)]
-      (add! item))
-    (add! (tab-messages/follow-tabs! session))
-    (doseq [item (shells/watch! (repl-messages/shell-context session))]
-      (add! item))
+                 :disposables (atom [])}]
+    (webview/prepare! panel (:extension-uri host) (distinct [root-directory (window-messages/content-folder session)
+                                                                  (model-messages/models-folder host)]))
+    (reset! (:disposables session)
+            (into []
+                  cat
+                  [(follow-panel! session)
+                   (follow-settings! session)
+                   (follow-documents! session)
+                   (follow-problems! session)
+                   (follow-commits! session)
+                   (window-messages/follow-editors! session)
+                   (shells/watch! (repl-messages/shell-context session))
+                   [(agent-messages/follow-agents! session)
+                    (agent-messages/follow-presence! session)
+                    (agent-messages/follow-assistant! session)
+                    (tab-messages/follow-tabs! session)
+                    (tour-messages/follow-tours! session)]]))
     (panels/keep-preview-tab! panel document)
-    (add! (panels/on-panel-view-state! panel (fn [changed-panel]
-                                               (when (panels/panel-active? changed-panel)
-                                                 (reset! (:active-session host) session)
-                                                 (panels/keep-preview-tab! changed-panel document))
-                                               ;; Back in view after the cloud opened a file,
-                                               ;; the view draws back from that page.
-                                               (let [visible? (panels/panel-visible? changed-panel)]
-                                                 (when (and visible? (not (:visible? @(:state session))))
-                                                   (common/post! session (protocol/message :host/shown {})))
-                                                 (swap! (:state session) assoc :visible? visible?)))))
-    (add! (theme/on-theme-change! (fn [theme-kind]
-                                    (common/post! session (protocol/message :host/theme {:theme-kind theme-kind}))
-                                    (window-messages/resend-previews! session)
-                                    (common/debounce! session :code-colors settle-milliseconds #(send-code-colors! session)))))
-    (add! (configuration/on-settings-change! (fn [affects?]
-                                               (when (:ready? @(:state session))
-                                                 (when (or (affects? "codecloud") (affects? "editor")
-                                                           (affects? "terminal.integrated.fontFamily") (affects? "terminal.integrated.fontSize"))
-                                                   (common/post! session (init-message session)))
-                                                 (when (or (affects? "workbench") (affects? "editor") (affects? "window"))
-                                                   (common/debounce! session :code-colors settle-milliseconds
-                                                                     #(send-code-colors! session)))))))
-    (add! (documents/on-document-change! (fn [changed text-changed?]
-                                           (if (same-path? (documents/document-path changed) cloud-file)
-                                             (when-not (documents/document-dirty? changed)
-                                               (common/debounce! session :configuration settle-milliseconds
-                                                                 #(snapshots/load-configuration! session)))
-                                             (editing-messages/follow-edited-document! session changed text-changed?)))))
-    (add! (documents/on-document-save! (fn [saved]
-                                         (editing-messages/follow-edited-document! session saved false)
-                                         (when (same-path? (documents/document-path saved) (path/join root-directory "deps.edn"))
-                                           (common/debounce! session :configuration settle-milliseconds
-                                                             #(snapshots/load-configuration! session))))))
-    (when-let [git @(:git host)]
-      (add! (folders/watch-head! git
-                                 (fn [repository-root] (some? (files/path-within repository-root root-directory)))
-                                 #(common/debounce! session :history settle-milliseconds
-                                                    (fn []
-                                                      (snapshots/load-history! session)
-                                                      ;; A commit leaves the files alone but settles
-                                                      ;; their changes.
-                                                      (when (:configuration @(:state session))
-                                                        (snapshots/analyze! session)))))))
     (when (panels/panel-active? panel)
       (reset! (:active-session host) session))
     (register! session)
@@ -345,5 +375,5 @@
   "Reads the configuration and the working tree again."
   [{:keys [state analyzer] :as session}]
   (swap! state assoc :configuration nil)
-  (analyzer/forget-snapshots! analyzer)
+  (analyzer/forget-work! analyzer)
   (snapshots/load-configuration! session))

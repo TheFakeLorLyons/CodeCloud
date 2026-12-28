@@ -12,4 +12,10 @@
  :flags {:todo ["TODO" "FIXME" "HACK"]}
  :weights {:functions 1.0
            :references 1.0
-           :lines 1.0}}
+           :lines 1.0}
+ ;; Take the ;; away to try these: a model in the cloud, which Blender builds
+ ;; from the code of examples/lighthouse-scene, and a command in the
+ ;; right-click menu of every page.
+ ;; :models ["examples/lighthouse-scene/blender/scene.py"]
+ ;; :commands [{:title "Run the tests" :shell "clojure -M:test-jvm"}]
+ }

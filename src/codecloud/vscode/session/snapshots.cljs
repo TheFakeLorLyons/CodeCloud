@@ -17,7 +17,9 @@
 
 (defn views-message [configuration]
   (protocol/message :host/views {:views (:views configuration)
-                                 :color-layers (config/color-layer-specs configuration)}))
+                                 :color-layers (config/color-layer-specs configuration)
+                                 :models (:models configuration)
+                                 :commands (:commands configuration)}))
 
 (declare analyze!)
 

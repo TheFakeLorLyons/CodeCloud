@@ -6,6 +6,7 @@
             [codecloud.languages.catalog :as catalog]
             [codecloud.model.config :as config]
             [codecloud.model.source :refer [forward-slashes]]
+            [codecloud.model.tour :as tour]
             [codecloud.model.workspace :as workspace]
             [codecloud.vscode.api :as api]
             [codecloud.vscode.api.editors :as editors]
@@ -27,25 +28,41 @@
 (defn cloud-name [cloud-file]
   (workspace/cloud-name (forward-slashes cloud-file) config/cloud-file-name))
 
-;; The workspace's cloud files
+;; The workspace's cloud files and tours, found in one search
 
-(defn- refresh-index! [index]
-  (task/then (folders/find-files "**/*.cld" "**/node_modules/**")
-             (fn [paths] (reset! (:paths index) (vec (sort paths))))))
+(def ^:private indexed-files
+  (str "**/*.{cld," (subs tour/file-ending 1) "}"))
+
+(defn- refresh-index! [{:keys [paths tours]}]
+  (task/then (folders/find-files indexed-files "**/node_modules/**")
+             (fn [found]
+               (let [{tour-files true cloud-files false} (group-by tour/tour-path? (sort found))]
+                 (reset! paths (vec cloud-files))
+                 (when (not= tour-files (seq @tours))
+                   (reset! tours (vec tour-files)))))))
 
 (defn create-index!
-  "{:paths (atom [path]) :ready :disposable}, :ready resolving after the
-  first search."
+  "{:paths (atom [path]) :tours (atom [path]) :ready :disposable}, :paths
+  being the cloud files, and :ready resolving after the first search."
   []
-  (let [index {:paths (atom [])}
+  (let [index {:paths (atom []) :tours (atom [])}
         pending (atom nil)
         settle-milliseconds 300
-        schedule! (fn [_]
-                    (js/clearTimeout @pending)
-                    (reset! pending (js/setTimeout #(refresh-index! index) settle-milliseconds)))]
+        ;; Writing in a file leaves the list as it is. Of a folder that comes
+        ;; or goes with files in it, VS Code tells only the folder.
+        known? (fn [changed] (some #(string/starts-with? % changed) (concat @(:paths index) @(:tours index))))
+        list-changed? (fn [changed]
+                        (cond
+                          (known? changed) (not (files/path-exists? changed))
+                          (or (tour/tour-path? changed) (string/ends-with? changed ".cld")) true
+                          :else (and (= "" (path/extname changed)) (files/folder? changed))))
+        schedule! (fn [changed]
+                    (when (list-changed? changed)
+                      (js/clearTimeout @pending)
+                      (reset! pending (js/setTimeout #(refresh-index! index) settle-milliseconds))))]
     (assoc index
            :ready (task/recover (refresh-index! index) (fn [_error] nil))
-           :disposable (folders/watch-workspace! "**/*.cld" schedule!))))
+           :disposable (folders/watch-workspace! "**/*" schedule!))))
 
 (defn after-first-search
   "The command that wakes the extension runs before any cloud is found."
@@ -57,38 +74,33 @@
     (some-> (workspace/nearest-cloud-file (keys by-comparison) (comparison-path file-path) config/cloud-file-name)
             by-comparison)))
 
+(defn session-showing
+  "The cloud's open tab, the active one when it has several."
+  [host cloud-file]
+  (let [candidates (get @(:sessions host) (comparison-path cloud-file))
+        active @(:active-session host)]
+    (if (contains? candidates active) active (first candidates))))
+
 ;; Creating a cloud
 
-(defn- file-exists? [file-path]
-  (-> (.access (.-promises fs) file-path)
-      (task/then (constantly true))
-      (task/recover (constantly false))))
-
-(defn- project-directories [directories]
-  (task/then (task/all (for [directory directories]
-                         (task/then (task/all (for [marker catalog/project-markers]
-                                                (file-exists? (str directory "/" marker))))
-                                    (fn [found] (when (some true? found) directory)))))
-             (fn [found] (set (remove nil? found)))))
+(defn- project-folder? [directory]
+  (some #(files/path-exists? (path/join directory %)) catalog/project-markers))
 
 (defn- suggested-home
   "The nearest project folder."
   [file-path]
   (let [top (forward-slashes (or (folders/workspace-folder-path-of file-path) (path/dirname file-path)))
         target (forward-slashes file-path)]
-    (task/then (project-directories (workspace/ancestor-directories top target))
-               (fn [project-folders] (workspace/cloud-home top target project-folders)))))
+    (workspace/cloud-home top target (into #{} (filter project-folder?) (workspace/ancestor-directories top target)))))
 
 (defn- ensure-cloud-file!
   "Resolves to its path, written from the template when missing."
   [directory]
   (let [cloud-file (path/join directory config/cloud-file-name)]
-    (task/then (file-exists? cloud-file)
-               (fn [present?]
-                 (if present?
-                   cloud-file
-                   (task/then (files/write-text cloud-file config/cloud-file-template)
-                              (constantly cloud-file)))))))
+    (task/then (if (files/path-exists? cloud-file)
+                 (task/resolved nil)
+                 (files/write-text cloud-file config/cloud-file-template))
+               (constantly cloud-file))))
 
 ;; Opening a cloud
 
@@ -98,7 +110,8 @@
       (-> arrival (dissoc :file-path) (assoc :path relative)))))
 
 (defn open-cloud!
-  "`arrival` is {:file-path :line :text-scale} or nil."
+  "`arrival` is {:file-path :line :text-scale}, or nil. With :tour?, the
+  file is a tour to start."
   [{:keys [sessions pending-arrivals deliver-arrival!]} cloud-file arrival view-column]
   (let [cloud-key (comparison-path cloud-file)
         relative (relative-arrival cloud-file arrival)]
@@ -121,6 +134,15 @@
                (task/then (open-cloud! host cloud-file arrival view-column)
                           (constantly cloud-file)))))
 
+(defn open-lighthouse!
+  "In a copy inside `directory`, since an update replaces the extension's own
+  files. Keeps what is already there."
+  [{:keys [extension-uri] :as host} directory]
+  (let [example (api/uri-path (api/child-uri extension-uri "examples" "lighthouse-scene" "blender"))
+        copy (path/join directory "lighthouse-scene")]
+    (task/then (.cp (.-promises fs) example copy #js {:recursive true :force false})
+               (fn [_] (create-and-open! host copy nil nil)))))
+
 (defn- ask-to-create! [host question home arrival view-column]
   (task/then (prompts/info-message question "Create Cloud" "Choose Folder")
              (fn [choice]
@@ -133,12 +155,10 @@
                  nil))))
 
 (defn offer-new-cloud! [host file-path arrival view-column]
-  (task/then (suggested-home file-path)
-             (fn [home]
-               (ask-to-create! host
-                               (str "No cloud covers this file yet. Create " config/cloud-file-name
-                                    " in " (path/basename home) "?")
-                               home arrival view-column))))
+  (let [home (suggested-home file-path)]
+    (ask-to-create! host
+                    (str "No cloud covers this file yet. Create " config/cloud-file-name " in " (path/basename home) "?")
+                    home arrival view-column)))
 
 (defn choose-cloud!
   "The only one, one picked from several, or a new one."

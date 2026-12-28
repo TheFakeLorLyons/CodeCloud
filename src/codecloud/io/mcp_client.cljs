@@ -1,5 +1,5 @@
 (ns codecloud.io.mcp-client
-  "An MCP client over Streamable HTTP. The assistant reaches the agent hub
+  "An MCP client over Streamable HTTP. A model reaches the agent hub
   through it."
   (:require [clojure.string :as string]
             [codecloud.agents.mcp :as mcp]

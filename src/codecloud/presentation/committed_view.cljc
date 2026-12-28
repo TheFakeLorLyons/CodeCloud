@@ -4,6 +4,7 @@
   commit's code beside the page's own, or in an earlier commit, the code
   now beside the page as it was."
   (:require [codecloud.model.source :as source]
+            [codecloud.presentation.file-texts :as file-texts]
             [codecloud.presentation.handling :refer [changed quietly unchanged with-notice]]
             [codecloud.presentation.line-marks :as line-marks]
             [codecloud.presentation.shown :as shown]
@@ -20,7 +21,7 @@
   [state namespace-id path]
   (or (get-in state [:buffers path :lines])
       (some (fn [file] (when (= path (:path file)) (:text file)))
-            (shown/source-of state namespace-id))))
+            (file-texts/source-of state namespace-id))))
 
 (defn- current-lines [state namespace-id path]
   (let [text (current-text state namespace-id path)]
@@ -100,7 +101,7 @@
   (let [[files-then files-now] (map #(get-in % [:namespaces namespace-id :files]) [snapshot working-snapshot])
         text-in (fn [from-snapshot {:keys [path] :as file}]
                   (if file
-                    (some #(when (= path (:path %)) (:text %)) (shown/source-of state namespace-id from-snapshot))
+                    (some #(when (= path (:path %)) (:text %)) (file-texts/source-of state namespace-id from-snapshot))
                     ""))]
     (when (and (= :code display-mode) files-now (not= (map :content-key files-then) (map :content-key files-now)))
       (for [[file-then file-now] (paired-files files-then files-now)

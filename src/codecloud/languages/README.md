@@ -116,7 +116,7 @@ An import names its resolver and the names it `:binds`, each `{:local :name}`, w
 
 ## The parts a language may need
 
-**Resolvers.** Any language's imports may name any resolver, whatever adapter brings it, and an import whose resolver no adapter brings throws. `:known-file` and `:shared-names` are in `codecloud.model.resolution` for all. What a resolver needs from the whole cloud goes in the adapter's `:index`, worked out once, when an import first asks.
+**Resolvers.** Any language's imports may name any resolver, whatever adapter brings it, and an import whose resolver no adapter brings throws. `:known-file` and `:shared-names` are in `codecloud.model.resolution` for all. What a resolver needs from the whole cloud goes in the adapter's `:index`, worked out once, when an import first asks. Of each file it sees only the `outline` in `codecloud.model.resolution`, because imports are resolved again only when that changes.
 
 **Project files.** The adapter's `:manifests` are the files that guide its imports and are never pages, such as a `package.json`, each with its reader.
 

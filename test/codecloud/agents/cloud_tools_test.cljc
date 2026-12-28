@@ -238,6 +238,9 @@
                                                                               :source :editor :at (* 29 minute)}}})
                                "viewer_focus" {})
                           "in /notes/todo.txt, outside the cloud, at line 1, column 1"))
+    (let [on-a-tour (ask orchard (context-of orchard {:focus (assoc focused :tour {:slide 1})}) "viewer_focus" {})]
+      (is (string/includes? on-a-tour "A tour is open in the cloud's place."))
+      (is (not (string/includes? on-a-tour "On screen"))))
     (is (string/starts-with? (ask orchard (context-of orchard {:visible? false}) "viewer_focus" {})
                              "The cloud is open, out of sight behind another tab.\nThe person has not placed a caret"))
     (is (= "No cloud is open in VS Code.\nThe person has not placed a caret in a file since VS Code started CodeCloud."
@@ -348,14 +351,19 @@
       (is (= #{"intent" "file" "line"} (properties :agents)))
       (is (string/includes? (get (announce :agents) "description") "A subagent leaves it to the agent that started it")))
     (testing "brief withdraws pins and coworkers, and asks for one report a task"
-      (is (= ["cloud_overview" "page_details" "uses_of" "path_between" "cloud_view" "viewer_focus" "announce_work"] (names :brief)))
+      (is (= ["cloud_overview" "page_details" "uses_of" "path_between" "cloud_view" "viewer_focus"
+              "tour_guide" "tour_view" "tour_answer" "tour_cards" "tour_changes" "announce_work"]
+             (names :brief)))
       (is (= #{"intent" "file"} (properties :brief)))
       (is (string/includes? (get (announce :brief) "description") "once per task")))
     (testing "off withdraws every reporting tool"
-      (is (= ["cloud_overview" "page_details" "uses_of" "path_between" "cloud_view" "viewer_focus"] (names :off)))))
+      (is (= ["cloud_overview" "page_details" "uses_of" "path_between" "cloud_view" "viewer_focus"
+              "tour_guide" "tour_view" "tour_answer" "tour_cards" "tour_changes"]
+             (names :off)))))
   (testing "the instructions say only what the level asks"
     (is (string/includes? (tools/instructions :full) "a subagent passes its own name"))
     (is (string/includes? (tools/instructions :agents) "A subagent leaves announce_work to the agent that started it"))
     (is (string/includes? (tools/instructions :brief) "once per task, as the task starts"))
     (is (not-any? #(string/includes? (tools/instructions :off) %) ["announce_work" "point_out" "coworkers"]))
-    (is (every? #(string/includes? (tools/instructions %) "cloud_overview gives the codebase's shape") tools/reporting-levels))))
+    (is (every? #(string/includes? (tools/instructions %) "cloud_overview gives the codebase's shape") tools/reporting-levels))
+    (is (string/includes? (tools/instructions :off) "tour_guide says how") "giving a tour is no reporting")))

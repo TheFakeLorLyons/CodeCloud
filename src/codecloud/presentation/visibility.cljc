@@ -63,9 +63,6 @@
 
 ;; Showing and hiding pages, folders, and languages
 
-(defn- inside? [path directory]
-  (or (= "" directory) (string/starts-with? path (str directory "/"))))
-
 (defn- pattern-path
   "{:path :folder?}, nil for a pattern that isn't a plain path."
   [pattern]
@@ -82,7 +79,7 @@
   (into #{}
         (comp (filter (fn [[_id node]]
                         (let [folder (page/directory node)]
-                          (or (= folder directory) (inside? folder directory)))))
+                          (source/inside? folder directory))))
               (map key))
         (:namespaces snapshot)))
 
@@ -100,7 +97,7 @@
       (update :hidden (fn [hidden]
                         (vec (remove (fn [pattern]
                                        (when-let [{:keys [path]} (pattern-path pattern)]
-                                         (and (not= "" path) (inside? path directory))))
+                                         (and (not= "" path) (source/inside? path directory))))
                                      hidden))))
       (hide [(selection/directory-pattern directory)])))
 
@@ -117,7 +114,7 @@
                                (if slash-index
                                  [:folder (str prefix (subs rest-of-path 0 slash-index))]
                                  [:file path])))
-                           (filter #(inside? % directory) paths))]
+                           (filter #(source/inside? % directory) paths))]
     (into []
           (mapcat (fn [[[kind child-path] child-paths]]
                     (cond
@@ -177,24 +174,22 @@
       (= shown-count (count ids)) :all
       :else :some)))
 
-(defn toggle-pages
-  "Hides them when all show, else shows them all."
-  [filter-state snapshot named-views shown-ids ids]
-  (if (every? shown-ids ids)
-    (hide-pages filter-state snapshot (sort ids))
+(defn- toggled
+  "Without the pages, as `hide` leaves the filter, when all of them show.
+  Else with all of them."
+  [filter-state snapshot named-views shown-ids ids hide]
+  (if (and (seq ids) (every? shown-ids ids))
+    (hide filter-state)
     (reveal filter-state snapshot named-views ids)))
 
+(defn toggle-pages [filter-state snapshot named-views shown-ids ids]
+  (toggled filter-state snapshot named-views shown-ids ids #(hide-pages % snapshot (sort ids))))
+
 (defn toggle-folder [filter-state snapshot named-views shown-ids directory]
-  (let [ids (pages-under snapshot directory)]
-    (if (and (seq ids) (every? shown-ids ids))
-      (hide-folder filter-state directory)
-      (reveal filter-state snapshot named-views ids))))
+  (toggled filter-state snapshot named-views shown-ids (pages-under snapshot directory) #(hide-folder % directory)))
 
 (defn toggle-language [filter-state snapshot named-views shown-ids language-id]
-  (let [ids (pages-in-language snapshot language-id)]
-    (if (and (seq ids) (every? shown-ids ids))
-      (hide-language filter-state language-id)
-      (reveal filter-state snapshot named-views ids))))
+  (toggled filter-state snapshot named-views shown-ids (pages-in-language snapshot language-id) #(hide-language % language-id)))
 
 (defn folder-tree
   "Nested {:path :page-ids :all-ids :folders}, :all-ids at any depth."

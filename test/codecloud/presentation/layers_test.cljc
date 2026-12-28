@@ -4,7 +4,8 @@
             [codecloud.model.config :as config]
             [codecloud.presentation.color :as color]
             [codecloud.presentation.layers :as layers]
-            [codecloud.presentation.palette :as palette]))
+            [codecloud.presentation.palette :as palette]
+            [codecloud.steps :as steps]))
 
 (defn- page
   "A Clojure namespace page in the file at `path`, with `fields` added."
@@ -44,9 +45,12 @@
                             (color/oklch->oklab first-oklch)
                             (color/oklch->oklab second-oklch)))))
 
+(defn- page-colors [layers contexts enabled snapshot]
+  (steps/results (layers/color-pages nil layers contexts enabled snapshot)))
+
 (defn- colors-with [enabled snapshot]
   (let [registry layers/built-in]
-    (layers/page-colors registry (layers/prepare registry snapshot) (set enabled) snapshot)))
+    (page-colors registry (layers/prepare registry snapshot) (set enabled) snapshot)))
 
 (deftest pages-belong-to-the-folders-of-their-files
   (is (= ["src" "app" "model"] (layers/folder-path (page "app.model.user" "src/app/model/user.clj"))))
@@ -214,8 +218,8 @@
   (let [registry (layers/registry [{:key :cloud/tests :label "Tests" :patterns ["test/"] :colors ["pink"]}
                                    {:key :cloud/long :label "Long" :metric :lines :colors ["green" "#cc3322"]}])
         contexts (layers/prepare registry app-snapshot)
-        colors (layers/page-colors registry contexts #{:cloud/tests} app-snapshot)
-        heat (layers/page-colors registry contexts #{:cloud/long} app-snapshot)]
+        colors (page-colors registry contexts #{:cloud/tests} app-snapshot)
+        heat (page-colors registry contexts #{:cloud/long} app-snapshot)]
     (is (= (concat (map :key layers/built-in) [:cloud/tests :cloud/long]) (map :key registry)))
     (is (same-colors? (get layers/named-colors "pink") (get colors "app.model.user-test")))
     (is (nil? (get colors "app.model.user")))
@@ -234,7 +238,7 @@
                              (page "a.none" "src/a/none.clj"))
         registry (layers/registry [{:key :cloud/database :label "Database" :metric [:flag "database"] :colors ["gray" "purple"]}])
         contexts (layers/prepare registry flagged)
-        heat (layers/page-colors registry contexts #{:cloud/database} flagged)]
+        heat (page-colors registry contexts #{:cloud/database} flagged)]
     (is (same-color? (get-in layers/named-colors ["purple" :day]) (:day (get heat "a.calls")))
         "the page with the most matches takes the high color")
     (is (same-color? (get-in layers/named-colors ["gray" :day]) (:day (get heat "a.quiet")))
@@ -255,7 +259,7 @@
                     :legend (fn [{:keys [even]}] [(assoc even :label "even")])}
         registry (conj layers/built-in even-lines)
         contexts (layers/prepare registry app-snapshot)
-        colors (layers/page-colors registry contexts #{:even-lines} app-snapshot)]
+        colors (page-colors registry contexts #{:even-lines} app-snapshot)]
     (is (same-colors? (get layers/named-colors "teal") (get colors "app.core")))
     (is (= [{:key :even-lines :label "Even lines" :color (get layers/named-colors "teal") :description "400 lines"}]
            (layers/breakdown registry contexts #{:even-lines} (get-in app-snapshot [:namespaces "app.core"]))))))
@@ -291,7 +295,7 @@
                    :language {:clojure pink}
                    :length {:low teal}}
         contexts (layers/prepare layers/built-in app-snapshot overrides)
-        colors (fn [enabled] (layers/page-colors layers/built-in contexts (set enabled) app-snapshot))
+        colors (fn [enabled] (page-colors layers/built-in contexts (set enabled) app-snapshot))
         views (get-in app-snapshot [:namespaces "app.ui.views"])]
     (testing "a folder's chosen color colors its pages and the pages they serve"
       (is (same-colors? teal (get (colors [:folder]) "app.ui.views")))

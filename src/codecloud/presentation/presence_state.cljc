@@ -3,12 +3,13 @@
   one the camera follows. Times are in milliseconds and passed in."
   (:require [clojure.set :as set]
             [clojure.string :as string]
-            [codecloud.agents.presence :as agent-presence]))
+            [codecloud.agents.presence :as agent-presence]
+            [codecloud.agents.roster :as roster]))
 
 (def initial
   ":awaiting is set while waiting to follow the next agent. :tab-agents is
   {tab agent-id}."
-  {:agents [] :pins [] :following nil :awaiting nil :waits-begun 0 :pane-open? false :noticed-through nil
+  {:agents [] :pins [] :following nil :awaiting nil :waits-begun 0 :noticed-through nil
    :tab-agents {}})
 
 (def read-lifetime agent-presence/read-lifetime)
@@ -42,6 +43,20 @@
   "Leaves out those that left a while ago."
   [{:keys [agents]}]
   (remove #(= :departed (:connection %)) agents))
+
+(defn agent-on-tour
+  "Whichever was active last, also one that has left."
+  [agents path]
+  (some #(when (= path (:tour %)) %) agents))
+
+(defn tour-maker
+  "Whom a tour that has just appeared is from. An agent that wrote it with
+  its own tools is known only when no other is connected. A model of one's
+  own has none."
+  [presence path]
+  (let [[connected & more] (remove roster/assistant? (connected-agents presence))]
+    (or (agent-on-tour (:agents presence) path)
+        (when (empty? more) connected))))
 
 (defn agent-status
   ":working within a minute of acting, then :idle. :ready before acting at
@@ -171,7 +186,7 @@
 (defn change-notices
   "[notices latest]. The first call only sets the mark, so a view opened
   late raises none."
-  [agents open-paths dirty-paths noticed-through]
+  [agents {:keys [open-paths dirty-paths tour-paths]} noticed-through]
   (let [changes (for [{agent-name :name :keys [changes]} agents
                       change changes]
                   (assoc change :agent-name agent-name))
@@ -179,12 +194,18 @@
     [(if (nil? noticed-through)
        []
        (->> changes
-            (filter #(and (> (:at %) noticed-through) (contains? open-paths (:path %))))
+            (filter #(and (> (:at %) noticed-through) (or (contains? open-paths (:path %)) (contains? tour-paths (:path %)))))
             (sort-by :at)
             (map (fn [{:keys [agent-name path]}]
-                   (if (contains? dirty-paths path)
+                   (cond
+                     (contains? dirty-paths path)
                      (str agent-name " changed " path " on disk while edits made here are unsaved. "
                           "Saving them, VS Code asks whether to overwrite the agent's change.")
+
+                     (contains? tour-paths path)
+                     (str agent-name " changed " path " by itself, outside the tour.")
+
+                     :else
                      (str agent-name " changed " path ", which is open here."))))
             distinct
             vec))

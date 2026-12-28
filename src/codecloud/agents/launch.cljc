@@ -50,22 +50,29 @@
     "cmd" :cmd
     :posix))
 
-(defn- quoted-path [family path-text]
+(defn- quoted
+  "As one word, with nothing in it for the shell to act on. PowerShell takes
+  curly quotes for straight ones."
+  [family text]
   (case family
-    :cmd (str "\"" path-text "\"")
-    :powershell (str "'" (string/replace path-text "'" "''") "'")
-    :posix (str "'" (string/replace path-text "'" "'\\''") "'")))
+    :cmd (str "\"" (string/replace text "\"" "'") "\"")
+    :powershell (str "'" (string/replace text #"['\u2018\u2019\u201a\u201b]" #(str % %)) "'")
+    :posix (str "'" (string/replace text "'" "'\\''") "'")))
 
 (defn agent-command
-  "`hub-config-file` is nil when no hub serves."
-  [{:keys [claude-command shell-file hub-config-file]}]
+  "`hub-config-file` is nil when no hub serves. `prompt` is Claude Code's
+  first message, if any, and comes before the option, which would take it
+  for another file."
+  [{:keys [claude-command shell-file hub-config-file prompt]}]
   (let [family (shell-family shell-file)
         program (cond
                   (not (string/includes? claude-command " ")) claude-command
                   (= :powershell family) (str "& \"" claude-command "\"")
                   :else (str "\"" claude-command "\""))]
     (cond-> program
-      hub-config-file (str " --mcp-config " (quoted-path family hub-config-file)))))
+      ;; Older PowerShells drop double quotes on the way to a program.
+      prompt (str " " (quoted family (cond-> prompt (= :powershell family) (string/replace "\"" "'"))))
+      hub-config-file (str " --mcp-config " (quoted family hub-config-file)))))
 
 ;; Lines typed into a terminal
 

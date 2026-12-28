@@ -40,6 +40,9 @@
                  "query_wavelet_context returns the lines around one line, get_summary_at_scale samples a range "
                  "where page_details lists no definitions, as in prose, and get_cursor_context reads around the "
                  "person's caret. Paths may be relative to the workspace folder. "
+                 "When the person asks for a tour or a review, or a choice needs explaining, give them a tour: slides of code "
+                 "in CodeCloud on which they accept or reject changes and talk with you. tour_guide says how, and "
+                 "tour_changes makes one of what has changed since the last commit. "
                  "The cloud's tools count lines from 1, as editors do, and wavescope's count from 0.")])))
 
 (def path-arguments

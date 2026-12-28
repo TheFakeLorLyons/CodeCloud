@@ -317,13 +317,15 @@
   (js/JSON.stringify (clj->js data) nil 2))
 
 (defn claude-code-command!
-  "Writes the hub's file each time, since the token may have been replaced."
-  [{:keys [agents storage-directory log!]} shell-file]
+  "Writes the hub's file each time, since the token may have been replaced.
+  `prompt` is its first message, or nil."
+  [{:keys [agents storage-directory log!]} shell-file prompt]
   (let [{:keys [status hub token]} @agents
         command-with (fn [hub-config-file]
                        (launch/agent-command {:claude-command (settings/agents-claude-command)
                                               :shell-file shell-file
-                                              :hub-config-file hub-config-file}))]
+                                              :hub-config-file hub-config-file
+                                              :prompt prompt}))]
     (if (and (= :serving status) storage-directory)
       (let [hub-config-file (path/join storage-directory hub-config-name)]
         (-> (files/write-private-text hub-config-file (pretty-json (launch/hub-config server-name (hub/url hub) token)))
@@ -454,18 +456,18 @@
          (child-process/exec (string/join " " (map quoted-for-cmd (cons command arguments))) options finish)
          (child-process/execFile command (clj->js arguments) options finish))))))
 
-(defn- start-claude-code! []
-  (api/execute-command "codecloud.startClaudeCode"))
+(defn- start-claude-code! [prompt]
+  (api/execute-command "codecloud.startClaudeCode" prompt))
 
-(defn- offer-start! [text]
+(defn- offer-start! [prompt text]
   (let [start-label "Start Claude Code Here"]
     (task/then (prompts/info-message text start-label)
-               (fn [choice] (when (= start-label choice) (start-claude-code!))))))
+               (fn [choice] (when (= start-label choice) (start-claude-code! prompt))))))
 
 (defn- register-claude-code!
   "Replaces a stale registration. Offers the command to run by hand when
   Claude Code can't be run."
-  [{:keys [agents]}]
+  [{:keys [agents]} prompt]
   (let [{:keys [hub token]} @agents
         url (hub/url hub)
         folder (path/basename (or (first (folders/workspace-folder-paths)) ""))
@@ -500,16 +502,16 @@
                                       (task/then (fn [{:keys [exit] :as added}] (if (= 0 exit) :added added)))))))
              (task/then (fn [outcome]
                           (case outcome
-                            :registered (offer-start! (str "Claude Code already reaches CodeCloud's hub from " folder ". "
-                                                           "Claude Code started there connects as it starts."))
-                            :added (offer-start! (str "Claude Code reaches CodeCloud's hub from " folder " now. "
-                                                      "Claude Code started there connects as it starts."))
+                            :registered (offer-start! prompt (str "Claude Code already reaches CodeCloud's hub from " folder ". "
+                                                                  "Claude Code started there connects as it starts."))
+                            :added (offer-start! prompt (str "Claude Code reaches CodeCloud's hub from " folder " now. "
+                                                             "Claude Code started there connects as it starts."))
                             (failed! outcome))))))))
 
-(defn- act! [{:keys [channel] :as host} [action & details]]
+(defn- act! [{:keys [channel] :as host} prompt [action & details]]
   (case action
-    :register-claude-code (register-claude-code! host)
-    :start-claude-code (start-claude-code!)
+    :register-claude-code (register-claude-code! host prompt)
+    :start-claude-code (start-claude-code! prompt)
     :copy (let [[text what-was-copied] details]
             (copy! text what-was-copied))
     :vscode (prompts/info-message (if (api/mcp-servers-supported?)
@@ -524,10 +526,14 @@
     :enable (configuration/update-setting! "codecloud" "agents.enabled" true)
     nil))
 
-(defn connect-agent! [{:keys [agents] :as host}]
-  (let [current @agents]
-    (task/then (prompts/choose "Connect an agent to CodeCloud"
-                               (connect-placeholder current)
-                               (if (= :serving (:status current)) (serving-choices current) (stopped-choices current)))
-               (fn [choice]
-                 (when choice (act! host choice))))))
+(defn connect-agent!
+  "`prompt` is what Claude Code is asked first, when it is started from
+  here."
+  ([host] (connect-agent! host nil))
+  ([{:keys [agents] :as host} prompt]
+   (let [current @agents]
+     (task/then (prompts/choose "Connect an agent to CodeCloud"
+                                (connect-placeholder current)
+                                (if (= :serving (:status current)) (serving-choices current) (stopped-choices current)))
+                (fn [choice]
+                  (when choice (act! host prompt choice)))))))

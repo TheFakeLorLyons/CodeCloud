@@ -3,6 +3,7 @@
   (:require [codecloud.agents.presence :as agent-presence]
             [codecloud.counting :refer [ago]]
             [codecloud.presentation.color :as color]
+            [codecloud.presentation.panes :as panes]
             [codecloud.presentation.presence-state :as presence-state]
             [codecloud.render.dom :as dom]
             [codecloud.render.hud.dock :as dock]
@@ -11,7 +12,7 @@
 (defn- badge-color [hue theme-key]
   (color/oklch->hex (presence-state/agent-color hue theme-key)))
 
-(defn- initials-mark [{:keys [hue initials]} theme-key small?]
+(defn initials-mark [{:keys [hue initials]} theme-key small?]
   [:span.coworker-initials {:class (when small? "is-small")
                             :style {"--agent" (badge-color (or hue 220) theme-key)}
                             :aria-hidden "true"}
@@ -121,8 +122,8 @@
                                 :data-focus (str "reporting:" (name level))
                                 :on-click #(dispatch [:agents-reporting level])}
        label])]
-   [:p.coworkers-note (str (some (fn [[level _label description]] (when (= level current) description)) reporting-words)
-                           " Each report costs the agent tokens.")]])
+   [:p.pane-note (str (some (fn [[level _label description]] (when (= level current) description)) reporting-words)
+                      " Each report costs the agent tokens.")]])
 
 (defn- wavescope-section [dispatch bands]
   (let [every-band? (= :all bands)]
@@ -136,12 +137,12 @@
                                                                       (if (.. event -target -checked) :all :fine)]))}
                                        every-band? (assoc :checked true))]
       [:span.visibility-name "Add the medium and coarse bands"]]
-     [:p.coworkers-note (if every-band?
-                          (str "Reading around a line, agents get the exact lines nearest it, the signatures and sections "
-                               "further out, and the strongest peaks, which help them find their way in a large codebase.")
-                          (str "Reading around a line, agents get the exact lines nearest it alone, which costs them fewer "
-                               "tokens. The medium and coarse bands add the signatures and sections further out, which "
-                               "help in a large codebase."))]]))
+     [:p.pane-note (if every-band?
+                     (str "Reading around a line, agents get the exact lines nearest it, the signatures and sections "
+                          "further out, and the strongest peaks, which help them find their way in a large codebase.")
+                     (str "Reading around a line, agents get the exact lines nearest it alone, which costs them fewer "
+                          "tokens. The medium and coarse bands add the signatures and sections further out, which "
+                          "help in a large codebase."))]]))
 
 (defn- pane-content [dispatch {:keys [agents presence]} theme-key now]
   (let [{agent-list :agents :keys [pins]} presence
@@ -151,22 +152,19 @@
         recent (presence-state/activity presence most-activity)
         reporting (or (:reporting agents) :full)]
     (list
-     [:header.panel-header
-      [:h2 "Coworkers"]
-      (dock/minimize-button dispatch :coworkers)
-      [:button.icon-button {:type "button" :aria-label "Close" :on-click #(dispatch [:toggle-coworkers])} icons/close]]
+     (dock/pane-header dispatch :coworkers "Coworkers")
      (when (:serving? agents)
        [:p.coworkers-count (presence-state/connected-words presence)])
      (cond
        (not (:serving? agents))
-       [:p.coworkers-empty (if (:problem agents)
-                             (str "The agent hub did not start: " (:problem agents))
-                             "The agent hub is off, so no agent can connect.")]
+       [:p.pane-note (if (:problem agents)
+                       (str "The agent hub did not start: " (:problem agents))
+                       "The agent hub is off, so no agent can connect.")]
 
        (empty? listed)
        (let [awaiting? (some? (:awaiting presence))]
          (list
-          [:p.coworkers-empty "Once an agent connects, it shows here with how it stands, and its badge shows on the page it works on."]
+          [:p.pane-note "Once an agent connects, it shows here with how it stands, and its badge shows on the page it works on."]
           [:div.coworkers-starts
            [:button.action-button.coworkers-start {:type "button" :data-focus "start-claude" :on-click #(dispatch [:start-agent])}
             icons/repl "Start Claude Code here"]
@@ -189,31 +187,15 @@
         [:h3 "Lately"]
         [:ul.activity-list (map #(activity-row dispatch theme-key now %) recent)]])
      (when (seq agent-list)
-       [:p.coworkers-note "CodeCloud credits a change to the agent that last read the file, so a change's agent is a guess."])
+       [:p.pane-note "CodeCloud credits a change to the agent that last read the file, so a change's agent is a guess."])
      (reporting-section dispatch (or (:reporting agents) :full))
      (wavescope-section dispatch (or (:wavescope-bands agents) :fine))
      [:footer.coworkers-footer
       [:button.action-button {:type "button" :data-focus "connect" :on-click #(dispatch [:connect-agent])}
        icons/agents "Connect an agent"]])))
 
-(defn- focused-key [^js root]
-  (let [^js active (.-activeElement js/document)]
-    (when (and active (.contains root active))
-      (.getAttribute active "data-focus"))))
-
-(defn- build!
-  "Keeps the scroll and the focus."
-  [^js root dispatch state]
-  (let [;; The overlay takes its colors from the sky drawn now.
-        theme-key (if (= "day" (.getAttribute (.-documentElement js/document) "data-sky")) :day :night)
-        scroll (.-scrollTop root)
-        focus-key (focused-key root)]
-    (dom/replace-children! root (pane-content dispatch state theme-key (js/Date.now)))
-    (set! (.-scrollTop root) scroll)
-    (when focus-key
-      (some-> (some #(when (= focus-key (.getAttribute ^js % "data-focus")) %)
-                    (array-seq (.querySelectorAll root "[data-focus]")))
-              .focus))))
+(defn- build! [root dispatch state]
+  (dom/rebuild! root (pane-content dispatch state (dom/theme-key) (js/Date.now))))
 
 (def panel
   {:id :coworkers
@@ -223,15 +205,12 @@
                   ;; An agent counts as working for a minute, so the pane
                   ;; looks again every quarter of one.
                   refresh-milliseconds 15000]
-              (js/setInterval #(when (and (.contains (.-classList root) "is-open") (:state @shown))
+              (js/setInterval #(when (panes/open? (:state @shown) :coworkers)
                                  (build! root dispatch (:state @shown)))
                               refresh-milliseconds)
               {:root root :shown shown}))
    :update (fn [{:keys [^js root dispatch shown]} {:keys [agents presence] :as state}]
-             (let [open? (:pane-open? presence)
-                   theme-key (.getAttribute (.-documentElement js/document) "data-sky")]
-               (swap! shown assoc :state state)
-               (dom/toggle-class! root "is-open" open?)
-               (when open?
-                 (dom/on-change! shown :content [agents (dissoc presence :pane-open? :noticed-through) theme-key]
-                                 #(build! root dispatch state)))))})
+             (swap! shown assoc :state state)
+             (when (panes/open? state :coworkers)
+               (dom/on-change! shown :content [agents (dissoc presence :noticed-through) (dom/theme-key)]
+                               #(build! root dispatch state))))})

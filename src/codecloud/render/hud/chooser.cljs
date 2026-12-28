@@ -19,7 +19,7 @@
   (list
    [:header.chooser-header
     [:span.chooser-label label]
-    [:button.icon-button {:aria-label "Close" :on-click #(dispatch [:close-color-chooser])} icons/close]]
+    (icons/button "Close" icons/close #(dispatch [:close-color-chooser]))]
    [:div.chooser-swatches {:role "group" :aria-label (str "Colors for " label)}
     (for [colors palette/chooser-colors
           :let [[day-hex night-hex] (hexes colors)]]

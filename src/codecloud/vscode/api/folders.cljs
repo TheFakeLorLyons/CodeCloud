@@ -103,5 +103,25 @@
                            (array-seq found))]))))
         (array-seq (.getDiagnostics (.-languages api/vscode)))))
 
+(defn problem-list
+  "Of problems CodeCloud reports itself. Disposing of it takes them away."
+  []
+  (.createDiagnosticCollection (.-languages api/vscode) "codecloud"))
+
+(defn show-problems!
+  "`by-path` is {path [{:line :message :source}]}, each on a whole line,
+  counted from one, in place of those shown before."
+  [^js problems by-path]
+  (let [Diagnostic (.-Diagnostic api/vscode)
+        Range (.-Range api/vscode)
+        whole-line 1000]
+    (.clear problems)
+    (doseq [[file-path found] by-path]
+      (.set problems (api/file-uri file-path)
+            (into-array (for [{:keys [line message source]} found]
+                          (let [^js diagnostic (Diagnostic. (Range. (dec line) 0 (dec line) whole-line) message)]
+                            (set! (.-source diagnostic) source)
+                            diagnostic)))))))
+
 (defn on-diagnostics-change! [handler]
   (.onDidChangeDiagnostics (.-languages api/vscode) (fn [_event] (handler))))

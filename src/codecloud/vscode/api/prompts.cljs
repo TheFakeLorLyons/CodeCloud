@@ -37,22 +37,9 @@
                          #js {:placeHolder placeholder})
          (fn [^js chosen] (when chosen (:value (nth items (.-index chosen)))))))
 
-(defn choose
-  "`items` are {:label :description :detail :value} or {:separator label}.
-  Resolves to the chosen :value or nil."
-  [title placeholder items]
-  (let [separator-kind (.. api/vscode -QuickPickItemKind -Separator)]
-    (.then (.showQuickPick (.-window api/vscode)
-                           (clj->js (map-indexed (fn [index {:keys [separator label description detail]}]
-                                                   (if separator
-                                                     {:label separator :kind separator-kind}
-                                                     {:label label :description (or description "") :detail detail :index index}))
-                                                 items))
-                           #js {:title title :placeHolder placeholder :matchOnDescription true})
-           (fn [^js chosen] (when chosen (:value (nth items (.-index chosen))))))))
-
 (defn choose-from
-  "As `choose`, with items that arrive later."
+  "`items-task` gives {:label :description :detail :value} or
+  {:separator label}. Resolves to the chosen :value or nil."
   [title placeholder items-task]
   (let [separator-kind (.. api/vscode -QuickPickItemKind -Separator)
         arrived (atom [])]
@@ -65,8 +52,15 @@
                                                               {:label separator :kind separator-kind}
                                                               {:label label :description (or description "") :detail detail :index index}))
                                                           items))))
-                           #js {:title title :placeHolder placeholder :matchOnDescription true})
+                           ;; VS Code can give the focus back to the cloud
+                           ;; just after this opens, which would close it.
+                           #js {:title title :placeHolder placeholder :matchOnDescription true :ignoreFocusOut true})
            (fn [^js chosen] (when chosen (:value (nth @arrived (.-index chosen))))))))
+
+(defn choose
+  "As `choose-from`, with the items at hand."
+  [title placeholder items]
+  (choose-from title placeholder (js/Promise.resolve items)))
 
 (defn input-box
   "Resolves to the text or nil. `validate` says why a value can't be taken,

@@ -19,6 +19,59 @@
     (let [lines (string/split normalized-text #"\n" -1)]
       (if (= "" (peek lines)) (pop lines) lines))))
 
+(defn clipped
+  "With … in place of what is past the longest."
+  [text longest]
+  (if (> (count text) longest) (str (subs text 0 longest) "…") text))
+
+(defn indentation [line]
+  (count (re-find #"^[ \t]*" line)))
+
+(defn shared-indentation
+  "How far in all the lines begin, blank ones aside."
+  [lines]
+  (let [indentations (map indentation (remove string/blank? lines))]
+    (if (seq indentations) (reduce min indentations) 0)))
+
+(defn docstring-lines
+  "Without the indentation the lines after the first share, as they are
+  lined up under it."
+  [[first-line & more]]
+  (let [shared (shared-indentation more)]
+    (cons (or first-line "") (map #(subs % (min shared (count %))) more))))
+
+(defn words-and-marks
+  "The names, numbers, and single marks of a text, without its spaces."
+  [text]
+  (re-seq #"[^\s(){}\[\]\"',;:.=<>&]+|\S" text))
+
+;; Places in a text, counted from zero
+
+(defn offset-of [text [line column]]
+  (loop [lines-left line
+         line-start 0]
+    (if (zero? lines-left)
+      (+ line-start column)
+      (recur (dec lines-left) (inc (string/index-of text "\n" line-start))))))
+
+(defn position-at
+  "[line column] of an offset."
+  [text offset]
+  (loop [line 0
+         line-start 0]
+    (let [line-end (string/index-of text "\n" line-start)]
+      (if (and line-end (< line-end offset))
+        (recur (inc line) (inc line-end))
+        [line (- offset line-start)]))))
+
+(defn spliced
+  "`edits` are [start end replacement] in offsets. None overlap, and those
+  at one place go in as they are listed."
+  [text edits]
+  (reduce (fn [current [start end replacement]] (str (subs current 0 start) replacement (subs current end)))
+          text
+          (reverse (sort-by first edits))))
+
 (defn character-at
   "nil outside the text."
   [text index]
@@ -79,16 +132,17 @@
 (defn line-measures
   "{:line-count :longest-line :wrapped-lines}, in columns. :wrapped-lines
   maps one-based line numbers to their `wrapping`."
-  [lines]
-  (let [shown-lines (map #(expand-tabs % 0) lines)
-        wrapped (into {}
-                      (keep-indexed (fn [index shown]
-                                      (when-let [wrapped-line (wrapping shown wrap-width)]
-                                        [(inc index) wrapped-line])))
-                      shown-lines)]
-    (cond-> {:line-count (count lines)
-             :longest-line (reduce max 0 (map count shown-lines))}
-      (seq wrapped) (assoc :wrapped-lines wrapped))))
+  ([lines] (line-measures lines wrap-width))
+  ([lines width]
+   (let [shown-lines (map #(expand-tabs % 0) lines)
+         wrapped (into {}
+                       (keep-indexed (fn [index shown]
+                                       (when-let [wrapped-line (wrapping shown width)]
+                                         [(inc index) wrapped-line])))
+                       shown-lines)]
+     (cond-> {:line-count (count lines)
+              :longest-line (reduce max 0 (map count shown-lines))}
+       (seq wrapped) (assoc :wrapped-lines wrapped)))))
 
 (defn forward-slashes [path]
   (string/replace path "\\" "/"))
@@ -96,6 +150,11 @@
 (defn directory-of [path]
   (let [slash-index (string/last-index-of path "/")]
     (if (and slash-index (pos? slash-index)) (subs path 0 slash-index) "")))
+
+(defn inside?
+  "Whether the path is `directory` or in it, \"\" being the topmost."
+  [path directory]
+  (or (= "" directory) (= path directory) (string/starts-with? path (str directory "/"))))
 
 (defn file-name [path]
   (subs path (inc (or (string/last-index-of path "/") -1))))

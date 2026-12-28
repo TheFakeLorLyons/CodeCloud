@@ -323,6 +323,58 @@
     (testing "content for a window that is gone is let go"
       (is (= {} (:window-contents (after ui-state/initial-state [:host {:type :host/window :id "window-7" :version 1 :url "x"}])))))))
 
+(defn- with-models [state & models]
+  (ui-state/handle state [:host {:type :host/views :models models}]))
+
+(deftest models-come-and-go-with-the-cloud-file
+  (let [{listed :state effects :effects} (with-models ui-state/initial-state {:file "scene.py" :scale 20} {:file "boat.glb"})
+        ids (mapv :id (:windows listed))]
+    (is (= [[:model "scene.py"] [:model "boat.glb"]] (map (juxt :kind :source) (:windows listed))))
+    (is (= ids (map #(get-in % [1 :id]) (sent effects :view/window-open))))
+    (is (some #{[:frame-with-next-model]} effects))
+    (is (= 20 (get-in listed [:listed-models "scene.py" :scale])))
+    (testing "the same list again changes nothing"
+      (let [{again :state again-effects :effects} (with-models listed {:file "scene.py" :scale 20} {:file "boat.glb"})]
+        (is (= (:windows listed) (:windows again)))
+        (is (empty? again-effects))))
+    (testing "one taken off the list goes, and one the viewer opened stays"
+      (let [opened (after listed [:open-window {:kind :model :source "own.glb"}])
+            {fewer :state fewer-effects :effects} (with-models opened {:file "boat.glb"})]
+        (is (= ["boat.glb" "own.glb"] (map :source (:windows fewer))))
+        (is (= [(first ids)] (map #(get-in % [1 :id]) (sent fewer-effects :view/window-close))))))))
+
+(deftest another-program-builds-a-model-again
+  (let [run ["node" "build.mjs"]
+        listed (:state (with-models ui-state/initial-state {:file "scene.mjs"} {:file "boat.glb"}))
+        opened (fn [state & models] (map #(get-in % [1 :source]) (sent (:effects (apply with-models state models)) :view/window-open)))]
+    (is (= ["scene.mjs"] (opened listed {:file "scene.mjs" :run run} {:file "boat.glb"})))
+    (is (empty? (opened listed {:file "scene.mjs" :scale 5} {:file "boat.glb" :around? true})) "its size changes nothing of it")
+    (is (empty? (opened (after listed [:toggle-window-shown (:id (first (:windows listed)))])
+                        {:file "scene.mjs" :run run} {:file "boat.glb"}))
+        "nor does a hidden one build")))
+
+(deftest a-hidden-model-is-let-go
+  (let [listed (:state (with-models ui-state/initial-state {:file "scene.py"}))
+        model-id (:id (first (:windows listed)))
+        {hidden :state hide-effects :effects} (ui-state/handle listed [:toggle-window-shown model-id])
+        {show-effects :effects} (ui-state/handle hidden [:toggle-window-shown model-id])
+        remembered (get-in (last (sent hide-effects :view/save-preference)) [1 :value])]
+    (is (= [model-id] (map #(get-in % [1 :id]) (sent hide-effects :view/window-close))))
+    (is (= [model-id] (map #(get-in % [1 :id]) (sent show-effects :view/window-open))))
+    (testing "and stays hidden when the cloud opens again"
+      (let [{reopened :state reopen-effects :effects} (ui-state/handle ui-state/initial-state [:host {:type :host/init :windows remembered}])
+            {relisted :state relist-effects :effects} (with-models reopened {:file "scene.py"})]
+        (is (= [true] (map :hidden? (:windows relisted))))
+        (is (empty? (mapcat #(sent % :view/window-open) [reopen-effects relist-effects])))))))
+
+(deftest a-models-error-is-a-notice
+  (let [listed (:state (with-models ui-state/initial-state {:file "src/scene.py"}))
+        model-id (:id (first (:windows listed)))
+        failed (after listed [:host {:type :host/window :id model-id :version 1 :error "NameError (tower.py, line 7)"}])]
+    (is (= ["scene.py: NameError (tower.py, line 7)"] (:notices failed)))
+    (is (= ["scene.py: SyntaxError"] (:notices (after failed [:host {:type :host/window :id model-id :version 2 :error "SyntaxError"}]))))
+    (is (empty? (:notices (after failed [:host {:type :host/window :id model-id :version 2 :url "model.glb"}]))) "until the model is mended")))
+
 (deftest pinned-pages-read-as-one-column
   (let [files [{:path "src/app/long.clj" :line-count 300 :longest-line 60}]
         visual {:files files :geometry (page/geometry files 0.6)}

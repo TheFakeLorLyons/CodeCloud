@@ -92,7 +92,7 @@
                          [:h1.cloud-name "CodeCloud"]
                          [:p.snapshot-caption ""]
                          [:button.arrangement-caption {:title "Arrange the cloud (A)"
-                                                       :on-click #(dispatch [:toggle-arrange-panel])}]
+                                                       :on-click #(dispatch [:toggle-pane :arrange])}]
                          [:button.totals-toggle {:aria-expanded "false" :on-click #(dispatch [:toggle :totals-open?])}
                           icons/disclosure [:span "Totals"]]
                          [:div.totals ""]

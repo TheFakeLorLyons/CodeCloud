@@ -1,5 +1,5 @@
 (ns codecloud.vscode.session.editing-messages
-  "Edits from the cloud, formatting, new files, saving, and following
+  "Making the cloud's edits, formatting, new files, saving, and following
   documents edited elsewhere."
   (:require [clojure.string :as string]
             [codecloud.io.analyzer :as analyzer]
@@ -21,7 +21,7 @@
             [codecloud.vscode.session.snapshots :as snapshots]
             ["path" :as path]))
 
-(defn- document-message
+(defn document-message
   "Under a new epoch. The view's later edits build on this text."
   [{:keys [state]} path document]
   (let [epoch (get-in (swap! state update-in [:edits path] #(-> % (update :epoch (fnil inc 0)) (assoc :sent-at (js/Date.now))))
@@ -37,44 +37,62 @@
   (task/then (documents/open-document (path/join root-directory path))
              #(common/post! session (document-message session path %))))
 
-(defn- apply-edit!
-  "Drops an edit built on an older epoch. If the view seems never to have
-  taken the newer text, sends it again."
+(defn analyze-soon!
+  "Reads the code again twice as long after the last edit as the last
+  reading took, within bounds, so a large codebase's readings never crowd
+  the editor."
+  [{:keys [state] :as session}]
+  (let [shortest-settle 700
+        longest-settle 10000]
+    (common/debounce! session :analyze
+                      (min longest-settle (max shortest-settle (* 2 (:analysis-milliseconds @state 0))))
+                      #(snapshots/analyze! session))))
+
+(defn replace-ranges!
+  "`replacements` are [path document span text]. A task of whether all were
+  made, which are then the cloud's own edits and not followed."
+  [{:keys [state]} replacements]
+  (let [paths (distinct (map first replacements))
+        count-applying! (fn [change]
+                          (swap! state update :edits
+                                 (fn [entries] (reduce #(update-in %1 [%2 :applying] (fnil change 0)) entries paths))))]
+    (count-applying! inc)
+    (-> (documents/replace-ranges! (map rest replacements))
+        (task/recover (fn [_error] false))
+        (task/then (fn [applied?]
+                     (count-applying! dec)
+                     applied?)))))
+
+(defn edited-message
+  "That the view's `revision` is what the document holds."
+  [path revision document]
+  (protocol/message :host/edited {:path path
+                                  :revision revision
+                                  :content-key (files/content-key (documents/document-text document))
+                                  :dirty? (documents/document-dirty? document)}))
+
+(defn apply-edit!
+  "A task of whether it was made. Drops an edit built on an older epoch. If
+  the view seems never to have taken the newer text, sends it again."
   [{:keys [root-directory state] :as session} {edit-range :range :keys [path epoch revision text replaced]}]
   (if (not= epoch (get-in @state [:edits path :epoch] 0))
     (let [in-flight-milliseconds 2000
           sent-at (get-in @state [:edits path :sent-at])]
-      (if (and sent-at (< (- (js/Date.now) sent-at) in-flight-milliseconds))
-        (task/resolved nil)
-        (resend-document! session path)))
+      (task/then (task/resolved (when-not (and sent-at (< (- (js/Date.now) sent-at) in-flight-milliseconds))
+                                  (resend-document! session path)))
+                 (constantly false)))
     (task/then
      (documents/open-document (path/join root-directory path))
      (fn [document]
-       (if (not= replaced (source/normalize-text (documents/text-in-range document edit-range)))
-         (common/post! session (document-message session path document))
-         (let [;; The cloud reads the code again after twice as long as the
-               ;; last reading took, within these bounds, so a large
-               ;; codebase's readings never crowd the editor.
-               shortest-settle 700
-               longest-settle 10000
-               edit-settle-milliseconds (min longest-settle (max shortest-settle (* 2 (:analysis-milliseconds @state 0))))]
-           (swap! state update-in [:edits path :applying] (fnil inc 0))
-           (-> (documents/replace-range! document edit-range (cond-> text
-                                                          (documents/crlf-document? document) (string/replace "\n" "\r\n")))
-               (task/recover (fn [_error] false))
-               (task/then (fn [applied?]
-                            (swap! state update-in [:edits path :applying] dec)
-                            (if applied?
-                              (do (common/post! session (protocol/message :host/edited
-                                                                   {:path path
-                                                                    :revision revision
-                                                                    :content-key (files/content-key (documents/document-text document))
-                                                                    :dirty? (documents/document-dirty? document)}))
-                                  (common/debounce! session :analyze edit-settle-milliseconds #(snapshots/analyze! session)))
-                              (common/post! session (document-message session path document))))))))))))
-
-(defmethod common/handle-message :view/edit [session message]
-  (common/in-turn! session #(apply-edit! session message)))
+       (task/then (task/resolved (when (= replaced (source/normalize-text (documents/text-in-range document edit-range)))
+                                   (replace-ranges! session [[path document edit-range text]])))
+                  (fn [applied?]
+                    (common/post! session (if applied?
+                                            (edited-message path revision document)
+                                            (document-message session path document)))
+                    (when applied?
+                      (analyze-soon! session))
+                    (boolean applied?)))))))
 
 (defn- clojure-formatter?
   "Calva's follows the project's cljfmt settings."
@@ -143,16 +161,19 @@
                                         (editors/show-text-document! absolute (inc line) (inc column) (panels/panel-view-column panel)))))))))
         (task/recover (fn [error] (common/post-notice! session (str "CodeCloud could not make the file: " (task/error-text error))))))))
 
-(defmethod common/handle-message :view/save [{:keys [root-directory] :as session} {:keys [path]}]
-  (common/in-turn! session
-                   (fn []
-                     (-> (documents/open-document (path/join root-directory path))
-                         (task/then documents/save-document!)
-                         (task/then (fn [saved?]
-                                      (when-not saved?
-                                        (common/post-notice! session (str "VS Code did not save " path ". When the file changed on disk "
-                                                                          "meanwhile, VS Code's notice offers to compare the two or overwrite it.")))))
-                         (task/recover (fn [error] (common/post-notice! session (str "Saving " path " failed: " (task/error-text error)))))))))
+(defn save-file!
+  "Returns a task. Says so when VS Code did not save."
+  [{:keys [root-directory] :as session} path]
+  (-> (documents/open-document (path/join root-directory path))
+      (task/then documents/save-document!)
+      (task/then (fn [saved?]
+                   (when-not saved?
+                     (common/post-notice! session (str "VS Code did not save " path ". When the file changed on disk "
+                                                       "meanwhile, VS Code's notice offers to compare the two or overwrite it.")))))
+      (task/recover (fn [error] (common/post-notice! session (str "Saving " path " failed: " (task/error-text error)))))))
+
+(defmethod common/handle-message :view/save [session {:keys [path]}]
+  (common/in-turn! session #(save-file! session path)))
 
 (defn applying-edit? [{:keys [root-directory state]} file-path]
   (pos? (get-in @state [:edits (files/relative-path root-directory file-path) :applying] 0)))

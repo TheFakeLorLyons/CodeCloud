@@ -48,9 +48,8 @@
       (step))))
 
 (defn stream-reply!
-  "`on-progress` takes the reply so far. A server that doesn't stream is
-  read whole."
-  [{:keys [kind]} request signal on-progress]
+  "Resolves to the whole reply. A server that doesn't stream is read whole."
+  [{:keys [kind]} request signal]
   (task/then (fetch! request signal)
              (fn [^js response]
                (if-not (re-find #"event-stream" (or (.get (.-headers response) "content-type") ""))
@@ -65,9 +64,7 @@
                                                       :when (not= "[DONE]" data)
                                                       :let [parsed (parsed-json data)]
                                                       :when (map? parsed)]
-                                                (swap! state update :reply fold parsed))
-                                              (when (seq events)
-                                                (on-progress (:reply @state))))))
+                                                (swap! state update :reply fold parsed)))))
                               (fn [_] (providers/completed (:reply @state)))))))))
 
 (defn- with-input [{:keys [input input-json] :as call}]
@@ -83,29 +80,24 @@
 (defn answer!
   "Until the model answers without a tool call, the person stops it, or
   most-rounds pass."
-  [{:keys [conversation on-change ask! run-tool! titles stopped?]}]
+  [{:keys [conversation on-change ask! run-tool! stopped?]}]
   (let [revise! (fn [change & arguments]
-                  (on-change (apply swap! conversation change arguments)))
-        begin! (fn [begin & arguments]
-                 (let [[revised id] (apply begin @conversation arguments)]
-                   (reset! conversation revised)
-                   (on-change revised)
-                   id))]
-    (letfn [(run-calls! [calls]
+                  (on-change (apply swap! conversation change arguments)))]
+    (letfn [(run-call! [{:keys [id input] tool-name :name}]
+              (task/then (if (stopped?)
+                           (task/resolved {:text "The person stopped the question before this ran." :error? true})
+                           (-> (run-tool! tool-name input)
+                               (task/then (fn [result] {:text (result-text result) :error? (true? (get result "isError"))}))
+                               (task/recover (fn [error] {:text (str "The tool failed: " (task/error-text error)) :error? true}))))
+                         (fn [outcome]
+                           (-> outcome
+                               (update :text conversation/clipped-result)
+                               (assoc :id id :name tool-name)))))
+            (run-calls! [calls]
               (task/then
-               (reduce (fn [so-far {:keys [id input] tool-name :name :as call}]
-                         (task/then so-far
-                                    (fn [results]
-                                      (if (stopped?)
-                                        (conj results {:id id :name tool-name :text "The person stopped the question before this ran." :error? true})
-                                        (let [entry-id (begin! conversation/tool-begun call (get titles tool-name))]
-                                          (-> (run-tool! tool-name input)
-                                              (task/then (fn [result] {:text (result-text result) :error? (true? (get result "isError"))}))
-                                              (task/recover (fn [^js error] {:text (str "The tool failed: " (.-message error)) :error? true}))
-                                              (task/then (fn [{:keys [text error?] :as outcome}]
-                                                           (revise! conversation/tool-ended entry-id outcome)
-                                                           (conj results {:id id :name tool-name :text (conversation/clipped-result text)
-                                                                          :error? error?})))))))))
+               ;; One after another.
+               (reduce (fn [so-far call]
+                         (task/then so-far (fn [results] (task/then (run-call! call) #(conj results %)))))
                        (task/resolved [])
                        calls)
                (fn [results] (revise! conversation/tools-answered results))))
@@ -113,25 +105,19 @@
               (cond
                 (stopped?) (revise! conversation/noted "Stopped.")
                 (> round conversation/most-rounds)
-                (revise! conversation/noted (str "The assistant stopped after " conversation/most-rounds
+                (revise! conversation/noted (str "It stopped after " conversation/most-rounds
                                                  " rounds of tools. Ask again to let it go on."))
                 :else
-                (let [entry-id (begin! conversation/reply-begun)
-                      streamed (atom "")]
-                  (-> (ask! (:turns @conversation)
-                            (fn [reply]
-                              (reset! streamed (:text reply))
-                              (revise! conversation/reply-streamed entry-id (:text reply))))
-                      (task/then (fn [reply]
-                                   (let [calls (mapv with-input (:tool-calls reply))]
-                                     (revise! conversation/replied entry-id (assoc reply :tool-calls calls))
-                                     (cond
-                                       (:error reply) (revise! conversation/noted (:error reply))
-                                       (empty? calls) nil
-                                       :else (task/then (run-calls! calls) (fn [_] (round! (inc round))))))))
-                      (task/recover (fn [^js error]
-                                      (revise! conversation/replied entry-id {:text @streamed :tool-calls []})
-                                      (revise! conversation/noted (if (or (stopped?) (= "AbortError" (.-name error)))
-                                                                    "Stopped."
-                                                                    (.-message error)))))))))]
+                (-> (ask! (:turns @conversation))
+                    (task/then (fn [reply]
+                                 (let [calls (mapv with-input (:tool-calls reply))]
+                                   (revise! conversation/replied (assoc reply :tool-calls calls))
+                                   (cond
+                                     (:error reply) (revise! conversation/noted (:error reply))
+                                     (empty? calls) nil
+                                     :else (task/then (run-calls! calls) (fn [_] (round! (inc round))))))))
+                    (task/recover (fn [^js error]
+                                    (revise! conversation/noted (if (or (stopped?) (= "AbortError" (.-name error)))
+                                                                  "Stopped."
+                                                                  (.-message error))))))))]
       (round! 1))))

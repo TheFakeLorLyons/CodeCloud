@@ -1,6 +1,7 @@
 (ns codecloud.vscode.api.documents
   "Text documents and notebooks, and their events."
-  (:require [codecloud.vscode.api :as api]
+  (:require [clojure.string :as string]
+            [codecloud.vscode.api :as api]
             [codecloud.vscode.api.theme :as theme]))
 
 (defn open-document [file-path]
@@ -27,12 +28,16 @@
   [^js document span]
   (.getText document (zero-based-range span)))
 
-(defn replace-range!
-  "Leaves the document unsaved. Resolves to true once applied."
-  [^js document span text]
+(defn replace-ranges!
+  "`replacements` are [document span text], the text's lines ending in \\n.
+  All are made or none. Leaves the documents unsaved. Resolves to true once
+  applied."
+  [replacements]
   (let [WorkspaceEdit (.-WorkspaceEdit api/vscode)
         ^js edit (WorkspaceEdit.)]
-    (.replace edit (.-uri document) (zero-based-range span) text)
+    (doseq [[^js document span text] replacements]
+      (.replace edit (.-uri document) (zero-based-range span)
+                (cond-> text (crlf-document? document) (string/replace "\n" "\r\n"))))
     (.applyEdit (.-workspace api/vscode) edit)))
 
 (defn save-document! [^js document]

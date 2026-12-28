@@ -1,6 +1,8 @@
 (ns codecloud.render.results
   "Results of evaluations, as tags after the last line of each form."
   (:require [clojure.string :as string]
+            [codecloud.model.source :as source]
+            [codecloud.presentation.file-texts :as file-texts]
             [codecloud.render.dom :as dom]
             [codecloud.render.editing-view :as editing-view]
             [codecloud.render.pages :as pages]))
@@ -17,7 +19,7 @@
   [{:keys [status text loading?]}]
   (let [longest-shown 80
         [first-line & more] (string/split-lines (or text ""))
-        shown (if (> (count first-line) longest-shown) (str (subs first-line 0 longest-shown) "…") first-line)]
+        shown (source/clipped first-line longest-shown)]
     (case status
       :pending "…"
       :value (if loading? "Loaded" (str "=> " shown (when more " …")))
@@ -32,11 +34,11 @@
 
 (defn update-tags!
   "Only on readable code in the working tree."
-  [layer page-layer {:keys [inline-results snapshot]}]
-  (let [placed (when (= :working-tree (:id snapshot))
-                 (for [{:keys [namespace-id path line column] :as result} (vals inline-results)
-                       :let [page-object (pages/page-of page-layer namespace-id)]
-                       :when (and page-object (readable? page-object))
+  [layer page-layer {:keys [inline-results] :as state}]
+  (let [placed (when (and (seq inline-results) (= :working-tree (:id (file-texts/text-snapshot state))))
+                 (for [{:keys [path line column] :as result} (vals inline-results)
+                       page-object (pages/pages-with page-layer path)
+                       :when (readable? page-object)
                        :let [point (editing-view/line-screen-point page-object path line column)]
                        :when (and point (not (pages/hidden-at? page-object point)))]
                    [result point page-object]))

@@ -63,9 +63,12 @@
           _ (.type (keyboard page) comment-text #js {:delay 5})
           typed (line-becomes! page 4 #(> (count %) wrapped-column))
           line-start (point-at 2)
-          wrapped (wait/until #(p/let [found (point-at wrapped-column)]
-                                 (when (and found (> (second found) (+ (second line-start) 2))) found))
-                              5000)
+          ;; The page glides to its place as it grows.
+          wrapped (wait/until #(p/let [found (point-at wrapped-column)
+                                       _ (harness/drawn! page)
+                                       later (point-at wrapped-column)]
+                                 (when (and found (= found later) (> (second found) (+ (second line-start) 2))) found))
+                              10000)
           _ (when wrapped (.click (.-mouse page) (first wrapped) (second wrapped)))
           caret (harness/state-at page [:buffers harvest-path :caret])
           restored (undone! page)

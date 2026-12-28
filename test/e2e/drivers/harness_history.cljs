@@ -21,16 +21,13 @@
   (p/do (harness/dispatch! page [:select-snapshot :working-tree])
         (shown! page :working-tree)))
 
-(defn- press! [page key-name]
-  (.press (.-keyboard page) key-name))
-
 (defn- stepping [page shas]
-  (p/let [_ (press! page "ArrowLeft")
+  (p/let [_ (dom/press! page "ArrowLeft")
           stepped (shown! page (first shas))
           caption (wait/until #(p/let [text (dom/text page ".snapshot-caption")]
                                  (when (and text (not (string/includes? text "Working tree"))) text))
                               5000)
-          _ (press! page "ArrowRight")
+          _ (dom/press! page "ArrowRight")
           back (shown! page :working-tree)]
     (check! "the bundle's commits reach the timeline" (= 7 (count shas)) (count shas))
     (check! "a step back shows the commit before the working tree" (= (first shas) stepped) stepped)
@@ -48,17 +45,17 @@
     (check! "a click beside a tick shows its commit" (= (last shas) nearest) nearest)))
 
 (defn- keys-after-a-checkbox [page shas]
-  (p/let [_ (press! page "a")
-          _ (harness/state-becomes! page [:arrange-open?] true?)
+  (p/let [_ (dom/press! page "a")
+          _ (harness/state-becomes! page [:open-panes :arrange] some?)
           _ (dom/click! page ".hud-arrange input[type=checkbox]")
-          _ (press! page "ArrowLeft")
+          _ (dom/press! page "ArrowLeft")
           stepped (shown! page (first shas))
           _ (dom/click! page ".hud-arrange input[type=checkbox]")
-          _ (press! page "a")
-          closed (harness/state-becomes! page [:arrange-open?] false?)
+          _ (dom/press! page "a")
+          closed (harness/state-becomes! page [:open-panes :arrange] nil?)
           _ (now! page)]
     (check! "the arrows step through history while a checkbox has the focus" (= (first shas) stepped) stepped)
-    (check! "and letters reach the cloud" (false? closed) closed)))
+    (check! "and letters reach the cloud" (nil? closed) closed)))
 
 (defn- playback [page shas]
   (p/let [_ (dom/click! page ".play-button")
@@ -110,7 +107,7 @@
           now (shown! page :working-tree)
           _ (harness/still! page)
           util (harness/screen-of page "orchard.util")
-          _ (press! page "Alt+ArrowLeft")
+          _ (dom/press! page "Alt+ArrowLeft")
           then (shown! page sha)
           _ (harness/still! page)
           harvest (harness/screen-of page changed-page)]
@@ -144,10 +141,10 @@
           narrow? #(p/let [found (aspect page)] (< found (* 1.5 alone)))
           _ (press-toggle! page)
           paired (wait/until wide? 5000)
-          _ (press! page "ArrowRight")
+          _ (dom/press! page "ArrowRight")
           _ (shown! page (first shas))
           same (wait/until narrow? 5000)
-          _ (press! page "ArrowLeft")
+          _ (dom/press! page "ArrowLeft")
           _ (shown! page (second shas))
           differing (wait/until wide? 5000)
           _ (harness/dispatch! page [:pin {:kind :page :id changed-page}])

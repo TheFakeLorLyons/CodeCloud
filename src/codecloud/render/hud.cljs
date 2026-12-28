@@ -3,9 +3,10 @@
   function and returns {:root element} with whatever :update needs next to
   it. :update also gets :dispatch and :shown, an atom of what it last drew."
   (:require [codecloud.presentation.palette :as palette]
+            [codecloud.presentation.tour-state :as tour-state]
             [codecloud.render.dom :as dom]
             [codecloud.render.hud.arrange :as arrange]
-            [codecloud.render.hud.assistant-view :as assistant-view]
+            [codecloud.render.hud.board-view :as board-view]
             [codecloud.render.hud.chooser :as chooser]
             [codecloud.render.hud.coworkers :as coworkers]
             [codecloud.render.hud.dock :as dock]
@@ -22,14 +23,16 @@
             [codecloud.render.hud.timeline :as timeline]
             [codecloud.render.hud.title :as title]
             [codecloud.render.hud.toolbar :as toolbar]
+            [codecloud.render.hud.tours :as tours]
             [codecloud.render.hud.views :as views]))
 
 (def panel-definitions
   "In drawing order."
   [title/panel toolbar/panel find-bar/panel search/panel
    messages/status-panel messages/notices-panel messages/empty-panel
-   legend/panel views/panel arrange/panel coworkers/panel assistant-view/panel inspector/panel
+   legend/panel views/panel arrange/panel tours/panel coworkers/panel inspector/panel
    timeline/panel
+   board-view/panel
    repl-view/panel menu/panel chooser/panel
    preview/panel hover/panel pointer/tooltip-panel pointer/dive-panel])
 
@@ -92,6 +95,8 @@
 (defn update-hud! [{:keys [^js root panels dock]} state]
   (dom/toggle-class! root "is-auto-hiding" (:auto-hide-bars? state))
   (dom/toggle-class! root "is-flipped" (:ui-flipped? state))
+  (dom/toggle-class! root "is-touring" (tour-state/touring? state))
+  (dom/toggle-class! root "shows-shell" (get-in state [:tour :shell?]))
   (doseq [[_id {update-panel! :update :as instance}] panels]
     (update-panel! instance state))
   (dock/update-dock! dock state))
@@ -112,13 +117,18 @@
   [{:keys [panels]} target]
   (find-bar/focus! (:find panels) target))
 
+(defn begin-wish!
+  "Fills in what to ask for in the Tours pane."
+  [{:keys [panels]} wish]
+  (tours/begin-wish! (:tours panels) wish))
+
 (defn apply-theme! [{:keys [^js root]} theme-name]
   (let [^js document-element (.-documentElement js/document)
         properties [["--ink" :ink] ["--ink-soft" :ink-soft] ["--cycle" :cycle] ["--cycle-warning" :cycle-warning]
                     ["--parse-error" :parse-error] ["--panel" :panel] ["--panel-edge" :panel-edge]
                     ["--accent" :accent] ["--edge" :edge-strong] ["--problem-error" :problem-error]
                     ["--problem-warning" :problem-warning] ["--problem-information" :problem-information]
-                    ["--inspect-gold" :inspect-gold] ["--inspect-glow" :inspect-glow]]]
+                    ["--board" :board] ["--inspect-gold" :inspect-gold] ["--inspect-glow" :inspect-glow]]]
     (.setAttribute document-element "data-sky" (name theme-name))
     (doseq [[property color-key] properties]
       (.setProperty (.-style document-element) property (palette/hex-of theme-name color-key)))

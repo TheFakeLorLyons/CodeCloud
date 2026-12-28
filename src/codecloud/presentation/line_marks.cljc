@@ -5,12 +5,14 @@
             [codecloud.model.source :as source]))
 
 (def kinds
-  "Drawing numbers them from one. The last two are for a page side by side:
-  a row without a line beside one that has, and any other row of old code."
-  [:added :changed :removed :missing :committed])
+  "Drawing numbers them from one. :missing and :committed are for a page
+  side by side: a row without a line beside one that has, and any other row
+  of old code. :lit is for what a tour points at."
+  [:added :changed :removed :missing :committed :lit])
 
 (def color-keys
-  {:added :line-added :changed :line-changed :removed :line-removed :missing :line-missing :committed :line-committed})
+  {:added :line-added :changed :line-changed :removed :line-removed :missing :line-missing :committed :line-committed
+   :lit :line-lit})
 
 (def strengths
   "Pale colors need more cover on a light page."
@@ -67,20 +69,25 @@
 
 (defn rows
   "[{:side :index :number}] with `mark-keys`. `view` is :current,
-  :committed, or :committed-and-new."
+  :committed, or both: :committed-and-new with the committed file's numbers
+  and a plus on the new lines, or :new-and-committed with the new file's
+  and a minus on the old lines."
   [old-lines new-lines view]
   (let [steps (line-changes/line-diff old-lines new-lines)
-        [old-row new-row] (row-functions old-lines new-lines)]
+        [old-row new-row] (row-functions old-lines new-lines)
+        both (fn [numbered-row old-mark new-mark]
+               (let [marked (fn [mark rows] (map #(cond-> % mark (assoc :number nil :mark mark)) rows))]
+                 (mapcat (fn [stretch]
+                           (if (= :same (:kind (first stretch)))
+                             (map numbered-row stretch)
+                             (concat (marked old-mark (keep old-row stretch)) (marked new-mark (keep new-row stretch)))))
+                         (stretches steps))))]
     (with-gaps
       (case view
         :current (map #(or (new-row %) {:gap :removed}) steps)
         :committed (map #(or (old-row %) {:gap :added}) steps)
-        ;; Numbers are the committed file's. A new line shows a plus.
-        :committed-and-new (mapcat (fn [stretch]
-                                     (concat (keep old-row stretch)
-                                             (when-not (= :same (:kind (first stretch)))
-                                               (map #(assoc % :number nil :mark "+") (keep new-row stretch)))))
-                                   (stretches steps))))))
+        :committed-and-new (both old-row nil "+")
+        :new-and-committed (both new-row "−" nil)))))
 
 (def missing-row {:change :missing})
 

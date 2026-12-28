@@ -30,6 +30,14 @@
   (testing "tagged literals in deps.edn do not break reading"
     (is (= {} (:config (config/deps-edn-config "{:aliases {:x {:jvm-opts #env FOO}}}"))))))
 
+(deftest the-templates-examples-work-once-their-semicolons-are-gone
+  (let [uncommented (string/replace config/cloud-file-template #"(?m)^ ;; (:models|:commands|   )" " $1")
+        {:keys [problems] {:keys [models commands]} :config} (config/cloud-file-config uncommented)]
+    (is (= [] problems))
+    (is (= [{:file "scene.py"}] models))
+    (is (= [{:title "Serve this folder" :shell "python3 -m http.server 8000 --bind 127.0.0.1" :window "8000"}] commands)))
+  (is (= {} (select-keys (:config (config/cloud-file-config config/cloud-file-template)) [:models :commands]))))
+
 (deftest combines-with-precedence
   (let [combined (config/combine {:ignore ["a/"] :weights {:lines 2.0} :extensions ["clj"]}
                                  {:ignore ["b/" "a/"] :weights {:functions 0.5} :extensions ["cljs"]})]
@@ -80,6 +88,37 @@
     (is (= {:lines 40 :state 4}
            (:complection (config/combine {:complection {:lines 30 :state 4}}
                                          {:complection {:lines 40}}))))))
+
+(deftest validates-models
+  (let [{:keys [config problems]} (config/validate {:models ["scene.py"
+                                                             {:file "./made/hills.glb" :scale 20 :around? true}
+                                                             {:file "scene.mjs" :run ["node" "tools/build.mjs"]}
+                                                             {:file "a.glb" :scale 0} {:scale 3} {:file "b.mjs" :run "node build.mjs"} 7]})]
+    (is (= [{:file "scene.py"}
+            {:file "made/hills.glb" :scale 20 :around? true}
+            {:file "scene.mjs" :run ["node" "tools/build.mjs"]}]
+           (:models config)))
+    (is (= 4 (count problems)) "each entry that isn't valid is named"))
+  (is (seq (:problems (config/validate {:models "scene.py"})))))
+
+(deftest a-command-has-a-title-and-something-to-run
+  (is (= {:title "Clay: show this file" :command "calva.runCustomREPLCommand" :args {:snippet "(make! \"$file\")"} :window "1971"}
+         (config/command-entry {:title " Clay: show this file " :command "calva.runCustomREPLCommand"
+                                :args {:snippet "(make! \"$file\")"} :window 1971})))
+  (is (= {:title "Notebook server" :shell "jupyter lab --port 8888" :window "8888/lab"}
+         (config/command-entry {:title "Notebook server" :shell "jupyter lab --port 8888" :window "8888/lab"})))
+  (is (= {:title "Both" :command "calva.loadFile"}
+         (config/command-entry {:title "Both" :command "calva.loadFile" :shell "ls"}))
+      "a command wins over a command line")
+  (is (nil? (config/command-entry {:title "Nothing to run"})))
+  (is (nil? (config/command-entry {:title " " :command "calva.loadFile"})) "a command needs a title")
+  (is (nil? (config/command-entry "calva.loadFile")))
+  (testing "a cloud file lists them, and hears of one that would not run"
+    (let [{:keys [config problems]} (config/validate {:commands [{:title "Run the tests" :shell "npm test"} {:title "Nothing to run"}]})]
+      (is (= [{:title "Run the tests" :shell "npm test"}] (:commands config)))
+      (is (= 1 (count problems)))
+      (is (string/includes? (first problems) "Nothing to run")))
+    (is (seq (:problems (config/validate {:commands {:title "Run the tests"}}))))))
 
 (deftest validates-color-layers
   (let [{validated :config problems :problems}

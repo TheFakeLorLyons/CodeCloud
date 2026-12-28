@@ -15,7 +15,8 @@
        "<meta charset=\"UTF-8\">\n"
        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
        "img-src " csp-source " data: blob: https:; style-src " csp-source " 'unsafe-inline'; font-src " csp-source "; "
-       "connect-src " csp-source "; worker-src blob:; frame-src http: https:; "
+       ;; A model's pictures and its data inside a .gltf are read as these.
+       "connect-src " csp-source " blob: data:; worker-src blob:; frame-src http: https:; "
        "script-src 'nonce-" nonce "' 'strict-dynamic';\">\n"
        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n"
        "<link rel=\"stylesheet\" href=\"" terminal-style-uri "\">\n"
@@ -29,7 +30,7 @@
        "</html>\n"))
 
 (defn prepare!
-  "The page may load files from `content-paths`, for its windows."
+  "The page may load files from `content-paths`, for its windows and models."
   [panel extension-uri content-paths]
   (let [dist (api/child-uri extension-uri "dist")
         media (api/child-uri extension-uri "media")]

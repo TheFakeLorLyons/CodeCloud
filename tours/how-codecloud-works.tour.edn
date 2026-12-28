@@ -1,0 +1,96 @@
+{:title "How CodeCloud works"
+ :cards
+ [{:title "From your files to the sky"
+   :say   "This tour follows a file from your disk to a page in the cloud, then an edit on that page back to the
+           disk.
+
+           Each slide has code on the left and a card on the right:
+
+           - **Right** and **Left** go from slide to slide, and **Home** goes back to them all.
+           - **Up** and **Down** go to another tour.
+           - Drag the bar between code and card to give either one more room.
+           - **Esc** leaves the tour, and the cloud is as you left it.
+
+           Lines with a tint are the ones the card is about. A row with ⋯ stands for lines left out."}
+
+  {:title "A language is one map"
+   :code  [{:file  "src/codecloud/languages/r/look.cljc"
+            :show  [r-word-kind look]
+            :light [":extensions #{\"r\"}" ":analyzed? true"]}
+           {:file  "src/codecloud/languages/catalog.cljc"
+            :show  [["(mapv with-defaults" "javascript/look"] ["r/look" "julia/look]))"]]
+            :light [["r/look" "r/look"]]}]
+   :say   "How R looks is a map in R's own folder: its extensions, how a comment starts, what its words mean.
+
+           The catalog lists each language's map once. That one line is how CodeCloud knows `.R` files, and
+           how to color them.
+
+           `:analyzed? true` says there is an adapter too, which reads imports and definitions. Languages
+           without one still get pages and colors, but no lines between them."}
+
+  {:title "Only what changed is sent"
+   :code  [{:file  "src/codecloud/model/snapshot_difference.cljc"
+            :show  [difference patched]
+            :light ["(when (not= earlier page)"]}
+           {:file  "src/codecloud/vscode/session/snapshots.cljs"
+            :show  [post-snapshot!]
+            :light [":host/snapshot-patch"]}]
+   :say   "VS Code and the cloud are two programs that send each other messages. A **snapshot** holds every page,
+           so in a large project it is large.
+
+           Both sides remember the last snapshot that passed between them. After a save, only the pages that
+           differ are sent, and the cloud patches its own copy."}
+
+  {:title "Pages find their own places"
+   :code  [{:file  "src/codecloud/presentation/layout.cljc"
+            :show  [["reach (+ (aget radii first-index)" "push-z (* push delta-z)]"]
+                    ["rest-length (+ link-rest-gap" "(add-force! forces target"]
+                    apply-gravity!]
+            :light ["(* repulsion reach reach)" "(* link-strength" "(* (- gravity) (aget positions offset))"]}]
+   :say   "Nobody has to place the pages. A small simulation does it:
+
+           1. Every page pushes the others away, less so within its folder.
+           2. An import pulls its two pages together.
+           3. A little gravity keeps the cloud in one piece.
+
+           Each has its line lit on the left, in that order.
+
+           It starts from numbers made out of the pages' names, so the same code always settles into the same
+           cloud."}
+
+  {:title "A cloud at rest draws less often"
+   :code  [{:file  "src/codecloud/render/app.cljs"
+            :show  [moving? resting? ["resting-wait (cond" "(max environment-wait resting-wait))))"]]
+            :light ["costly-milliseconds 6]" "drawing-share 0.2"]}]
+   :say   "Before each frame, CodeCloud asks whether anything will look different.
+
+           If nothing moves and frames take more than 6 milliseconds, it draws only as often as takes about a
+           fifth of the time. Your computer has the rest.
+
+           A slide like this one hides the cloud, so at rest it is drawn four times a second."}
+
+  {:title "An edit never lands on newer text"
+   :code  [{:file  "src/codecloud/vscode/session/editing_messages.cljs"
+            :show  [document-message
+                    ["(defn apply-edit!" "(if (not= epoch"]
+                    ["(when (= replaced" "(document-message session path document"]]
+            :light ["(when (= replaced"]}
+           {:file "src/codecloud/vscode/api/documents.cljs" :show [replace-ranges!]}]
+   :say   "When you type on a page, the cloud sends the new text along with the text it **replaces**.
+
+           If the file holds something else by then, say because an agent wrote to it, the edit is dropped and
+           the page gets the newer text instead.
+
+           An edit that fits goes through VS Code, so Ctrl+Z works there too."}
+
+  {:title "The slide you are looking at"
+   :code  [{:file  "src/codecloud/model/excerpt.cljc"
+            :show  [spans-of joined]
+            :light ["(symbol? part)" "(string? part)"]}
+           {:file  "tours/how-codecloud-works.tour.edn"
+            :show  [["{:title \"The slide you are looking at\"" ":say   \"Slides"]]}]
+   :say   "Slides name their code by definition, by words, or by line numbers. Names and words still find their
+           place after the code around them has moved.
+
+           This tour is a file as well, `tours/how-codecloud-works.tour.edn`. Change it and save, and the
+           board changes with it. Any agent that can write a file can write a tour."}]}

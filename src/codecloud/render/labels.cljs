@@ -37,10 +37,10 @@
   "Labels already shown get a head start, against flicker."
   [candidates shown]
   (let [keep-bonus 1.6
-        weighed (into-array (map (fn [{{label-key :key} :label :keys [priority] :as candidate}]
-                                   #js {:candidate candidate
-                                        :weight (* priority (if (contains? shown label-key) keep-bonus 1))})
-                                 candidates))]
+        weighed #js []]
+    (doseq [{{label-key :key} :label :keys [priority] :as candidate} candidates]
+      (.push weighed #js {:candidate candidate
+                          :weight (* priority (if (contains? shown label-key) keep-bonus 1))}))
     (.sort weighed (fn [^js first-label ^js second-label] (- (.-weight second-label) (.-weight first-label))))
     weighed))
 

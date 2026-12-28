@@ -1,7 +1,8 @@
 (ns codecloud.languages.page-docs
   "What a file says it is for, from the docstring or comment it opens with.
   Leaves out licenses, tool settings, and rules of dashes."
-  (:require [clojure.string :as string]))
+  (:require [clojure.string :as string]
+            [codecloud.model.source :as source]))
 
 (def ^:private setting-line
   "May stand above the description, as a shebang, a doctype, or an include guard."
@@ -42,13 +43,6 @@
   "For a tool or a reader of the source."
   #"(?i)^(?:-\*-.*|vim?:.*|(?:en)?coding[:=].*|eslint\b.*|js[hl]int\b.*|globals? .*|prettier-ignore.*|shellcheck .*|pylint:.*|type:.*|noqa\b.*|@[a-z-]+\b.*|sourceMappingURL.*|[^\w\s]{3,}|[\w-]+\.\w{1,4})$")
 
-(defn- without-indentation
-  "The first line has none, as in a docstring."
-  [[first-line & more-lines]]
-  (let [indentation (fn [text] (count (re-find #"^\s*" text)))
-        shared (reduce min 1000 (map indentation (remove string/blank? more-lines)))]
-    (cons (string/triml (or first-line "")) (map #(subs % (min shared (count %))) more-lines))))
-
 (def ^:private boilerplate
   "On the file's license, author, or making."
   #"(?i)copyright|\blicen[cs]ed?\b|SPDX-|all rights reserved|\(c\) \d{4}|implied warrant|without warranty|permission is hereby|released under|^authors?\b|(?:file|automatically|is|was) generated|^generated |do not edit|^<reference\b")
@@ -71,7 +65,8 @@
       (let [text-of (reduce (fn [found {:keys [line text]}] (update found line str text)) {} string-tokens)
             text (string/join "\n" (map #(get text-of % "") (range first-line (inc (:line (last string-tokens))))))]
         (when-let [[_ _marks inside] (re-matches #"(?s)[a-zA-Z]{0,2}(\"\"\"|'''|\"|')(?:\\\n)?(.*?)\1" text)]
-          (description (without-indentation (string/split-lines inside))))))))
+          (let [[first-line & more] (source/docstring-lines (string/split-lines inside))]
+            (description (cons (string/triml first-line) more))))))))
 
 (defn page-doc
   "nil when the file says nothing of itself. A comment right above one of its

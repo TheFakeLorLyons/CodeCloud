@@ -12,14 +12,19 @@
       (.catch (.screenshot page #js {:path (path/join (job/shots-directory) (str label "-failure-" (js/Date.now) ".png"))})
               (constantly nil)))))
 
-(defn launch! []
-  (p/let [browser (.launch (.-chromium playwright)
-                           (clj->js (merge {:headless (not (job/headed?))
-                                            :args (if (job/gpu?)
-                                                    (vec (job/gpu-switches))
-                                                    ["--use-angle=swiftshader" "--enable-unsafe-swiftshader"
-                                                     "--ignore-gpu-blocklist"])}
-                                           ;; Chromium's new headless mode draws with the GPU.
-                                           (when (job/gpu?) {:channel "chromium"}))))]
-    (check/on-finish! #(.close browser))
-    browser))
+(defn launch!
+  "Draws with the GPU that `gpu-switches` reach, or in software without
+  any."
+  ([] (launch! (job/gpu-switches)))
+  ([gpu-switches]
+   (p/let [gpu? (seq gpu-switches)
+           browser (.launch (.-chromium playwright)
+                            (clj->js (merge {:headless (not (job/headed?))
+                                             :args (if gpu?
+                                                     (vec gpu-switches)
+                                                     ["--use-angle=swiftshader" "--enable-unsafe-swiftshader"
+                                                      "--ignore-gpu-blocklist"])}
+                                            ;; Chromium's new headless mode draws with the GPU.
+                                            (when gpu? {:channel "chromium"}))))]
+     (check/on-finish! #(.close browser))
+     browser)))

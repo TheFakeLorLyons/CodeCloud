@@ -1,6 +1,6 @@
 (ns codecloud.presentation.opacity
   "How solid each page is drawn."
-  (:require [codecloud.presentation.zoom :as zoom]))
+  (:require [codecloud.presentation.easing :as easing]))
 
 (defn- depth-fade
   "Fades pages beyond the pivot, and well before it, where they would hide it."
@@ -13,7 +13,7 @@
         ;; It is back by about half.
         [vanished-ratio returned-ratio] [0.22 0.55]
         least-near 0.06
-        near-fade (+ least-near (* (- 1 least-near) (zoom/smoothstep vanished-ratio returned-ratio ratio)))]
+        near-fade (+ least-near (* (- 1 least-near) (easing/smoothstep vanished-ratio returned-ratio ratio)))]
     (* far-fade near-fade)))
 
 (defn holding-pivot
@@ -30,8 +30,8 @@
           ;; half size.
           [plane-near plane-far] [0.04 0.12]
           edge-reach 1.3]
-      (* (- 1 (zoom/smoothstep plane-near plane-far depth-offset))
-         (- 1 (zoom/smoothstep 1 edge-reach reach))))
+      (* (- 1 (easing/smoothstep plane-near plane-far depth-offset))
+         (- 1 (easing/smoothstep 1 edge-reach reach))))
     0))
 
 (defn covered-share
@@ -56,7 +56,7 @@
   (let [nearer-share 0.97
         full-cover 0.2]
     (if (and examined (not= id (:id examined)) (< depth (* nearer-share (:depth examined))))
-      (* (:holding examined) (zoom/smoothstep 0 full-cover (covered-share measured-page examined)))
+      (* (:holding examined) (easing/smoothstep 0 full-cover (covered-share measured-page examined)))
       0)))
 
 (defn page-opacity
@@ -67,7 +67,7 @@
   (let [lifted? (contains? lifted-ids id)
         ;; Lines grow readable from about half a pixel to eight pixels tall,
         ;; and a page goes from 0.62 to 0.92 solid as they do.
-        reading (zoom/smoothstep 0.6 8 pixels-per-unit)
+        reading (easing/smoothstep 0.6 8 pixels-per-unit)
         [distant-solidity reading-solidity] [0.62 0.3]
         nearer-share 0.97
         in-front-of-lift? (and lift-depth (not lifted?) (< depth (* nearer-share lift-depth)))

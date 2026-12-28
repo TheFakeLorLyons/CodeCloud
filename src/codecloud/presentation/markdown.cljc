@@ -1,6 +1,6 @@
 (ns codecloud.presentation.markdown
-  "The assistant's Markdown as hiccup. Links lead only to web pages, and an
-  open fence runs to the end, as in a reply still streaming."
+  "Markdown as hiccup, for documents, slides, and what agents say. Links
+  lead only to web pages, and an open fence runs to the end."
   (:require [clojure.string :as string]))
 
 ;; Blocks
@@ -186,9 +186,8 @@
 
 ;; Inline marks
 
-(def ^:private reference-pattern
-  "A web address, or a word that may be a file, with a line or range after a colon."
-  #"https?://[^\s<>()\[\]`]*[^\s<>()\[\]`.,;:!?'\"*_]|(?:\.{0,2}/)?(?:[\w.\-]+/)*[\w.\-]*\w\.[A-Za-z0-9]+(?::\d+(?:[-–]\d+)?)?")
+(def ^:private address-in-text-pattern
+  #"https?://[^\s<>()\[\]`]*[^\s<>()\[\]`.,;:!?'\"*_]")
 
 (def ^:private link-pattern #"^\[([^\]\n]+)\]\(\s*<?([^\s()<>]+)>?(?:\s+\"[^\"\n]*\")?\s*\)")
 
@@ -204,22 +203,11 @@
 (defn- web-link [address children]
   (into [:a {:href address :target "_blank" :rel "noopener noreferrer" :title address}] children))
 
-(defn- place-of [reference {:keys [place-for place-link]}]
-  (when (and place-for place-link)
-    (place-for reference)))
-
-(defn- referenced [text {:keys [place-link] :as options}]
+(defn- with-links [text]
   (loop [from 0
          nodes []]
-    (if-let [[start matched] (next-match reference-pattern text from)]
-      (let [end (+ start (count matched))
-            place (when-not (re-find web-address-pattern matched) (place-of matched options))
-            link (cond
-                   (re-find web-address-pattern matched) (web-link matched [matched])
-                   place (place-link place [matched]))]
-        (recur end (if link
-                     (conj nodes (subs text from start) link)
-                     (conj nodes (subs text from end)))))
+    (if-let [[start address] (next-match address-in-text-pattern text from)]
+      (recur (+ start (count address)) (conj nodes (subs text from start) (web-link address [address])))
       (conj nodes (subs text from)))))
 
 (defn- plain
@@ -228,7 +216,7 @@
   (if (empty? text)
     []
     (->> (string/split text #"\n" -1)
-         (map #(referenced % options))
+         (map with-links)
          (interpose (if (:document? options) [" "] [[:br]]))
          (apply concat)
          vec)))
@@ -252,7 +240,7 @@
 
 (defn- code-span
   "[node end], or nil when it never closes."
-  [text position options]
+  [text position]
   (let [run (re-find #"^`+" (subs text position))
         start (+ position (count run))
         close (string/index-of text run start)]
@@ -261,24 +249,17 @@
             content (if (and (> (count content) 2) (string/starts-with? content " ") (string/ends-with? content " ")
                              (not (string/blank? content)))
                       (subs content 1 (dec (count content)))
-                      content)
-            place (place-of (string/trim content) options)]
-        [(if place ((:place-link options) place [[:code content]]) [:code content])
-         (+ close (count run))]))))
+                      content)]
+        [[:code content] (+ close (count run))]))))
 
 (defn- link
-  "[node end], or nil. Anything but a web page or a place in the codebase
-  shows its words alone."
+  "[node end], or nil. Anything but a web page shows its words alone."
   [text position options]
   (when-let [[matched label target] (re-find link-pattern (subs text position))]
-    (let [children (inline label options)
-          as-line (string/replace target #"#L(\d+)(?:-L?(\d+))?$"
-                                  (fn [[_ line end-line]] (str ":" line (when end-line (str "-" end-line)))))
-          place (when-not (re-find web-address-pattern target) (place-of as-line options))]
-      [(cond
-         (re-find web-address-pattern target) (web-link target children)
-         place ((:place-link options) place children)
-         :else (into [:span {:title target}] children))
+    (let [children (inline label options)]
+      [(if (re-find web-address-pattern target)
+         (web-link target children)
+         (into [:span {:title target}] children))
        (+ position (count matched))])))
 
 (defn- closing-marker
@@ -333,7 +314,7 @@
     "\\" (let [following (get text (inc position))]
            (when (and following (re-matches #"[!-/:-@\[-`{-~]" (str following)))
              [(str following) (+ position 2)]))
-    "`" (code-span text position options)
+    "`" (code-span text position)
     "[" (link text position options)
     ("*" "_" "~") (emphasis text position options)
     nil))
@@ -385,7 +366,7 @@
                      rows)]])))
 
 (defn hiccup
-  "With :place-for and :place-link in `options`, src/core.clj:12 becomes a
-  link. :document? keeps heading levels, and :image-source shows images."
+  "In `options`, :document? keeps heading levels and joins lines, and
+  :image-source shows images."
   [text options]
   (mapv #(block-hiccup % options) (read-blocks text)))

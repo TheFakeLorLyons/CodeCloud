@@ -4,7 +4,7 @@
   (:require [clojure.string :as string]
             [codecloud.agents.cloud-tools.common :as common]
             [codecloud.agents.presence :as presence]
-            [codecloud.counting :refer [ago counted]]
+            [codecloud.counting :refer [ago counted line-span]]
             [codecloud.languages.catalog :as catalog]
             [codecloud.model.source :as source]
             [codecloud.presentation.page :as page]))
@@ -26,7 +26,7 @@
       (or (some held candidates)
           (let [{:keys [id error]} (common/find-page context given)]
             (cond
-              id (get held (:path (page/primary-file (get-in snapshot [:namespaces id]))))
+              id (get held (page/primary-path (get-in snapshot [:namespaces id])))
               (and file-like? (seq candidates)) {:path (first candidates)}
               :else {:error error}))))))
 
@@ -71,7 +71,7 @@
 
 (defn- change-text [context {:keys [path start end added removed]}]
   (str (common/cloud-relative context path)
-       (when start (str ", " (common/line-span start end)))
+       (when start (str ", " (line-span start end)))
        (when (and added removed) (str ", +" added " −" removed))))
 
 (defn- agent-row
@@ -82,7 +82,7 @@
                             (when (and intent (not= intent doing)) (str "intends " intent))
                             doing
                             (when last-read (str "read " (common/cloud-relative context (:path last-read))
-                                                 (when (:start last-read) (str ", " (common/line-span (:start last-read) (:end last-read))))
+                                                 (when (:start last-read) (str ", " (line-span (:start last-read) (:end last-read))))
                                                  ", " (ago now (:at last-read))))
                             (when last-change (str "changed " (change-text context last-change) ", " (ago now (:at last-change))
                                                    (when (:credited? last-change) ", by CodeCloud's guess")))])]

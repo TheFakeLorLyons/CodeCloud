@@ -2,7 +2,8 @@
   "A page's shape, origin at its center, y up, one unit per row of code.
   Long lines wrap onto more rows and long files into columns. Panel lines
   count lines, file headings included. Rows count what is drawn."
-  (:require [codecloud.model.source :as source]))
+  (:require [codecloud.collections :as collections]
+            [codecloud.model.source :as source]))
 
 (def padding
   "Between the page's edge and its contents."
@@ -16,10 +17,59 @@
 
 (def tab-size source/tab-size)
 
+;; A file with :parts, [from to] spans of its lines in order, shows only
+;; those, with a row for the seam between two. When old and new lines stand
+;; among each other, its parts and wraps count all of them, and :line-rows
+;; tells where each line of one version stands, counting from one.
+
 (defn- shown-line-count
   "One for an empty file, for the caret."
-  [file]
-  (max 1 (or (:line-count file) 0)))
+  [{:keys [line-count parts]}]
+  (if parts
+    (reduce (fn [total [from to]] (+ total 2 (- to from))) -1 parts)
+    (max 1 (or line-count 0))))
+
+(defn- line-offset
+  "How far down its file's rows a line stands. nil for one left out."
+  [{:keys [parts]} line]
+  (if parts
+    (loop [remaining parts
+           offset 0]
+      (when-let [[from to] (first remaining)]
+        (if (<= line to)
+          (when (>= line from) (+ offset (- line from)))
+          (recur (rest remaining) (+ offset 2 (- to from))))))
+    (dec line)))
+
+(defn- offset-line
+  "[line seam?], a seam giving the line under it."
+  [{:keys [parts]} offset]
+  (if parts
+    (loop [[[from to] & more] parts
+           rows-left offset]
+      (let [length (inc (- to from))]
+        (cond
+          (or (< rows-left length) (empty? more)) [(min to (+ from rows-left)) false]
+          (= rows-left length) [(ffirst more) true]
+          :else (recur more (- rows-left length 1)))))
+    [(inc offset) false]))
+
+(defn- row-of-line [{:keys [line-rows]} line]
+  (if line-rows (get line-rows (dec line)) line))
+
+(defn- line-on-row
+  "[line own?], the line after it when the row has none of this version's."
+  [{:keys [line-rows]} row]
+  (if line-rows
+    (let [index (count (take-while #(< % row) line-rows))]
+      [(min (inc index) (count line-rows)) (= row (get line-rows index))])
+    [row true]))
+
+(defn rows-of-parts
+  "Of `rows`, one for each line of a file, those `parts` show, with
+  `seam-row` between two."
+  [rows parts seam-row]
+  (into [] (comp (map (fn [[from to]] (subvec rows (dec from) to))) (interpose [seam-row]) cat) parts))
 
 (defn panel-lines
   "With a heading before each file when there are several."
@@ -42,7 +92,7 @@
         (let [start (+ first-panel-line (if headings? 1 0))]
           (recur (rest remaining)
                  (+ start (shown-line-count file))
-                 (reduce-kv (fn [result line wrapping] (assoc result (+ start (dec line)) wrapping))
+                 (reduce-kv (fn [result line wrapping] (assoc result (+ start (line-offset file line)) wrapping))
                             wraps
                             (:wrapped-lines file))))
         wraps))))
@@ -267,7 +317,8 @@
        :column (if next-start (min along (- next-start 0.5)) along)})))
 
 (defn panel-line-origin
-  "{:path :line}, with :heading? on a line that names a file."
+  "{:path :line}, with :heading? on a row of no line, which names a file,
+  is a seam, or, as :other-version? tells, has a line of another version."
   [files panel-line]
   (let [headings? (> (count files) 1)]
     (loop [remaining files
@@ -278,7 +329,11 @@
           (cond
             (>= panel-line next-first) (recur (rest remaining) next-first)
             (< panel-line (+ first-panel-line heading-lines)) {:path path :line 1 :heading? true}
-            :else {:path path :line (inc (- panel-line first-panel-line heading-lines))}))))))
+            :else (let [[row seam?] (offset-line file (- panel-line first-panel-line heading-lines))
+                        [line own?] (line-on-row file row)]
+                    (cond-> {:path path :line line}
+                      (or seam? (not own?)) (assoc :heading? true)
+                      (not own?) (assoc :other-version? true)))))))))
 
 (defn origin-panel-line
   "`line` is one-based. nil when the page doesn't hold it."
@@ -290,7 +345,9 @@
         (let [heading-lines (if headings? 1 0)
               line-count (shown-line-count file)]
           (if (= path (:path file))
-            (+ first-panel-line heading-lines (dec (max 1 (min line line-count))))
+            (some->> (if (:parts file) (row-of-line file line) (collections/clamp 1 line-count line))
+                     (line-offset file)
+                     (+ first-panel-line heading-lines))
             (recur (rest remaining) (+ first-panel-line heading-lines line-count))))))))
 
 (defn line-point
@@ -350,5 +407,8 @@
   [{:keys [id files]}]
   (or (some #(when (= id (:path %)) %) files) (first files)))
 
+(defn primary-path [node]
+  (:path (primary-file node)))
+
 (defn directory [node]
-  (source/directory-of (or (:path (primary-file node)) "")))
+  (source/directory-of (or (primary-path node) "")))

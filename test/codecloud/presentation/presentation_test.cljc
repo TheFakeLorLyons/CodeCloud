@@ -121,6 +121,24 @@
   (is (= {:path "solo.clj" :line 1} (page/panel-line-origin [{:path "solo.clj" :line-count 9}] 0)))
   (is (= ["src/app" "" ""] (map source/directory-of ["src/app/core.clj" "build.clj" ""]))))
 
+(deftest a-page-can-leave-lines-out
+  (let [long-line {:breaks [100] :indent 2}
+        files [{:path "a.clj" :line-count 90 :longest-line 60 :parts [[3 5] [40 41]] :wrapped-lines {41 long-line}}]
+        {:keys [rows wraps] :as geometry} (page/geometry files 0.45 1)]
+    (is (= 6 (page/panel-lines files)) "with a row for the seam")
+    (is (= 7 rows))
+    (is (= {5 long-line} wraps))
+    (is (= [[3 nil] [5 nil] [40 true] [40 nil] [41 nil]]
+           (map #((juxt :line :heading?) (page/panel-line-origin files %)) [0 2 3 4 5])))
+    (is (= [0 2 nil 4 nil nil] (map #(page/origin-panel-line files "a.clj" %) [3 5 20 40 1 60])))
+    (is (= 41 (:line (page/panel-line-origin files (page/line-at geometry (page/line-center geometry 5)))))))
+  (is (= [:c :d :seam :f] (page/rows-of-parts [:a :b :c :d :e :f] [[3 4] [6 6]] :seam)))
+  (testing "one whose lines stand among those of another version"
+    (let [files [{:path "a.clj" :line-count 6 :parts [[2 6]] :line-rows [1 2 4 6]}]]
+      (is (= [[2 nil] [3 true] [3 nil] [4 true] [4 nil]]
+             (map #((juxt :line :heading?) (page/panel-line-origin files %)) (range 5))))
+      (is (= [nil 0 2 4 nil] (map #(page/origin-panel-line files "a.clj" %) [1 2 3 4 5]))))))
+
 (deftest long-lines-wrap-onto-rows
   (let [files [{:path "a.md" :line-count 4 :longest-line 150
                 :wrapped-lines {2 {:breaks [96] :indent 0} 4 {:breaks [90 180] :indent 2}}}]
@@ -357,6 +375,7 @@
 (deftest restyling-watches-everything-the-looks-read
   (let [shown-ids (set (keys (:namespaces small-snapshot)))
         page-bases (scene/page-bases small-snapshot :folders shown-ids 0.5 nil)
+        edge-bases (scene/edge-bases small-snapshot shown-ids)
         ;; The arrangement moves pages, which the renderer watches apart.
         watched-elsewhere #{:arrangement}]
     (doseq [[description state-values] [["nothing chosen" {}]
@@ -367,7 +386,7 @@
       (testing description
         (let [watched-keys (keys-looked-up scene/look-inputs state-values)
               looks {"page-visuals" (fn [state] (scene/page-visuals small-snapshot state page-bases))
-                     "edge-visuals" (fn [state] (scene/edge-visuals small-snapshot state shown-ids))}]
+                     "edge-visuals" (fn [state] (scene/edge-visuals small-snapshot state edge-bases))}]
           (doseq [[look-name compute-look] looks
                   :let [keys-used (keys-looked-up compute-look state-values)]]
             (is (seq keys-used) look-name)
@@ -425,19 +444,21 @@
         (is (true? (get-in edited ["app.db" :edited?])))
         (is (identical? visuals (scene/shaped-by-buffers visuals {:buffers buffers :snapshot (assoc small-snapshot :id "c1")} 0.5))))))
   (testing "filtered namespaces leave the scene with their edges"
-    (let [shown #{"app.core" "app.db"}]
+    (let [shown #{"app.core" "app.db"}
+          edge-bases (scene/edge-bases small-snapshot shown)]
       (is (= shown (set (keys (scene/page-bases small-snapshot :folders shown 0.5 nil)))))
-      (is (= [["app.core" "app.db"]] (map (juxt :from :to) (scene/edge-visuals small-snapshot {} shown))))
-      (is (= [{:from "app.core" :to "app.db"}] (scene/layout-links small-snapshot shown)))
-      (is (= [] (scene/edge-visuals small-snapshot {:lines-hidden? true} shown)))))
+      (is (= [["app.core" "app.db"]] (map (juxt :from :to) (scene/edge-visuals small-snapshot {} edge-bases))))
+      (is (= [{:from "app.core" :to "app.db"}] (scene/layout-links edge-bases)))
+      (is (= [] (scene/edge-visuals small-snapshot {:lines-hidden? true} edge-bases)))))
   (is (= #{"app.ui.views"} (scene/search-matches small-snapshot "UI view")))
   (is (= ["app.core" "app.db" "app.ui.views"]
          (scene/search-results small-snapshot "app" (set (keys (:namespaces small-snapshot))))))
   (is (= ["app.core"] (scene/search-results small-snapshot "app" #{"app.core" "build.clj"})))
-  (is (= :required-by (:role (first (scene/edge-visuals small-snapshot {:focused-id "app.db"}
-                                                        (set (keys (:namespaces small-snapshot))))))))
-  (testing "edges recede on a ranked wall until their page is hovered"
-    (let [shown (set (keys (:namespaces small-snapshot)))
-          emphasis-of (fn [ui-state] (:emphasis (first (scene/edge-visuals small-snapshot ui-state shown))))]
-      (is (< (emphasis-of {:arrangement :lines}) (emphasis-of {:arrangement :folders})))
-      (is (== 1 (emphasis-of {:arrangement :lines :hovered-id "app.core"}))))))
+  (testing "lines recede on a ranked wall, and stand out at the page lifted or hovered"
+    (let [edge-bases (scene/edge-bases small-snapshot (set (keys (:namespaces small-snapshot))))
+          line (fn [ui-state] (first (scene/edge-visuals small-snapshot ui-state edge-bases)))
+          plain (line {:arrangement :folders})]
+      (is (< (:alpha (line {:arrangement :lines})) (:alpha plain)))
+      (doseq [anchored [{:arrangement :lines :hovered-id "app.core"} {:focused-id "app.db"}]]
+        (is (< (:alpha plain) (:alpha (line anchored))))
+        (is (< (:width plain) (:width (line anchored))))))))

@@ -48,6 +48,9 @@
 (defn show-text-document! [file-path line column view-column]
   (show-document-at! (api/file-uri file-path) line column view-column))
 
+(defn show-beside! [file-path line column]
+  (show-text-document! file-path line column (.. api/vscode -ViewColumn -Beside)))
+
 (defn open-with! [^js uri view-type view-column]
   (api/execute-command "vscode.openWith" uri view-type #js {:viewColumn view-column :preview false}))
 

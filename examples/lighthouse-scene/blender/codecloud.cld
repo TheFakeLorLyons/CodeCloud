@@ -1,0 +1,7 @@
+;; The code of the scene, and the scene Blender builds from it.
+{:models ["scene.py"]
+ ;; Right-click a page to run a command of your own. Take the ;; away for one
+ ;; that opens the scene in Blender's own window.
+ ;; :commands [{:title "Open in Blender"
+ ;;             :shell "blender --python-expr \"import sys; sys.path.append('.'); import scene\""}]
+ }

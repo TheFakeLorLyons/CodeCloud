@@ -1,12 +1,14 @@
 (ns codecloud.vscode.assistant-host
-  "The assistant inside VS Code: its providers and keys, the model picker,
-  and each cloud's conversation."
+  "A model of one's own that gives tours: the providers and their keys, the
+  model picker, and each cloud's conversation with it."
   (:require [clojure.string :as string]
             [codecloud.agents.hub :as hub]
+            [codecloud.agents.roster :as roster]
             [codecloud.agents.tools :as tools]
             [codecloud.assistant.conversation :as conversation]
             [codecloud.assistant.providers :as providers]
             [codecloud.assistant.runner :as runner]
+            [codecloud.collections :as collections]
             [codecloud.io.mcp-client :as mcp-client]
             [codecloud.io.task :as task]
             [codecloud.protocol :as protocol]
@@ -44,15 +46,11 @@
     (when (and provider (seq (:model choice)))
       {:provider provider :model (:model choice)})))
 
-(defn- model-label [host]
-  (when-let [{:keys [provider model]} (chosen host)]
-    (str model " from " (:label provider))))
-
 ;; Choosing a model
 
 (defn- choose! [host provider model-id]
   (task/then (save! host #(assoc % :choice {:provider-id (:id provider) :model model-id}))
-             (fn [_] (prompts/status-message! (str "The assistant uses " model-id " from " (:label provider) ".") 4000))))
+             (fn [_] (prompts/status-message! (str "Tours can ask " model-id " from " (:label provider) " now.") 4000))))
 
 (defn- type-model! [host provider]
   (task/then (prompts/input-box {:title (str "A model from " (:label provider))
@@ -86,7 +84,7 @@
 
 (defn- add-provider! [{:keys [secrets assistant-settings] :as host}]
   (task/then
-   (prompts/choose "Add a provider for the assistant" "Choose a provider"
+   (prompts/choose "Add a provider" "Choose where the model runs"
                    (for [{key-need :key :keys [label base-url] :as preset} providers/presets]
                      {:label label
                       :description (or base-url "Its address next")
@@ -166,7 +164,7 @@
   [{:keys [assistant-settings] :as host}]
   (if (empty? (:providers @assistant-settings))
     (add-provider! host)
-    (task/then (prompts/choose-from "The assistant's model" "Choose a model, or add a provider" (model-items host))
+    (task/then (prompts/choose-from "Choose a model for tours" "Choose a model, or add a provider" (model-items host))
                (fn [[action provider model-id]]
                  (case action
                    :model (choose! host provider model-id)
@@ -182,152 +180,128 @@
   [kept]
   (atom {:conversation (or kept (atom conversation/empty-conversation))
          :run nil
+         :next nil
          :controller nil
          :stopped? false
          :client nil
-         :client-title nil
-         :tools nil
-         :last-post 0
-         :post-timer nil}))
+         :client-title nil}))
 
 (defn conversation-of
   "An atom. The cloud's next tab takes it over."
   [chat]
   (:conversation @chat))
 
-(defn- hub-serving? [{:keys [agents]}]
-  (= :serving (:status @agents)))
-
 (defn- state-message [host chat]
   (let [{:keys [conversation run]} @chat]
-    (protocol/message :host/assistant {:entries (conversation/shown @conversation)
+    (protocol/message :host/assistant {:model (:model (chosen host))
                                        :running? (some? run)
-                                       :model (model-label host)
-                                       :ready? (some? (chosen host))
-                                       :hub? (hub-serving? host)})))
+                                       :said (:said @conversation)})))
 
 (defn announce! [{:keys [host chat post!]}]
   (post! (state-message host chat)))
 
-(defn- announce-soon!
-  "A few times a second at most, while a reply streams."
-  [{:keys [chat] :as context}]
-  (let [spacing-milliseconds 80
-        now (js/Date.now)
-        since (- now (:last-post @chat))]
-    (cond
-      (>= since spacing-milliseconds) (do (swap! chat assoc :last-post now)
-                                          (announce! context))
-      (nil? (:post-timer @chat)) (swap! chat assoc :post-timer
-                                        (js/setTimeout (fn []
-                                                         (swap! chat assoc :post-timer nil :last-post (js/Date.now))
-                                                         (announce! context))
-                                                       (- spacing-milliseconds since))))))
-
 (defn- hub-client!
-  "Resolves to {:client :tools}, or nil while the hub doesn't serve. Keeps
-  its session while that answers."
-  [{:keys [host chat]} title]
+  "Resolves to {:client :tools}. Keeps its session while that answers, and
+  shows in the cloud as the model."
+  [{:keys [host chat]} model]
   (let [{:keys [status token] running :hub} @(:agents host)
         {:keys [client client-title]} @chat
+        with-tools (fn [connected]
+                     (task/then (mcp-client/list-tools! connected)
+                                (fn [listed]
+                                  (swap! chat assoc :client connected :client-title model)
+                                  {:client connected :tools listed})))
         connect! (fn []
                    (-> (if client (mcp-client/close! client) (task/resolved nil))
                        (task/then (fn [_]
                                     (mcp-client/connect! {:url (hub/url running)
                                                           :token token
-                                                          :client-info {"name" "codecloud-assistant" "title" title
+                                                          :client-info {"name" roster/assistant-client "title" model
                                                                         "version" (or (:version host) "")}})))
-                       (task/then (fn [connected]
-                                    (task/then (mcp-client/list-tools! connected)
-                                               (fn [listed]
-                                                 (swap! chat assoc :client connected :client-title title :tools listed)
-                                                 {:client connected :tools listed}))))))]
+                       (task/then with-tools)))]
     (cond
-      (not= :serving status) (task/resolved nil)
-      (and client (= title client-title)) (-> (mcp-client/list-tools! client)
-                                              (task/then (fn [listed]
-                                                           (swap! chat assoc :tools listed)
-                                                           {:client client :tools listed}))
-                                              (task/recover (fn [_error] (connect!))))
+      (not= :serving status) (task/rejected (js/Error. "The agent hub is off, and a model can't give tours without it. Turn on codecloud.agents.enabled."))
+      (and client (= model client-title)) (task/recover (with-tools client) (fn [_error] (connect!)))
       :else (connect!))))
 
+(defn- answer! [{:keys [host chat cloud-name] :as context} {:keys [id provider model conversation ^js controller]} api-key
+                {:keys [client] listed :tools}]
+  (let [definitions (conversation/tool-definitions listed)
+        system (conversation/system-prompt (tools/instructions (settings/agents-reporting))
+                                           cloud-name
+                                           (boolean (some #(= "point_out" (:name %)) definitions)))]
+    (runner/answer!
+     {:conversation conversation
+      :on-change (fn [_] (announce! context))
+      :ask! (fn [turns]
+              (task/then (runner/stream-reply! provider
+                                               (providers/reply-request provider api-key model
+                                                                        {:system system :turns turns :tools definitions
+                                                                         :max-tokens conversation/reply-token-cap
+                                                                         :cache-lifetime (settings/assistant-cache-lifetime)})
+                                               (.-signal controller))
+                         (fn [reply]
+                           (when-let [usage (providers/usage-words (:usage reply))]
+                             ((:log! host) (str model ": " usage ".")))
+                           reply)))
+      :run-tool! (fn [tool-name input]
+                   (task/recover (mcp-client/call-tool! client tool-name input)
+                                 (fn [error]
+                                   (swap! chat assoc :client nil)
+                                   (task/rejected error))))
+      :stopped? #(or (:stopped? @chat) (not= id (:run @chat)))})))
+
+(declare ask!)
+
+(defn- end-run!
+  "Then asks what came meanwhile."
+  [{:keys [chat] :as context} run-id]
+  (let [{next-question :next :keys [run]} @chat]
+    (when (= run-id run)
+      (swap! chat assoc :run nil :next nil :controller nil))
+    (if (and next-question (= run-id run))
+      (ask! context {:text next-question})
+      (announce! context))))
+
+(defn- start-run! [{:keys [host chat] :as context} {:keys [provider model]} question]
+  (let [{:keys [id controller conversation] :as run} {:id (str (random-uuid))
+                                                      :provider provider
+                                                      :model model
+                                                      :conversation (:conversation @chat)
+                                                      :controller (js/AbortController.)}]
+    (swap! conversation conversation/asked question)
+    (swap! chat assoc :run id :controller controller :stopped? false)
+    (announce! context)
+    (-> (task/all [(secret-store/secret (:secrets host) (key-name (:id provider)))
+                   (hub-client! context model)])
+        (task/then (fn [[api-key hub]] (answer! context run api-key hub)))
+        (task/recover (fn [error] (swap! conversation conversation/noted (task/error-text error))))
+        (task/then (fn [_] (end-run! context id))))))
+
 (defn ask!
-  "One question at a time. Without a model, opens the picker."
-  [{:keys [host chat cloud-name] :as context} text]
-  (let [question (string/trim (str text))
+  "One question at a time. What comes while one runs, as from a tour's
+  card, is asked after it. `afresh?` begins a new conversation, as for a new
+  tour, so that the last one's isn't paid for again."
+  [{:keys [host chat] :as context} {:keys [text afresh?]}]
+  (let [question (collections/trimmed text)
         choice (chosen host)]
     (cond
-      (or (string/blank? question) (:run @chat)) nil
-      (nil? choice) (do (swap! (:conversation @chat) conversation/noted "Choose a model for the assistant first.")
-                        (announce! context)
-                        (choose-model! host))
-      :else
-      (let [{:keys [provider model]} choice
-            run-id (str (random-uuid))
-            ^js controller (js/AbortController.)
-            held (:conversation @chat)
-            ended! (fn []
-                     (when (= run-id (:run @chat))
-                       (swap! chat assoc :run nil :controller nil))
-                     (announce! context))]
-        (swap! held conversation/asked question)
-        (swap! chat assoc :run run-id :controller controller :stopped? false)
-        (announce! context)
-        (-> (task/all [(secret-store/secret (:secrets host) (key-name (:id provider)))
-                       (task/recover (hub-client! context (str "Assistant (" model ")"))
-                                     (fn [error] {:problem (task/error-text error)}))])
-            (task/then
-             (fn [[api-key {:keys [client problem] listed :tools}]]
-               (when problem
-                 (swap! held conversation/noted
-                        (str "The assistant could not reach the agent hub (" problem "), so it answers without CodeCloud's tools.")))
-               (let [definitions (if client (conversation/tool-definitions listed) [])
-                     system (conversation/system-prompt (when client (tools/instructions (settings/agents-reporting)))
-                                                        cloud-name
-                                                        (boolean (some #(= "point_out" (:name %)) definitions)))]
-                 (runner/answer!
-                  {:conversation held
-                   :on-change (fn [_] (announce-soon! context))
-                   :ask! (fn [turns on-progress]
-                           (task/then (runner/stream-reply! provider
-                                                            (providers/reply-request provider api-key model
-                                                                                     {:system system :turns turns :tools definitions
-                                                                                      :max-tokens conversation/reply-token-cap
-                                                                                      :cache-lifetime (settings/assistant-cache-lifetime)})
-                                                            (.-signal controller)
-                                                            on-progress)
-                                      (fn [reply]
-                                        (when-let [usage (providers/usage-words (:usage reply))]
-                                          ((:log! host) (str "Assistant, " model ": " usage ".")))
-                                        reply)))
-                   :run-tool! (fn [tool-name input]
-                                (task/recover (mcp-client/call-tool! client tool-name input)
-                                              (fn [error]
-                                                (swap! chat assoc :client nil)
-                                                (task/rejected error))))
-                   :titles (into {} (map (juxt :name :title)) definitions)
-                   :stopped? #(or (:stopped? @chat) (not= run-id (:run @chat)))}))))
-            (task/recover (fn [error]
-                            (swap! held conversation/noted (task/error-text error))))
-            (task/then (fn [_] (ended!))))))))
+      (nil? question) nil
+      (:run @chat) (swap! chat update :next #(if % (str % "\n\n" question) question))
+      choice (do (when afresh?
+                   (swap! chat assoc :conversation (atom conversation/empty-conversation)))
+                 (start-run! context choice question))
+      :else (choose-model! host))))
 
-(defn stop!
-  "Keeps what it said so far."
-  [{:keys [chat]}]
+(defn stop! [{:keys [chat]}]
   (when-let [^js controller (:controller @chat)]
-    (swap! chat assoc :stopped? true)
+    (swap! chat assoc :stopped? true :next nil)
     (.abort controller)))
-
-(defn start-over! [{:keys [chat] :as context}]
-  (stop! context)
-  (swap! chat assoc :conversation (atom conversation/empty-conversation) :run nil :controller nil)
-  (announce! context))
 
 (defn close!
   "Also ends its session with the hub."
   [{:keys [chat] :as context}]
   (stop! context)
-  (some-> (:post-timer @chat) js/clearTimeout)
   (when-let [client (:client @chat)]
     (swap! chat assoc :client nil)
     (mcp-client/close! client)))

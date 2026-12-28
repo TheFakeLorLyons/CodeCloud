@@ -81,6 +81,50 @@
     (.appendChild parent built))
   parent)
 
+(defn- focused-mark
+  "The [attribute value] by which the control in use is found again once it
+  is built anew: its first data- attribute."
+  [^js root]
+  (let [^js active (.-activeElement js/document)]
+    (when (and active (.contains root active))
+      (some (fn [^js attribute]
+              (when (string/starts-with? (.-name attribute) "data-") [(.-name attribute) (.-value attribute)]))
+            (array-seq (.-attributes active))))))
+
+(defn- focus-marked! [^js root [attribute value]]
+  (when attribute
+    (some-> (some #(when (= value (.getAttribute ^js % attribute)) %)
+                  (array-seq (.querySelectorAll root (str "[" attribute "]"))))
+            .focus)))
+
+(defn rebuild!
+  "As replace-children!, and keeps the scroll and the focus, for controls
+  with a data- attribute of their own. `fill!` runs before the focus goes
+  back, for what is built apart."
+  ([root hiccup] (rebuild! root hiccup (fn [])))
+  ([^js root hiccup fill!]
+   (let [scroll (.-scrollTop root)
+         mark (focused-mark root)]
+     (replace-children! root hiccup)
+     (fill!)
+     (set! (.-scrollTop root) scroll)
+     (focus-marked! root mark))))
+
+(defn at-end?
+  "Scrolled to its end, or nearly."
+  [^js scrolling]
+  (let [slack-pixels 32]
+    (< (- (.-scrollHeight scrolling) (.-scrollTop scrolling) (.-clientHeight scrolling)) slack-pixels)))
+
+(defn scroll-to-end! [^js scrolling]
+  (set! (.-scrollTop scrolling) (.-scrollHeight scrolling)))
+
+(defn theme-key
+  "Of the sky drawn now, :day or :night, which the overlay takes its colors
+  from."
+  []
+  (if (= "day" (.getAttribute (.-documentElement js/document) "data-sky")) :day :night))
+
 (defn set-text!
   "Only when it differs."
   [^js node text]
@@ -103,6 +147,14 @@
 
 (defn find-in [^js parent selector]
   (.querySelector parent selector))
+
+(defn box-of
+  "Where an element is on the screen, as {:left :top :width :height}. nil
+  for one that doesn't show."
+  [^js element]
+  (let [^js box (.getBoundingClientRect element)]
+    (when (pos? (.-width box))
+      {:left (.-left box) :top (.-top box) :width (.-width box) :height (.-height box)})))
 
 (defn follow-drag!
   "`move!` takes how far the pointer has gone, across and down. The pressed

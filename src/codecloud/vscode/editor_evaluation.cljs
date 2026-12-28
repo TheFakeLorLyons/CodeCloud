@@ -29,7 +29,7 @@
   [{:keys [status text]}]
   (let [longest-shown 120
         one-line (string/replace (str text) #"\s*\n\s*" " ")
-        clipped (if (> (count one-line) longest-shown) (str (subs one-line 0 longest-shown) "…") one-line)]
+        clipped (source/clipped one-line longest-shown)]
     (case status
       :pending "…"
       :value (str "=> " clipped)

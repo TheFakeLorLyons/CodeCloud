@@ -2,6 +2,7 @@
   "Making a file from the cloud, then editing it once the host has written it."
   (:require [codecloud.model.source :as source]
             [codecloud.presentation.edit-session :as edit-session]
+            [codecloud.presentation.file-texts :as file-texts]
             [codecloud.presentation.handling :refer [changed send-effect unchanged with-notice]]
             [codecloud.presentation.navigation :as navigation]
             [codecloud.presentation.page :as page]
@@ -26,14 +27,14 @@
   [{:keys [state effects] :as outcome}]
   (let [{:keys [path line column requested? waited] :as pending} (:pending-edit state)
         snapshot (:snapshot state)
-        namespace-id (when (and pending (= :working-tree (:id snapshot))) (shown/namespace-for-path snapshot path))
+        namespace-id (when (and pending (= :working-tree (:id snapshot))) (file-texts/namespace-for-path snapshot path))
         most-snapshots-waited 4
         joined (fn [{next-state :state next-effects :effects}] {:state next-state :effects (into effects next-effects)})]
     (cond
       (nil? pending) outcome
       (nil? namespace-id) (cond-> outcome (> waited most-snapshots-waited) (update :state dissoc :pending-edit))
 
-      (some #(= path (:path %)) (shown/source-of state namespace-id))
+      (some #(= path (:path %)) (file-texts/source-of state namespace-id))
       (let [{shown :state shown-effects :effects}
             (if (contains? (:visible-ids state) namespace-id)
               (let [[settled lift-effects] (shown/set-down-everything (assoc (dissoc state :pending-edit) :menu nil))]

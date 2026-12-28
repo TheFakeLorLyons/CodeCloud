@@ -1,20 +1,28 @@
 (ns codecloud.presentation.agents
   "Following agents as they work, and the pins they leave."
-  (:require [codecloud.presentation.handling :refer [changed quietly send-effect unchanged with-notice]]
+  (:require [codecloud.model.tour :as tour]
+            [codecloud.presentation.agent-request :as agent-request]
+            [codecloud.presentation.handling :refer [changed quietly send-effect unchanged with-notice]]
             [codecloud.presentation.navigation :as navigation]
             [codecloud.presentation.presence-state :as presence-state]
             [codecloud.presentation.repl-state :as repl-state]
-            [codecloud.presentation.shown :as shown]))
+            [codecloud.presentation.shown :as shown]
+            [codecloud.presentation.tour-state :as tour-state]))
 
-(defn- take-presence [state message]
+(defn- take-presence
+  "During a tour the cloud is out of sight, so nothing flies there."
+  [state message]
   (let [before (:presence state)
         after (presence-state/received before message)
-        [notices latest] (presence-state/change-notices (:agents after) (set (keys (:buffers state))) (:dirty-paths state)
+        [notices latest] (presence-state/change-notices (:agents after)
+                                                        {:open-paths (set (keys (:buffers state)))
+                                                         :dirty-paths (:dirty-paths state)
+                                                         :tour-paths (set (tour/files-named (get-in state [:tour :cards])))}
                                                         (:noticed-through before))
         noticed (reduce with-notice
                         (assoc state :presence (assoc after :noticed-through latest))
                         (remove (set (:notices state)) notices))
-        destination (when (= :working-tree (get-in state [:snapshot :id]))
+        destination (when (and (= :working-tree (get-in state [:snapshot :id])) (not (tour-state/touring? state)))
                       (presence-state/followed-place before after (presence-state/page-index (:snapshot state)) (:visible-ids state)))]
     (if destination
       (let [[requested source-effect] (shown/request-sources noticed [(:namespace-id destination)])]
@@ -36,8 +44,7 @@
 (defn- with-overdue-check
   "Checks a while later whether the agent waited for has connected."
   [state]
-  (let [;; Claude Code connects within a second or two of starting, so
-        ;; After twenty seconds without an agent, none will come.
+  (let [;; Claude Code connects within a second or two of starting.
         patience-milliseconds 20000]
     (if-let [number (get-in state [:presence :awaiting :number])]
       (changed state [:later {:milliseconds patience-milliseconds :event [:awaiting-overdue number]}])
@@ -60,14 +67,15 @@
   (with-overdue-check (update state :presence presence-state/launched agent-name at tab)))
 
 (defn- start-claude-code
-  "Opens a shell only when no Claude Code is at work or starting."
-  [state]
+  "Opens a shell only when no Claude Code is at work or starting. `prompt`,
+  when given, is its first message."
+  [state prompt]
   (let [{:keys [agent tab] :as at-work} (presence-state/at-work (:presence state) "Claude Code")
         shell-tab (when (repl-state/session state tab) tab)
         menu-closed (assoc-in state [:repl :menu-open?] false)
         shown-state (if shell-tab (:state (repl-state/show-tab menu-closed shell-tab)) menu-closed)]
     (cond
-      (nil? at-work) (repl-state/new-shell-tab state nil true)
+      (nil? at-work) (update (repl-state/new-shell-tab state nil {:prompt prompt}) :state agent-request/with-shell)
       (nil? agent) (changed shown-state)
       shell-tab (follow-agent shown-state (:id agent))
       :else (-> (follow-agent shown-state (:id agent))
@@ -90,7 +98,7 @@
    :agents-wavescope-bands (fn [state bands]
                              (changed (assoc-in state [:agents :wavescope-bands] bands)
                                       (send-effect :view/agents-wavescope-bands {:bands bands})))
-   :start-agent start-claude-code
+   :start-agent (fn [state] (start-claude-code state nil))
    :follow-agent follow-agent
    :follow-an-agent follow-an-agent
    :toggle-following toggle-following
@@ -107,5 +115,5 @@
                            (assoc state :agents (select-keys message [:serving? :url :agents :problem :reporting :wavescope-bands]))))
    :host/presence take-presence
    :host/agent-launched take-agent-launch
-   :host/start-agent (fn [state _message] (start-claude-code state))
+   :host/start-agent (fn [state {:keys [prompt]}] (start-claude-code state prompt))
    :host/follow-an-agent (fn [state _message] (follow-an-agent state))})

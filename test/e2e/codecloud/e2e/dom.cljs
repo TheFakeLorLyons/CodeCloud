@@ -19,6 +19,14 @@
   (p/let [found (texts frame selector)]
     (first found)))
 
+(defn text-becomes!
+  "Resolves to the text there that has `wanted` in it, or nil."
+  [frame selector wanted]
+  (let [patience-milliseconds 15000]
+    (wait/until #(p/let [found (texts frame selector)]
+                   (some (fn [text] (when (string/includes? text wanted) text)) found))
+                patience-milliseconds)))
+
 (defn count-of [frame selector]
   (.count (.locator frame selector)))
 
@@ -87,6 +95,13 @@
 
 (defn click-text! [frame selector wanted]
   (.click (.first (.filter (.locator frame selector) #js {:hasText wanted}))))
+
+(defn press! [page key-name]
+  (.press (.-keyboard page) key-name))
+
+(defn type! [page text]
+  (let [milliseconds-between 10]
+    (.type (.-keyboard page) text #js {:delay milliseconds-between})))
 
 (defn focused?
   "By tag or class."

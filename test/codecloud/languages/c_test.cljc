@@ -8,7 +8,6 @@
             [codecloud.languages.lexer :as lexer]
             [codecloud.languages.scanner :as scanner]
             [codecloud.model.facts :as facts]
-            [codecloud.model.snapshot :as snapshot]
             [codecloud.model.source :as source]))
 
 (defn- tokens-of [language-id lines]
@@ -170,7 +169,7 @@
 (defn- built-snapshot
   "Of {path text}, build files included."
   [files include-paths]
-  (snapshot/build-snapshot (for [[path text] files] (languages/analyze-file path text {}))
+  (fixtures/build-snapshot (for [[path text] files] (languages/analyze-file path text {}))
                            {:id :working-tree :label "Working tree" :time 0 :include-paths include-paths}))
 
 (deftest resolves-includes

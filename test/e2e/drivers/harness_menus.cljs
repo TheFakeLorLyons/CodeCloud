@@ -32,6 +32,8 @@
             (every? (fn [wanted] (some #(string/includes? % wanted) items))
                     ["Fly to it" "Run a command" "New file beside it" "Show only it and its neighbors" "Hide it"])
             items)
+    (check! "the cloud file's commands come before those of VS Code's settings"
+            (= ["Note the place" "Clay: show this file"] (filter #{"Note the place" "Clay: show this file"} items)) items)
     (check! "a page of code offers no preview" (not-any? #(string/includes? % "Open its preview") items) items)
     (check! "Run a command lists the commands featured for a Clojure page, then the command palette"
             (and (string/includes? (first commands) "Calva: Load/Evaluate")
@@ -138,7 +140,7 @@
 
 (defn- ignored [page]
   (p/let [_ (dom/click! page ".views-button")
-          _ (harness/state-becomes! page [:views-open?] true?)
+          _ (harness/state-becomes! page [:open-panes :views] some?)
           _ (dom/click! page ".hud-views .ignored-section .section-toggle")
           opened (harness/state-becomes! page [:ignored-open?] true?)
           entries (wait/until #(p/let [found (dom/texts page ".hud-views .ignored-list .visibility-name")] (when (seq found) found)) 5000)
@@ -163,7 +165,7 @@
 (check/run!
  (fn []
    (p/let [chromium (browser/launch!)
-           page (harness/open! chromium {:data "orchard" :sky "night"})
+           page (harness/open! chromium {:data "orchard" :sky "night" :commands "demo"})
            _ (harness/still! page)]
      (p/do (page-menu page)
            (sky-commands page)

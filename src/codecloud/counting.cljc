@@ -1,5 +1,6 @@
 (ns codecloud.counting
-  "Counts and times in words, the same on every platform.")
+  "Counts, places, and times in words, the same on every platform."
+  (:require [clojure.string :as string]))
 
 (defn grouped-digits
   "With commas, as 12,840."
@@ -18,6 +19,18 @@
   ([number noun] (counted number noun (str noun "s")))
   ([number noun plural]
    (str (grouped-digits number) " " (if (= 1 number) noun plural))))
+
+(defn some-of
+  "The first `most-listed`, and how many more there are."
+  [items most-listed]
+  (let [total (count items)]
+    (str (string/join ", " (take most-listed items))
+         (when (> total most-listed) (str ", and " (- total most-listed) " more")))))
+
+(defn line-span [line end-line]
+  (if (or (nil? end-line) (= line end-line))
+    (str "line " line)
+    (str "lines " line "-" end-line)))
 
 (defn ago
   "Takes milliseconds. A unit takes over at one and a half of it, so 89

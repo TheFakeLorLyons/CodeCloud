@@ -34,3 +34,8 @@
           (task/then (fn [_]
                        (.rmSync fs folder #js {:recursive true :force true})
                        (done)))))))
+
+(deftest folders-are-told-from-files
+  (is (files/folder? "src"))
+  (is (not (files/folder? "deps.edn")))
+  (is (not (files/folder? "no-such-folder"))))

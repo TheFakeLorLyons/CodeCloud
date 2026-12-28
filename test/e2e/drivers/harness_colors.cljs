@@ -31,10 +31,10 @@
 
 (defn- with-pane! [page event state-path measure!]
   (let [patience 20000]
-    (p/let [_ (harness/dispatch! page [event])
-            _ (harness/state-becomes! page state-path true? patience)
+    (p/let [_ (harness/dispatch! page event)
+            _ (harness/state-becomes! page state-path boolean patience)
             _ (measure!)
-            _ (harness/dispatch! page [event])]
+            _ (harness/dispatch! page event)]
       (harness/state-becomes! page state-path not patience))))
 
 (defn- pass [chromium theme sky]
@@ -44,11 +44,11 @@
           _ (harness/dispatch! page [:visit-namespace "orchard.harvest"])
           _ (readable! page theme "the inspector" ".hud-inspector" ".hud-inspector .inspector-header")
           _ (harness/dispatch! page [:escape])
-          _ (with-pane! page :toggle-views-panel [:views-open?]
+          _ (with-pane! page [:toggle-pane :views] [:open-panes :views]
               #(readable! page theme "the Views pane" ".hud-views .panel-header" ".hud-views .panel-header"))
-          _ (with-pane! page :toggle-coworkers [:presence :pane-open?]
+          _ (with-pane! page [:toggle-pane :coworkers] [:open-panes :coworkers]
               #(readable! page theme "the Coworkers pane" ".hud-coworkers .panel-header" ".hud-coworkers .panel-header"))
-          _ (with-pane! page :toggle-repl [:repl :open?]
+          _ (with-pane! page [:toggle-repl] [:repl :open?]
               #(readable! page theme "the REPL pane" ".hud-repl .repl-header" ".hud-repl .repl-tab-label"))
           _ (harness/deliver! page {:type :host/notice :message "A notice to read in this theme."})
           _ (readable! page theme "a notice" ".hud-notices .notice" ".hud-notices .notice span")

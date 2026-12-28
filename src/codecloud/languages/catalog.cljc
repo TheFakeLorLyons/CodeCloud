@@ -199,6 +199,14 @@
         (get by-file-name file-name)
         (get by-extension extension))))
 
+(defn language-named
+  "The id :cpp for \"C++\" or c++, nil for an unknown name."
+  [language-name]
+  (let [spelled (string/lower-case (name language-name))]
+    (some (fn [{:keys [id label tag]}]
+            (when (some #(= spelled %) [(name id) (string/lower-case label) tag]) id))
+          (known-kinds))))
+
 (defn language-for
   "By file name, then extension, then shebang."
   [path first-line]

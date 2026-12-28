@@ -10,6 +10,12 @@
   (is (= "2 dependencies" (counting/counted 2 "dependency" "dependencies")))
   (is (= "0 lines" (counting/counted nil "line")) "no count counts as none"))
 
+(deftest long-lists-end-in-a-count
+  (is (= ["" "a, b" "a, b, and 2 more"] (map #(counting/some-of % 2) [[] ["a" "b"] ["a" "b" "c" "d"]]))))
+
+(deftest lines-are-named
+  (is (= ["line 4" "line 4" "lines 4-9"] (map #(counting/line-span 4 %) [nil 4 9]))))
+
 (deftest times-read-as-how-long-ago
   (let [now 10000000
         minute 60000

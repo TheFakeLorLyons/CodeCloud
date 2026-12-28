@@ -20,21 +20,28 @@
 
 (def closing-brackets #{")" "]" "}"})
 
+(defn closes-string?
+  "Whether a piece of a string, without its opening quote, holds its end."
+  [piece]
+  (boolean (re-find #"(?:^|[^\\])(?:\\\\)*\"$" piece)))
+
+(defn- depth-after [depth token]
+  (cond
+    (not= :bracket (nth token 0)) depth
+    (contains? closing-brackets (nth token 1)) (max 0 (dec depth))
+    :else (inc depth)))
+
 (defn bracket-step
   "[token-depth next-depth]. A closing bracket has the depth of its opening one."
-  [depth [kind text]]
-  (cond
-    (not= :bracket kind) [depth depth]
-    (contains? closing-brackets text) (let [closed (max 0 (dec depth))] [closed closed])
-    :else [depth (inc depth)]))
+  [depth token]
+  (let [next-depth (depth-after depth token)]
+    [(min depth next-depth) next-depth]))
 
 (defn line-bracket-depths
   "Nesting at the start of each line."
   [token-lines]
   (vec (take (count token-lines)
-             (reductions (fn [depth tokens] (reduce #(second (bracket-step %1 %2)) depth tokens))
-                         0
-                         token-lines))))
+             (reductions (fn [depth tokens] (reduce depth-after depth tokens)) 0 token-lines))))
 
 (defn colored
   "{:token-lines :depths}, what `marked-line` takes for each side."
@@ -59,7 +66,7 @@
         starts (into [0] breaks)]
     (map (fn [segment start tokens-of-row]
            (let [depth (reduce (fn [depth [kind shown column]]
-                                 (if (< column start) (second (bracket-step depth [kind shown])) depth))
+                                 (if (< column start) (depth-after depth [kind shown]) depth))
                                (or bracket-depth 0)
                                placed)]
              (assoc (line-marks/row-piece line start (get starts (inc segment)) (if (zero? segment) 0 indent))

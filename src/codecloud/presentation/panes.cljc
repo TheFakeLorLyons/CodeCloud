@@ -1,6 +1,7 @@
 (ns codecloud.presentation.panes
   "The dock of panes, on the right unless the UI is flipped."
-  (:require [codecloud.presentation.handling :refer [changed quietly remember]]))
+  (:require [codecloud.collections :as collections]
+            [codecloud.presentation.handling :refer [changed quietly remember]]))
 
 (def dock-defaults
   ":weights are each pane's share of the height."
@@ -14,20 +15,31 @@
 (defn shown-dock [state]
   (get state (dock-key state)))
 
-(def ^:private side-pane-paths
-  {:views [:views-open?]
-   :arrange [:arrange-open?]
-   :coworkers [:presence :pane-open?]
-   :assistant [:assistant :open?]})
+(def ids
+  "Top to bottom in the dock, which is also the order Escape closes them."
+  [:views :arrange :coworkers :tours])
 
-(defn- with-side-pane [state pane open?]
-  (cond-> (-> state (assoc :menu nil) (assoc-in (side-pane-paths pane) open?))
-    open? (update-in [(dock-key state) :minimized] disj pane)))
+(defn open? [{:keys [open-panes]} pane]
+  (contains? open-panes pane))
 
-(defn- side-pane-toggle [pane]
-  (fn [state]
-    (let [shown (with-side-pane state pane (not (get-in state (side-pane-paths pane))))]
-      (changed shown (remember (dock-key shown) (shown-dock shown))))))
+(defn opened
+  "Whole, even when it was minimized."
+  [state pane]
+  (-> (assoc state :menu nil)
+      (update :open-panes conj pane)
+      (update-in [(dock-key state) :minimized] disj pane)))
+
+(defn first-closed
+  "Without the topmost open pane. nil when none is open."
+  [{:keys [open-panes] :as state}]
+  (when-let [pane (some open-panes ids)]
+    (update state :open-panes disj pane)))
+
+(defn- toggle-pane [state pane]
+  (let [toggled (if (open? state pane)
+                  (update (assoc state :menu nil) :open-panes disj pane)
+                  (opened state pane))]
+    (changed toggled (remember (dock-key toggled) (shown-dock toggled)))))
 
 (defn dock-layout
   "Parts that aren't valid take their default."
@@ -35,7 +47,7 @@
   (let [{:keys [width weights minimized]} (when (map? layout) layout)
         narrowest 260
         widest 900]
-    {:width (if (number? width) (max narrowest (min widest width)) (:width dock-defaults))
+    {:width (if (number? width) (collections/clamp narrowest widest width) (:width dock-defaults))
      :weights (into {} (filter (fn [[pane weight]] (and (keyword? pane) (number? weight) (pos? weight)))) (when (map? weights) weights))
      :minimized (into #{} (filter keyword?) (when (coll? minimized) minimized))}))
 
@@ -49,8 +61,5 @@
                                        (update layout :minimized #(if (contains? % pane) (disj % pane) (conj % pane)))))
    :resize-dock (with-dock (fn [layout width] (assoc layout :width width)))
    :resize-panes (with-dock (fn [layout weights] (update layout :weights merge weights)))
-   :toggle-views-panel (side-pane-toggle :views)
-   :toggle-arrange-panel (side-pane-toggle :arrange)
-   :toggle-coworkers (side-pane-toggle :coworkers)
-   :open-coworkers (quietly #(with-side-pane % :coworkers true))
-   :toggle-assistant (side-pane-toggle :assistant)})
+   :toggle-pane toggle-pane
+   :open-pane (quietly opened)})

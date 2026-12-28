@@ -7,15 +7,19 @@
             [codecloud.presentation.display-settings :as display-settings]
             [codecloud.presentation.edit-session :as edit-session]
             [codecloud.presentation.editor-features :as editor-features]
+            [codecloud.presentation.file-texts :as file-texts]
             [codecloud.presentation.handling :refer [changed quietly send-effect unchanged with-notice]]
             [codecloud.presentation.jump-trail :as jump-trail]
             [codecloud.presentation.page :as page]
+            [codecloud.presentation.panes :as panes]
             [codecloud.presentation.presence-state :as presence-state]
             [codecloud.presentation.preview-state :as preview-state]
             [codecloud.presentation.repl-state :as repl-state]
             [codecloud.presentation.scene :as scene]
             [codecloud.presentation.search :as search]
             [codecloud.presentation.shown :as shown]
+            [codecloud.presentation.slide-view :as slide-view]
+            [codecloud.presentation.tour-state :as tour-state]
             [codecloud.presentation.visibility :as visibility]
             [codecloud.presentation.windows-state :as windows-state]))
 
@@ -64,7 +68,7 @@
   (update outcome :effects #(into [[:note-departure place]] %)))
 
 (defn- page-file-name [state namespace-id]
-  (source/file-name (:path (page/primary-file (get-in state [:snapshot :namespaces namespace-id])))))
+  (source/file-name (page/primary-path (get-in state [:snapshot :namespaces namespace-id]))))
 
 (defn- go-to-page [state namespace-id]
   (let [file-name (page-file-name state namespace-id)]
@@ -77,18 +81,62 @@
     (departing (folder-framing state directory)
                {:folder directory :label folder-name :description (str "the folder " folder-name)})))
 
+(defn- on-trail
+  "`step` is jump-trail/jumped or jump-trail/walked. A place in the cloud is
+  in the snapshot shown, unless it says otherwise."
+  [state step left reached]
+  (let [placed #(cond->> % (not (:tour %)) (merge {:snapshot-id (get-in state [:snapshot :id])}))]
+    (update state :jump-trail step (placed left) (placed reached))))
+
 (defn- with-jump
-  "Both places are in the snapshot shown, unless one says otherwise."
+  "During a tour a jump shows on the slide, and `with-tour-steps` notes it."
   [state left reached]
-  (let [placed #(merge {:snapshot-id (get-in state [:snapshot :id])} %)]
-    (cond-> state
-      left (update :jump-trail jump-trail/jumped (placed left) (placed reached)))))
+  (cond-> state
+    (and left (not (tour-state/touring? state))) (on-trail jump-trail/jumped left reached)))
+
+(defn- named-view
+  "The camera's own places have no name yet."
+  [state {:keys [namespace-id label] :as place}]
+  (let [on-page (some->> namespace-id (page-file-name state))]
+    (cond-> place
+      (nil? label) (assoc :label (or on-page "Earlier view") :description (or on-page "the earlier view")))))
 
 (defn- departed [state {:keys [from to]}]
-  (let [on-page (some->> (:namespace-id from) (page-file-name state))]
-    (unchanged (with-jump state
-                 (assoc from :label (or on-page "Earlier view") :description (or on-page "the earlier view"))
-                 to))))
+  (unchanged (on-trail state jump-trail/jumped (named-view state from) (named-view state to))))
+
+(defn with-tour-steps
+  "Puts each step on a tour on the trail, whatever took it: from slide to
+  slide, to a definition looked up, and into and out of the tour. `before`
+  is the state that the event of `outcome` came to."
+  [before {after :state :as outcome}]
+  (let [walked-already? (not (identical? (:jump-trail before) (:jump-trail after)))
+        returned? (and (get-in before [:tours :returning-to]) (not (get-in after [:tours :returning-to])))]
+    (if (or (tour-state/same-slide? before after) walked-already? returned?)
+      outcome
+      (let [left (tour-state/place before)
+            reached (tour-state/place after)]
+        (cond
+          (and left reached) (update outcome :state on-trail jump-trail/walked left reached)
+          reached (update outcome :effects conj [:note-departure reached])
+          :else (update outcome :effects conj [:note-return left]))))))
+
+(defn- show-made-by
+  "`place` made a part of a model. A file without a page opens in the editor."
+  [state {:keys [path line]} show-on-page]
+  (let [state (assoc (shown/stop-editing state) :menu nil)]
+    (if-let [namespace-id (some-> (:snapshot state) (file-texts/namespace-for-path path))]
+      (show-on-page state {:namespace-id namespace-id :path path :line line})
+      (changed state (send-effect :view/open-location {:path path :line line :column 1})))))
+
+(defn- bring-code-to-part
+  "Lifts the page that made it beside the model, at the line."
+  [state part place]
+  (show-made-by (assoc state :chosen-part part) place
+                (fn [state {:keys [namespace-id] :as location}]
+                  (let [[shown-state filter-effect] (shown/revealed state [namespace-id])
+                        [requested source-effect] (shown/request-sources (assoc shown-state :focused-id namespace-id) [namespace-id])]
+                    (changed requested filter-effect source-effect
+                             [:lift-beside (assoc location :window-id (:window-id part))])))))
 
 (defn- click-folder [state directory]
   (if (= directory (:lifted-folder state))
@@ -118,7 +166,18 @@
     (:menu state) (unchanged (assoc state :menu nil))
     (:windows-menu-open? state) (unchanged (assoc state :windows-menu-open? false))
     (:color-chooser state) (unchanged (assoc state :color-chooser nil))
+    (:chosen-part state) (unchanged (assoc state :chosen-part nil))
     :else (set-down-one state)))
+
+(defn- click-part
+  "Chooses it, which marks the lines that made it, unless the click closes
+  something first. `part` is {:window-id :name}."
+  [state part]
+  (let [before (dissoc state :chosen-part)
+        {closed :state effects :effects} (click-empty before)]
+    (if (and (= before closed) (empty? effects))
+      (unchanged (assoc state :chosen-part (when (not= part (:chosen-part state)) part)))
+      {:state closed :effects effects})))
 
 (defn- escape
   "Closes one thing at a time, innermost first."
@@ -127,23 +186,19 @@
     (:menu state) (unchanged (assoc state :menu nil))
     (:color-chooser state) (unchanged (assoc state :color-chooser nil))
     (get-in state [:find :open?]) (edit-session/close-find state)
+    (and (tour-state/touring? state) (not (:editing state))) (tour-state/step-out state)
     (edit-session/without-results state) (unchanged (edit-session/without-results state))
     (:editing state) (unchanged (shown/stop-editing state))
     (get-in state [:search :open?]) (unchanged (assoc state :search search/closed))
-    (:views-open? state) (unchanged (assoc state :views-open? false))
-    (:arrange-open? state) (unchanged (assoc state :arrange-open? false))
-    (get-in state [:presence :pane-open?]) (unchanged (assoc-in state [:presence :pane-open?] false))
-    (get-in state [:assistant :open?]) (unchanged (assoc-in state [:assistant :open?] false))
+    (seq (:open-panes state)) (unchanged (panes/first-closed state))
+    (:chosen-part state) (unchanged (assoc state :chosen-part nil))
     (or (get-in state [:presence :following])
         (get-in state [:presence :awaiting])) (unchanged (update state :presence presence-state/stopped))
     :else (set-down-one state)))
 
 ;; Jumps to definitions
 
-(defn- show-definition
-  "A location with :snapshot-id :working-tree leaves an earlier commit for
-  the code now."
-  [state {:keys [namespace-id snapshot-id] :as location}]
+(defn- fly-to-definition [state {:keys [namespace-id snapshot-id] :as location}]
   (let [{state :state snapshot-effects :effects} (if snapshot-id
                                                    (shown/select-snapshot (assoc state :playing? false) snapshot-id)
                                                    (unchanged state))
@@ -151,14 +206,58 @@
         [state source-effect] (shown/request-sources settled [namespace-id])]
     (apply changed state (concat snapshot-effects lift-effects [source-effect [:fly-to-line location]]))))
 
+(defn- show-definition
+  "On its page, or during a tour on the slide. A location with :snapshot-id
+  :working-tree leaves an earlier commit for the code now."
+  [state location]
+  (if (tour-state/touring? state)
+    (tour-state/look-up state location)
+    (fly-to-definition state location)))
+
 (defn show-place
   "A hidden page shows again and lifts. One in view is approached at the line."
   [state place]
-  (let [namespace-id (when (and (:path place) (:snapshot state)) (shown/namespace-for-path (:snapshot state) (:path place)))]
+  (let [namespace-id (when (and (:path place) (:snapshot state)) (file-texts/namespace-for-path (:snapshot state) (:path place)))]
     (cond
       (nil? namespace-id) (unchanged state)
       (not (contains? (:visible-ids state) namespace-id)) (visit-namespace state namespace-id)
       :else (show-definition state {:namespace-id namespace-id :path (:path place) :line (max 1 (or (:line place) 1))}))))
+
+(defn- leave-tour-for
+  "From a slide to a page of the code as it is now, shown again when it is
+  hidden."
+  [state {:keys [namespace-id] :as place}]
+  (let [slide (tour-state/place state)
+        {left :state tour-effects :effects} (tour-state/leave-tour state)
+        {now :state snapshot-effects :effects} (shown/select-snapshot (assoc left :playing? false) :working-tree)
+        [shown-state filter-effect] (shown/revealed now [namespace-id])]
+    {:state (cond-> shown-state slide (on-trail jump-trail/jumped slide place))
+     :effects (into (vec tour-effects) (concat snapshot-effects (when filter-effect [filter-effect])))}))
+
+(defn- leave-tour-for-page [state namespace-id]
+  (let [file-name (source/file-name (page/primary-path (get-in state [:working-snapshot :namespaces namespace-id])))]
+    (leave-tour-for state {:namespace-id namespace-id :label file-name :description file-name})))
+
+(defn- go-to-code
+  "From a slide to a line in the cloud."
+  [state location]
+  (let [{left :state effects :effects} (leave-tour-for state location)]
+    (update (fly-to-definition left location) :effects #(into effects %))))
+
+(defn- go-to-view
+  "From a slide that shows the cloud into it, to the same view. A part that
+  was lit stays lit."
+  [state]
+  (let [{:keys [window-id light]} (slide-view/wanted state)
+        {left :state effects :effects} (tour-state/leave-tour state)]
+    {:state (cond-> left (seq light) (assoc :chosen-part {:window-id window-id :name (first light)}))
+     :effects (conj (vec effects) [:look-as-slide])}))
+
+(defn- go-to-made-by [state place]
+  (show-made-by state place
+                (fn [state {:keys [path] :as location}]
+                  (let [file-name (source/file-name path)]
+                    (departing (show-place state place) (assoc location :label file-name :description file-name))))))
 
 (defn- left-place
   "{:path :line :view :name}, or nil without a line."
@@ -182,8 +281,7 @@
   "None on a page without an adapter."
   [state {written-name :name :keys [namespace-id language-id]}]
   (when-not (editor-features/reads-through-editor? language-id)
-    (definitions/exact-choices (:visible-snapshot state) namespace-id written-name most-choices)))
-
+    (definitions/exact-choices (shown/name-snapshot state) namespace-id written-name most-choices)))
 
 (defn- offer-definitions [state {written-name :name :keys [namespace-id x y from]} found]
   (let [state (update state :preview preview-state/released :pointer)]
@@ -204,10 +302,11 @@
 
 (defn- jump-by-name
   "Only offers matches on pages out of reach, which may be something else."
-  [{snapshot :visible-snapshot :as state} {written-name :name :keys [namespace-id] :as request}]
-  (if-let [likely (seq (definitions/choices snapshot namespace-id written-name most-choices))]
-    (jump-among state request (vec likely))
-    (offer-definitions state request (definitions/distant-choices snapshot namespace-id written-name most-choices))))
+  [state {written-name :name :keys [namespace-id] :as request}]
+  (let [snapshot (shown/name-snapshot state)]
+    (if-let [likely (seq (definitions/choices snapshot namespace-id written-name most-choices))]
+      (jump-among state request (vec likely))
+      (offer-definitions state request (definitions/distant-choices snapshot namespace-id written-name most-choices)))))
 
 (defn- as-now
   "Where the code now has `definition`, from the snapshot `then`, on the
@@ -258,7 +357,7 @@
       :else (jump-by-name state request))))
 
 (defn- jump-to-name [state request]
-  (if (shown/history? state)
+  (if (and (shown/history? state) (not (tour-state/touring? state)))
     (jump-from-history state request)
     (jump-from-now state request)))
 
@@ -270,7 +369,7 @@
 (defn- cloud-location
   "From the host's zero-based place, nil outside the pages shown."
   [state {:keys [path line]}]
-  (when-let [page-id (editor-features/page-holding (:visible-snapshot state) path)]
+  (when-let [page-id (editor-features/page-holding (shown/name-snapshot state) path)]
     {:namespace-id page-id :path path :line (inc line) :name (source/file-name path)}))
 
 (defn- take-editor-definition
@@ -349,15 +448,19 @@
 
 (defn- travel
   "`trail` is the trail after the step. A place in a commit still to be
-  read is reached once that shows."
-  [state {:keys [snapshot-id] :as place} trail]
-  (let [selected (-> state
-                     (assoc :menu nil :jump-trail trail :playing? false)
-                     (update :preview preview-state/released :pointer)
-                     (shown/select-snapshot (or snapshot-id (get-in state [:snapshot :id]))))]
-    (if (shown/awaiting-snapshot? (:state selected))
-      (assoc-in selected [:state :awaited-place] place)
-      (reaching selected place))))
+  read is reached once that shows, and one in the cloud ends a tour."
+  [state {:keys [snapshot-id tour] :as place} trail]
+  (let [stepped (-> state
+                    (assoc :menu nil :jump-trail trail :playing? false)
+                    (update :preview preview-state/released :pointer))]
+    (if tour
+      (tour-state/return-to stepped place)
+      (let [{in-cloud :state tour-effects :effects} (tour-state/leave-tour stepped)
+            selected (update (shown/select-snapshot in-cloud (or snapshot-id (get-in state [:snapshot :id])))
+                             :effects #(into (vec tour-effects) %))]
+        (if (shown/awaiting-snapshot? (:state selected))
+          (assoc-in selected [:state :awaited-place] place)
+          (reaching selected place))))))
 
 (defn reach-awaited
   "Only in the commit it belongs to, since another may show meanwhile."
@@ -398,7 +501,7 @@
     (changed asked effect)))
 
 (defn- preview-likely [state {written-name :name :keys [namespace-id] :as request}]
-  (if-let [found (seq (definitions/choices (:visible-snapshot state) namespace-id written-name most-choices))]
+  (if-let [found (seq (definitions/choices (shown/name-snapshot state) namespace-id written-name most-choices))]
     (open-preview state request found)
     (show-hover state request)))
 
@@ -421,7 +524,7 @@
   "Only if the pointer still rests on the name."
   [state {written-name :name :as request} place]
   (let [location (when place (cloud-location state place))
-        definition (when location (definitions/definition-at (:visible-snapshot state) location written-name))]
+        definition (when location (definitions/definition-at (shown/name-snapshot state) location written-name))]
     (cond
       (not= (place-of request) (:pointed-name state)) (unchanged state)
       definition (open-preview state request [definition])
@@ -444,8 +547,14 @@
           :visit-namespace visit-namespace
           :go-to-page go-to-page
           :go-to-folder go-to-folder
+          :go-to-code go-to-code
+          :go-to-view go-to-view
+          :leave-tour-for-page leave-tour-for-page
           :departed departed
           :click-empty click-empty
+          :click-part click-part
+          :bring-code-to-part bring-code-to-part
+          :go-to-made-by go-to-made-by
           :escape escape
           :show-definition show-definition
           :show-place show-place

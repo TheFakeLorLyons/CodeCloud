@@ -1,6 +1,7 @@
 (ns codecloud.presentation.clojure-format
   "Indents Clojure as cljfmt does by default, which is what Calva uses."
   (:require [clojure.string :as string]
+            [codecloud.model.source :as source]
             [codecloud.presentation.highlight :as highlight]))
 
 (def ^:private indentation-rules
@@ -33,7 +34,7 @@
 
 (defn- rules-for [head-name]
   (when head-name
-    (let [unqualified (subs head-name (inc (or (string/last-index-of head-name "/") -1)))]
+    (let [unqualified (name (symbol head-name))]
       (or (get indentation-rules unqualified)
           (some (fn [[pattern rules]] (when (re-find pattern unqualified) rules)) named-rules)))))
 
@@ -42,12 +43,9 @@
 (defn- list-bracket? [bracket]
   (contains? #{"(" "#("} bracket))
 
-(defn- closes-string? [piece]
-  (boolean (re-find #"(?:^|[^\\])(?:\\\\)*\"$" piece)))
-
 (defn- opens-string? [text]
   (and (re-find #"^#?\"" text)
-       (not (closes-string? (string/replace-first text #"^#?\"" "")))))
+       (not (highlight/closes-string? (string/replace-first text #"^#?\"" "")))))
 
 (defn- element [column first-in-line? head-name]
   {:column column :first-in-line? first-in-line? :name head-name})
@@ -68,7 +66,7 @@
           (= :space kind) reading
           (= :comment kind) reading
 
-          in-string? (cond-> reading (closes-string? text) (assoc :in-string? false))
+          in-string? (cond-> reading (highlight/closes-string? text) (assoc :in-string? false))
 
           (contains? #{:reader :discard} kind)
           (if (pos? pending)
@@ -126,9 +124,6 @@
       (+ (:column frame) (count (:bracket frame))))
     0))
 
-(defn- leading-width [line]
-  (count (re-find #"^[ \t]*" line)))
-
 (defn- reindented-line [line width]
   (let [content (string/trim line)]
     (if (= "" content) "" (str (apply str (repeat width " ")) content))))
@@ -161,7 +156,7 @@
           (recur (inc line)
                  (if (= written original) result (assoc result line written))
                  (read-line-tokens reading (nth token-lines (- line start))
-                                   (- (leading-width written) (leading-width original)))))))))
+                                   (- (source/indentation written) (source/indentation original)))))))))
 
 (defn form-start
   "The nearest line at or above `line` that opens a form at its first column."
@@ -228,11 +223,6 @@
       (whitespace? (subs text index (inc index))) (recur (inc index) seen)
       :else (recur (inc index) (inc seen)))))
 
-(defn- position-at [text offset]
-  (let [head (subs text 0 offset)
-        line-start (inc (or (string/last-index-of head "\n") -1))]
-    [(count (filter #(= \newline %) head)) (- offset line-start)]))
-
 (defn caret-after-change
   "Where the caret belongs once whitespace changed: beside the same
   character, or on a blank line, the same distance below the code above."
@@ -245,15 +235,15 @@
         line-text (nth before line)]
     (cond
       (not (string/blank? (subs line-text 0 column)))
-      (position-at text-after past-kept)
+      (source/position-at text-after past-kept)
 
       (string/blank? line-text)
       (let [lines-down (count (filter #(= \newline %) (subs text-before (offset-past text-before kept) offset)))
-            [code-line] (position-at text-after past-kept)
+            [code-line] (source/position-at text-after past-kept)
             target-line (min (dec (count after)) (+ code-line lines-down))]
         [target-line (min column (count (nth after target-line)))])
 
       :else
-      (position-at text-after (or (some #(when-not (whitespace? (subs text-after % (inc %))) %)
-                                        (range past-kept (count text-after)))
-                                  (count text-after))))))
+      (source/position-at text-after (or (some #(when-not (whitespace? (subs text-after % (inc %))) %)
+                                               (range past-kept (count text-after)))
+                                         (count text-after))))))

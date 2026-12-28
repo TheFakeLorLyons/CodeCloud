@@ -107,9 +107,12 @@
    ["N" "Code or names"]
    ["L" "Show or hide the dependency lines"]
    ["A" "Arrange"]
+   ["V" "Views"]
+   ["C" "Coworkers"]
    ["R" "REPL"]
-   ["Q" "Assistant"]
    ["G" "Grid"]
+   ["T" "Tours"]
+   ["H" "Auto-hide the toolbars"]
    ["F" "Follow an agent, or stop following"]
    ["[ ]" "Spacing"]
    ["?" "Legend"]])
@@ -119,8 +122,7 @@
   (list
    [:header.panel-header
     [:h2 "Legend"]
-    [:button.icon-button {:aria-label "Close the legend" :on-click #(dispatch [:toggle-legend])}
-     icons/close]]
+    (icons/button "Close the legend (?)" icons/close #(dispatch [:toggle-legend]))]
    (when (seq layer-contexts)
      (let [coloring (layers/coloring-keys layer-registry active-layers)]
        (for [layer layer-registry

@@ -12,7 +12,7 @@
 (def ^:private puff-attributes
   "Name and size of what holds one value per puff."
   {"puffCenter" 3
-   "position" 3
+   "puffShift" 2
    "puffSize" 1
    "puffSeed" 1
    "puffAlpha" 1
@@ -26,7 +26,6 @@
         :fragmentShader shaders/folder-puff-fragment
         :transparent true
         :depthWrite false
-        :depthTest false
         :uniforms #js {:time #js {:value 0.0}
                        :motion #js {:value 1.0}
                        :plain #js {:value 0.0}}}))
@@ -36,23 +35,16 @@
    :material (folder-material)
    :drawn (atom {:mesh nil :capacity 0 :written nil :extents {} :tints {}})})
 
-(defn- puff-geometry [puff-capacity]
-  (let [vertex-count (* 4 puff-capacity)
-        corners (js/Float32Array. (* 2 vertex-count))
-        indices (js/Uint32Array. (* 6 puff-capacity))
-        ^js geometry (three/BufferGeometry.)
-        corner-offsets [[-1 -1] [1 -1] [1 1] [-1 1]]]
-    (dotimes [puff puff-capacity]
-      (doseq [[corner-index [corner-x corner-y]] (map-indexed vector corner-offsets)]
-        (let [vertex (+ (* 4 puff) corner-index)]
-          (aset corners (* 2 vertex) corner-x)
-          (aset corners (inc (* 2 vertex)) corner-y)))
-      (doseq [[slot corner-index] (map-indexed vector [0 1 2 0 2 3])]
-        (aset indices (+ (* 6 puff) slot) (+ (* 4 puff) corner-index))))
+(defn- puff-geometry
+  "A square, drawn once for each puff."
+  [puff-capacity]
+  (let [^js geometry (three/InstancedBufferGeometry.)]
+    (.setAttribute geometry "position" (three/BufferAttribute. (js/Float32Array. 12) 3))
+    (.setAttribute geometry "corner" (three/BufferAttribute. (js/Float32Array. #js [-1 -1 1 -1 1 1 -1 1]) 2))
+    (.setIndex geometry (three/BufferAttribute. (js/Uint16Array. #js [0 1 2 0 2 3]) 1))
     (doseq [[attribute-name item-size] puff-attributes]
-      (.setAttribute geometry attribute-name (planes/dynamic-attribute three/BufferAttribute item-size vertex-count)))
-    (.setAttribute geometry "corner" (three/BufferAttribute. corners 2))
-    (.setIndex geometry (three/BufferAttribute. indices 1))
+      (.setAttribute geometry attribute-name
+                     (planes/dynamic-attribute three/InstancedBufferAttribute item-size puff-capacity)))
     geometry))
 
 (defn- seeded [text salt]
@@ -82,7 +74,8 @@
                 :seed (seeded path (str "seed" billow))}))))
 
 (defn folder-extent
-  "`members` are {:position :radius}."
+  "`members` are {:position :radius}, with the :shift of one in a row, which
+  the camera swings around its place."
   [members]
   (let [member-count (count members)
         [total-x total-y total-z] (reduce (fn [[sum-x sum-y sum-z] {[x y z] :position}]
@@ -94,8 +87,10 @@
         center-z (/ total-z member-count)
         least-radius 1]
     {:center [center-x center-y center-z]
-     :radius (reduce (fn [largest {[x y z] :position :keys [radius]}]
-                       (max largest (+ radius (js/Math.hypot (- x center-x) (- y center-y) (- z center-z)))))
+     :radius (reduce (fn [largest {[x y z] :position [across rise] :shift :keys [radius]}]
+                       (max largest (+ radius
+                                       (js/Math.hypot across rise)
+                                       (js/Math.hypot (- x center-x) (- y center-y) (- z center-z)))))
                      least-radius
                      members)}))
 
@@ -104,11 +99,12 @@
   [path members {:keys [center radius]} alpha]
   (let [presence (reduce max 0 (map :presence members))
         [center-x center-y center-z] center
-        member-puffs (map (fn [{:keys [id position presence] page-radius :radius}]
+        member-puffs (map (fn [{:keys [id position shift presence] page-radius :radius}]
                             (let [{[jitter-x jitter-y jitter-z] :jitter size :size seed :seed} (member-puff-shape id)]
                               {:center [(+ (nth position 0) (* 0.3 page-radius jitter-x))
                                         (+ (nth position 1) (* 0.2 page-radius jitter-y))
                                         (+ (nth position 2) (* 0.3 page-radius jitter-z))]
+                               :shift shift
                                :size (* page-radius size)
                                :seed seed
                                :alpha (* alpha presence)}))
@@ -196,18 +192,16 @@
         night-alpha 0.6]
     (* (or presence 1) (+ day-alpha (* night (- night-alpha day-alpha))))))
 
-(defn- write-corners! [^js vertex-array puff-index values]
+(defn- write-values! [^js puff-array puff-index values]
   (let [item-size (count values)
-        first-vertex (* 4 puff-index)]
-    (dotimes [corner 4]
-      (let [base (* item-size (+ first-vertex corner))]
-        (dotimes [slot item-size]
-          (aset vertex-array (+ base slot) (nth values slot)))))))
+        start (* item-size puff-index)]
+    (dotimes [slot item-size]
+      (aset puff-array (+ start slot) (nth values slot)))))
 
 (defn- write-puffs! [^js geometry clouds]
   (let [array-of (fn [attribute-name] (.-array (.getAttribute geometry attribute-name)))
         centers (array-of "puffCenter")
-        positions (array-of "position")
+        shifts (array-of "puffShift")
         sizes (array-of "puffSize")
         seeds (array-of "puffSeed")
         alphas (array-of "puffAlpha")
@@ -218,15 +212,15 @@
                              (let [{:keys [light shade]} colors
                                    [cloud-x cloud-y cloud-z] (:center extent)
                                    cloud-frame [cloud-x cloud-y cloud-z (:radius extent)]]
-                               (reduce (fn [index {:keys [center size seed alpha]}]
-                                         (write-corners! centers index center)
-                                         (write-corners! positions index center)
-                                         (write-corners! sizes index [size])
-                                         (write-corners! seeds index [seed])
-                                         (write-corners! alphas index [alpha])
-                                         (write-corners! lights index light)
-                                         (write-corners! shades index shade)
-                                         (write-corners! frames index cloud-frame)
+                               (reduce (fn [index {:keys [center shift size seed alpha]}]
+                                         (write-values! centers index center)
+                                         (write-values! shifts index (or shift [0 0]))
+                                         (aset sizes index size)
+                                         (aset seeds index seed)
+                                         (aset alphas index alpha)
+                                         (write-values! lights index light)
+                                         (write-values! shades index shade)
+                                         (write-values! frames index cloud-frame)
                                          (inc index))
                                        puff-index
                                        puffs)))
@@ -234,7 +228,7 @@
                            clouds)]
     (doseq [attribute-name (keys puff-attributes)]
       (set! (.-needsUpdate (.getAttribute geometry attribute-name)) true))
-    (.setDrawRange geometry 0 (* 6 puff-count))))
+    (set! (.-instanceCount geometry) puff-count)))
 
 (defn- write-clouds!
   "Returns {path {:center :radius}}."

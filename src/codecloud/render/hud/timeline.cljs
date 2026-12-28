@@ -39,17 +39,13 @@
             {:root (dom/element
                     [:footer.hud-timeline {:aria-label "History"}
                      [:button.icon-button.play-button {:on-click #(dispatch [:toggle-playback])}]
-                     [:button.icon-button {:aria-label "Older commit" :title "Older commit (Left arrow)"
-                                           :on-click #(dispatch [:step-history -1])}
-                      icons/step-back]
+                     (icons/button "Older commit (Left arrow)" icons/step-back #(dispatch [:step-history -1]))
                      [:div.timeline-track {:on-click (fn [^js event] (click-nearest! (.-currentTarget event) event))}
                       [:div.timeline-line]
                       [:div.timeline-ticks]
                       [:button.timeline-now {:on-click #(dispatch [:select-snapshot :working-tree])
                                              :title "The files as they are now"} "Now"]]
-                     [:button.icon-button {:aria-label "Newer commit" :title "Newer commit (Right arrow)"
-                                           :on-click #(dispatch [:step-history 1])}
-                      icons/step-forward]
+                     (icons/button "Newer commit (Right arrow)" icons/step-forward #(dispatch [:step-history 1]))
                      [:p.timeline-caption {:aria-live "polite"} ""]])})
    :update (fn [{:keys [root dispatch shown]} {:keys [commits history-status requested-snapshot-id playing?] :as state}]
              (dom/toggle-class! root "is-hidden" (not= :ready history-status))

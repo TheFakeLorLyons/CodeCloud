@@ -1,6 +1,7 @@
 (ns codecloud.presentation.zoom
   "Zoom math: apparent size on screen, and when the editor and the cloud
-  hand over to each other.")
+  hand over to each other."
+  (:require [codecloud.collections :as collections]))
 
 (defn- half-angle-tangent [vertical-field-of-view-degrees]
   (Math/tan (/ (* vertical-field-of-view-degrees Math/PI) 360)))
@@ -15,10 +16,6 @@
   [target-pixels vertical-field-of-view-degrees viewport-height]
   (/ viewport-height (* 2 target-pixels (half-angle-tangent vertical-field-of-view-degrees))))
 
-(defn smoothstep [edge-start edge-end value]
-  (let [fraction (max 0.0 (min 1.0 (double (/ (- value edge-start) (- edge-end edge-start)))))]
-    (* fraction fraction (- 3 (* 2 fraction)))))
-
 (def magnification-percents
   "For a grid cell. The least, the usual, the most, and one step."
   {:least 50 :usual 100 :most 300 :step 10})
@@ -26,7 +23,7 @@
 (defn bounded-percent [percent]
   (let [{:keys [least usual most]} magnification-percents]
     (if (and (number? percent) (not (NaN? percent)))
-      (max least (min most (Math/round (double percent))))
+      (collections/clamp least most (Math/round (double percent)))
       usual)))
 
 (def ^:private font-zoom-step
@@ -39,7 +36,7 @@
   [threshold-percent]
   (let [;; VS Code stops font zoom out at half size, five steps down.
         deepest-zoom-out 5
-        clamped (max 100 (min 200 threshold-percent))
+        clamped (collections/clamp 100 200 threshold-percent)
         shrink (- 1 (/ 100 clamped))
         tolerance 0.000001]
     (min deepest-zoom-out
@@ -51,7 +48,7 @@
 (defn arrival-text-scale
   "The size of code where the cloud picks up from the editor."
   [threshold-percent]
-  (/ 100 (max 100 (min 200 threshold-percent))))
+  (/ 100 (collections/clamp 100 200 threshold-percent)))
 
 (defn zoom-out-press
   "{:action :text-scale}, :action being :shrink or :open-cloud."

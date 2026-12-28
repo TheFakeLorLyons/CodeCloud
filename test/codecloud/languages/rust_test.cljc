@@ -1,12 +1,12 @@
 (ns codecloud.languages.rust-test
   (:require [clojure.string :as string]
             [clojure.test :refer [deftest is testing]]
+            [codecloud.fixtures :as fixtures]
             [codecloud.languages :as languages]
             [codecloud.languages.lexer :as lexer]
             [codecloud.languages.catalog :as catalog]
             [codecloud.languages.names :as names]
             [codecloud.model.facts :as facts]
-            [codecloud.model.snapshot :as snapshot]
             [codecloud.model.uses :as uses]
             [codecloud.presentation.definitions :as definitions]))
 
@@ -121,7 +121,7 @@
 (defn- built
   "Of {path lines}."
   [files]
-  (snapshot/build-snapshot (mapv (fn [[path lines]] (languages/analyze-file path (string/join "\n" lines) {})) files)
+  (fixtures/build-snapshot (mapv (fn [[path lines]] (languages/analyze-file path (string/join "\n" lines) {})) files)
                            {:id "a" :label "a" :time 0}))
 
 (defn- edges-in [snapshot]

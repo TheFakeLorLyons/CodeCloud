@@ -8,6 +8,7 @@
             [codecloud.presentation.definitions :as definitions]
             [codecloud.presentation.display-settings :as display-settings]
             [codecloud.presentation.editing-state :as editing-state]
+            [codecloud.presentation.file-texts :as file-texts]
             [codecloud.presentation.highlight :as highlight]
             [codecloud.presentation.inspection :as inspection]
             [codecloud.presentation.page :as page]
@@ -15,7 +16,6 @@
             [codecloud.presentation.shown :as shown]
             [codecloud.render.camera :as camera]
             [codecloud.render.editing-view :as editing-view]
-            [codecloud.render.grid :as grid]
             [codecloud.render.lru :as lru]
             [codecloud.render.page-text :as page-text]
             [codecloud.render.pages :as pages]
@@ -49,26 +49,33 @@
                        files-kept)))))
 
 (defn- file-tokens
-  "{:token-lines :depths :language-id}, or nil before the text arrives."
-  [app {:keys [id node origin]}]
+  "{:token-lines :depths :language-id}, or nil before the text arrives. A
+  slide's hit has the :lines and :language-id it is on."
+  [app {:keys [id node origin lines] :as hit}]
   (let [state @(:state app)
         path (:path origin)
-        language-id (page/file-language node path)
-        source (or (get-in state [:buffers path :lines])
-                   (some #(when (= path (:path %)) (:text %)) (shown/source-of state id)))]
+        language-id (or (:language-id hit) (page/file-language node path))
+        source (or lines
+                   (get-in state [:buffers path :lines])
+                   (some #(when (= path (:path %)) (:text %)) (file-texts/source-of state id)))]
     (when source
       (assoc (lexed! app path language-id source) :language-id language-id))))
 
 (defn- inspection-at
-  "{:namespace-id :path :token :name :lights :depths :language-id}, or nil."
-  [app {:keys [id origin page local] :as hit}]
+  "{:page-id :proposed? :namespace-id :path :zoom :token :name :lights
+  :depths :language-id}, or nil."
+  [app {:keys [id origin page local proposed? zoom] :or {zoom 1} :as hit}]
   (when-let [{:keys [token-lines depths language-id]} (file-tokens app hit)]
     (when-let [position (editing-view/character-position page local (:path origin) token-lines)]
-      (let [snapshot (:visible-snapshot @(:state app))
+      (let [namespace-id (:namespace-id hit id)
+            snapshot (shown/name-snapshot @(:state app))
             named (inspection/name-at token-lines position language-id)
-            defined? (fn [written] (seq (definitions/choices snapshot id written 1)))]
-        {:namespace-id id
+            defined? (fn [written] (seq (definitions/choices snapshot namespace-id written 1)))]
+        {:page-id id
+         :proposed? proposed?
+         :namespace-id namespace-id
          :path (:path origin)
+         :zoom zoom
          :token (or named (inspection/token-at token-lines position))
          :name (:name named)
          :lights (inspection/lights token-lines position {:defined? defined? :language-id language-id})
@@ -77,17 +84,23 @@
          :language-id language-id}))))
 
 (defn name-place
-  "{:name :path :line :column :language-id}, zero-based, or nil."
-  [app {:keys [origin page local] :as hit}]
+  "{:name :path :line :column :language-id}, zero-based, for a click. Only
+  the :name of a word that the lexer doesn't mark as one, or in lines that
+  are only proposed, which the editor doesn't have. nil without either."
+  [app {:keys [origin page local proposed?] :as hit}]
   (when-let [{:keys [token-lines language-id]} (file-tokens app hit)]
     (when-let [position (editing-view/character-position page local (:path origin) token-lines)]
-      (when-let [{written :name :keys [line start]} (inspection/name-at token-lines position language-id)]
-        {:name written :path (:path origin) :line line :column start :language-id language-id}))))
+      (let [{written :name :keys [line start]} (inspection/name-at token-lines position language-id)]
+        (cond
+          (and written proposed?) {:name written :language-id language-id}
+          written {:name written :path (:path origin) :line line :column start :language-id language-id}
+          :else (when-let [word (inspection/word-at token-lines position language-id)]
+                  {:name word}))))))
 
 (defn- subject [inspection]
   (when inspection
     (let [{:keys [line start]} (:token inspection)]
-      [(:namespace-id inspection) (:path inspection) line start])))
+      [(:page-id inspection) (:proposed? inspection) (:path inspection) line start])))
 
 (defn- show-inspection!
   "Asks for a preview when the token changed."
@@ -99,10 +112,10 @@
       (let [{:keys [x y]} (:pointer @(:frame app))]
         (cond
           (:name current) (dispatch! [:preview-name (assoc (select-keys current [:namespace-id :name :path :language-id])
-                                                           :line (get-in current [:token :line])
+                                                           :line (when-not (:proposed? current) (get-in current [:token :line]))
                                                            :column (get-in current [:token :start])
                                                            :x x :y y
-                                                           :zoom (:zoom (grid/cell-at app x y) 1))])
+                                                           :zoom (:zoom current))])
           (:name previous) (dispatch! [:end-preview]))))))
 
 (defn refresh!
@@ -124,7 +137,7 @@
   {:meshes (atom []) :drawn (atom nil)})
 
 (defn- glow-mesh []
-  (let [^js mesh (three/Mesh. planes/unit-plane (three/MeshBasicMaterial. #js {:transparent true :depthTest false
+  (let [^js mesh (three/Mesh. planes/unit-plane (three/MeshBasicMaterial. #js {:transparent true
                                                                                :depthWrite false :opacity 0}))]
     ;; After the text tiles, which draw at 2.
     (set! (.-renderOrder mesh) 3)
@@ -222,14 +235,15 @@
 
 (defn update! [layer app theme-name]
   (let [{:keys [inspection]} @(:frame app)
-        page-object (when inspection (pages/page-of (:page-layer app) (:namespace-id inspection)))
+        page-object (when inspection
+                      (pages/page-with-lines (:page-layer app) (:page-id inspection) (:proposed? inspection)))
         text-showing 0.4]
     (if-not (and page-object (> (:text-share page-object 0) text-showing) (seq (:lights inspection)))
       (when @(:drawn layer) (hide! layer))
       (let [state @(:state app)
             editor-font (camera/editor-font state)
             code-colors (display-settings/shown-code-colors state)
-            level (page-text/tile-level (:pixels-per-unit page-object) (.getPixelRatio ^js (:renderer app)))
+            level (page-text/tile-level (:pixels-per-unit page-object) {:device-pixel-ratio (.getPixelRatio ^js (:renderer app))})
             drawn-key [(subject inspection) (:lights inspection) level theme-name code-colors editor-font
                        (get-in page-object [:visual :geometry])]
             line-count (if (= drawn-key (:key @(:drawn layer)))

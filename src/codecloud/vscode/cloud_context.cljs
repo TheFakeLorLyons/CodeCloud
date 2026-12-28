@@ -1,53 +1,49 @@
 (ns codecloud.vscode.cloud-context
   "What the hub's cloud tools read: the open cloud used last, or the
   workspace read in the background."
-  (:require [codecloud.io.analyzer :as analyzer]
+  (:require [codecloud.agents.cloud-tools.tours :as tour-tools]
+            [codecloud.io.analyzer :as analyzer]
             [codecloud.io.files :as files]
             [codecloud.io.task :as task]
             [codecloud.model.config :as config]
+            [codecloud.vscode.agent-edits :as agent-edits]
             [codecloud.vscode.api :as api]
             [codecloud.vscode.api.folders :as folders]
             [codecloud.vscode.clouds :as clouds]
             [codecloud.vscode.session.common :as session-common]
+            [codecloud.vscode.tours :as tours]
             ["path" :as path]))
 
 (defn create []
   (atom nil))
 
-(defn- read-snapshot
-  "Waits for the first reading, up to a while."
-  [{:keys [state]}]
-  (let [patience-milliseconds 60000]
-    (if-let [snapshot (:working-snapshot @state)]
-      (task/resolved snapshot)
-      (js/Promise.
-       (fn [fulfill reject]
-         (let [watch-key (gensym "agent-snapshot")
-               timer (js/setTimeout (fn []
-                                      (remove-watch state watch-key)
-                                      (reject (js/Error. "The cloud is still reading the codebase. Ask again in a moment.")))
-                                    patience-milliseconds)]
-           (add-watch state watch-key
-                      (fn [_key _reference _previous current]
-                        (when-let [snapshot (:working-snapshot current)]
-                          (js/clearTimeout timer)
-                          (remove-watch state watch-key)
-                          (fulfill snapshot))))))))))
+(defn- files-context
+  "What a cloud's folder holds, and how the tools read and write in it."
+  [{:keys [index] :as host} root]
+  (let [read-text (session-common/text-reader {:root-directory root})
+        guide-file (tours/guide-file host)]
+    {:root root
+     :workspace-roots (folders/workspace-folder-paths)
+     :tours (into [] (keep #(files/path-within root %)) @(:tours index))
+     :read-text #(if (= tour-tools/guide-path %) (files/read-text guide-file) (read-text %))
+     :write-text! (fn [relative-path text]
+                    (if ((session-common/unsaved-text-finder root) relative-path)
+                      (task/rejected (js/Error. (str relative-path " has unsaved changes in the person's editor. Ask them to save it first.")))
+                      (agent-edits/write-text! host (files/absolute-path root relative-path) text)))}))
 
-(defn- session-context [{:keys [carets]} {:keys [cloud-file root-directory state] :as open-session}]
-  (task/then (read-snapshot open-session)
+(defn- session-context [{:keys [carets] :as host} {:keys [cloud-file root-directory state] :as open-session}]
+  (task/then (session-common/once-read open-session :working-snapshot)
              (fn [snapshot]
-               (let [{:keys [configuration focus visible?]} @state]
-                 {:snapshot snapshot
-                  :cloud-name (clouds/cloud-name cloud-file)
-                  :root root-directory
-                  :workspace-roots (folders/workspace-folder-paths)
-                  :named-views (or (:views configuration) {})
-                  :focus focus
-                  :open? true
-                  :visible? visible?
-                  :carets @carets
-                  :read-text (session-common/text-reader open-session)}))))
+               (let [{:keys [configuration focus visible? tour]} @state]
+                 (merge (files-context host root-directory)
+                        {:snapshot snapshot
+                         :cloud-name (clouds/cloud-name cloud-file)
+                         :named-views (or (:views configuration) {})
+                         :focus focus
+                         :given (some-> tour (select-keys [:path :answers :made]))
+                         :open? true
+                         :visible? visible?
+                         :carets @carets})))))
 
 (defn- background-reading!
   "Resolves to {:snapshot :configuration}. Calls close together share one reading."
@@ -82,16 +78,14 @@
           root (if cloud-file (path/dirname cloud-file) workspace-root)]
       (task/then (background-reading! host root cloud-file)
                  (fn [{:keys [snapshot configuration]}]
-                   {:snapshot snapshot
-                    :cloud-name (if cloud-file (clouds/cloud-name cloud-file) (path/basename root))
-                    :root root
-                    :workspace-roots (folders/workspace-folder-paths)
-                    :named-views (or (:views configuration) {})
-                    :focus nil
-                    :open? false
-                    :visible? false
-                    :carets @carets
-                    :read-text (session-common/text-reader {:root-directory root})})))
+                   (merge (files-context host root)
+                          {:snapshot snapshot
+                           :cloud-name (if cloud-file (clouds/cloud-name cloud-file) (path/basename root))
+                           :named-views (or (:views configuration) {})
+                           :focus nil
+                           :open? false
+                           :visible? false
+                           :carets @carets}))))
     (task/resolved nil)))
 
 (defn current

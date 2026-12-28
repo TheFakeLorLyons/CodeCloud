@@ -4,6 +4,7 @@
             [codecloud.presentation.arranging :as arranging]
             [codecloud.presentation.layer-coloring :as layer-coloring]
             [codecloud.presentation.pairing :as pairing]
+            [codecloud.presentation.panes :as panes]
             [codecloud.render.dom :as dom]
             [codecloud.render.hud.dock :as dock]
             [codecloud.render.hud.swatches :as swatches]
@@ -110,10 +111,7 @@
 
 (defn- arrange-content [dispatch {:keys [arrangement header-mode] :as state} headers?]
   (list
-   [:header.panel-header
-    [:h2 "Arrange"]
-    (dock/minimize-button dispatch :arrange)
-    [:button.icon-button {:aria-label "Close" :on-click #(dispatch [:toggle-arrange-panel])} icons/close]]
+   (dock/pane-header dispatch :arrange "Arrange")
    [:section.arrange-section
     [:h3 "Place pages by"]
     (option-buttons dispatch arrangement/arrangements arrangement :set-arrangement)]
@@ -152,11 +150,10 @@
             (let [root (dom/element [:aside.hud-arrange {:aria-label "Arrange"}])]
               (typing/keep-used-keys! root)
               {:root root}))
-   :update (fn [{:keys [root dispatch shown]} {:keys [arrange-open? arrangement header-mode layer-registry layer-contexts snapshot]
+   :update (fn [{:keys [root dispatch shown]} {:keys [arrangement header-mode layer-registry layer-contexts snapshot]
                                                  cloud-spread :spread
                                                  :as state}]
-             (dom/toggle-class! root "is-open" arrange-open?)
-             (when arrange-open?
+             (when (panes/open? state :arrange)
                (let [headers? (offers-headers? shown snapshot)]
                  (dom/on-change! shown :content [arrangement header-mode headers? layer-registry layer-contexts]
                                  (fn []

@@ -2,6 +2,7 @@
   "The spaces the cloud floats in. Those of the codecloud.spaces setting
   follow the built-in ones."
   (:require [clojure.string :as string]
+            [codecloud.collections :as collections]
             [codecloud.presentation.color :as color]))
 
 (defn hex-rgb
@@ -81,7 +82,7 @@
      :accent (or (hex-rgb (get setting "patternColor")) (:accent face))
      :pattern (choice (get setting "pattern") patterns (:pattern face))
      :scale (if (and (number? scale) (pos? scale))
-              (double (min largest-scale (max smallest-scale scale)))
+              (double (collections/clamp smallest-scale largest-scale scale))
               (:scale face))}))
 
 (defn- lamps-from-setting

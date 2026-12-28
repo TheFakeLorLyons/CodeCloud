@@ -4,7 +4,8 @@
   (:require [clojure.string :as string]
             [codecloud.languages.catalog :as catalog]
             [codecloud.languages.names :as names]
-            [codecloud.model.graph :as graph]))
+            [codecloud.model.graph :as graph]
+            [codecloud.steps :as steps]))
 
 ;; The project index
 
@@ -15,47 +16,32 @@
     (and (> (count segments) 1)
          (or (string/starts-with? own "~") (= own (peek (pop segments)))))))
 
-(defn- definitions-by-last-part
-  "Board::read under \"read\", which is what an including file writes."
-  [facts-list]
-  (reduce (fn [by-part definition-name]
-            (let [segments (string/split definition-name #"::")]
-              (if (constructor-name? segments)
-                by-part
-                (update by-part (peek segments) (fnil conj []) definition-name))))
-          {}
-          (into [] (comp (mapcat :definitions) (map :name) (distinct)) facts-list)))
+(defn- by-last-part
+  "Board::read under \"read\", which is what an including file writes.
+  Delayed, since only what a file that counts identifiers includes is asked
+  for."
+  [& definition-names]
+  (delay
+   (reduce (fn [by-part definition-name]
+             (let [segments (string/split definition-name #"::")]
+               (if (constructor-name? segments)
+                 by-part
+                 (update by-part (peek segments) (fnil conj []) definition-name))))
+           {}
+           (into [] (comp cat (distinct)) definition-names))))
 
 ;; Names shared without an import
 
 (defn- names-by-scope
-  "{scope {name path}}. When files define the same name the last by path
-  has it, as when R loads a package."
-  [file-facts scopes-of]
+  "{scope {name path}} of `outlines`. When files define the same name the
+  last by path has it, as when R loads a package."
+  [outlines scopes-of]
   (reduce (fn [by-scope [scope definition-name path]] (assoc-in by-scope [scope definition-name] path))
           {}
-          (for [{:keys [path definitions] :as facts} (sort-by :path file-facts)
-                scope (scopes-of facts)
-                {definition-name :name} definitions]
+          (for [{:keys [path definition-names] :as file} (sort-by :path (filter (comp seq scopes-of) outlines))
+                scope (scopes-of file)
+                definition-name definition-names]
             [scope definition-name path])))
-
-(defn- project-index
-  "What resolvers read. A language's :index adds to it."
-  [file-facts manifests {:keys [include-paths]}]
-  {:file-facts file-facts
-   :manifests manifests
-   :include-paths include-paths
-   :paths (into #{} (map :path) file-facts)
-   :unit-of (into {} (map (juxt :path graph/node-id)) file-facts)
-   :default-names (into {} (keep (fn [{:keys [path default-name]}] (when default-name [path default-name]))) file-facts)
-   :language-of (into {} (map (juxt :path #(:language % :plain))) file-facts)
-   :units (into #{} (map graph/node-id) file-facts)
-   :definitions-by-last-part (into {}
-                                   (map (fn [[unit facts-list]] [unit (definitions-by-last-part facts-list)]))
-                                   (group-by graph/node-id file-facts))
-   :companion-of (into {} (keep (fn [facts] (when-let [companion (:companion facts)] [(graph/node-id facts) companion])))
-                       file-facts)
-   :names-by-scope (names-by-scope file-facts :shares-in)})
 
 ;; Resolvers, each from an import to what it reaches
 
@@ -72,13 +58,40 @@
 
 (defn- with-resolvers
   "Each adapter's :index is worked out when an import first needs it."
-  [index adapters]
+  [adapters index]
   (assoc index :resolvers
          (into {}
                (for [{resolvers :resolvers own-index :index} (cons {:resolvers shared-resolvers} (vals adapters))
                      :let [language-index (delay (cond-> index own-index (merge (own-index index))))]
                      [resolver reach] resolvers]
                  [resolver {:reach reach :language-index language-index}]))))
+
+(defn- outline
+  "All of a file that the imports of others may depend on. Resolvers get no
+  more than what is :seen."
+  [{:keys [path definitions shares-in] :as facts}]
+  (let [definition-names (mapv :name definitions)]
+    {:path path
+     :definition-names definition-names
+     :seen (cond-> (merge {:language :plain :unit (graph/node-id facts)}
+                          (select-keys facts [:path :language :default-name :companion :module]))
+             (seq shares-in) (assoc :shares-in shares-in :definition-names definition-names))}))
+
+(defn- project-index
+  "What resolvers read. A language's :index adds to it."
+  [adapters outlines manifests {:keys [include-paths]}]
+  (let [each-file's (fn [fact] (into {} (keep (fn [{:keys [path] :as file}] (when-let [value (get file fact)] [path value]))) outlines))]
+    (with-resolvers adapters
+                    {:file-facts outlines
+                     :manifests manifests
+                     :include-paths include-paths
+                     :paths (into #{} (map :path) outlines)
+                     :unit-of (each-file's :unit)
+                     :units (into #{} (map :unit) outlines)
+                     :default-names (each-file's :default-name)
+                     :language-of (each-file's :language)
+                     :companion-of (into {} (keep (fn [{:keys [unit companion]}] (when companion [unit companion]))) outlines)
+                     :names-by-scope (names-by-scope outlines :shares-in)})))
 
 (defn- targets
   "[{:path} or {:unit}]. An unknown resolver throws."
@@ -113,8 +126,8 @@
                          :else bind))))
           binds)))
 
-(defn- included-uses [{by-last-part :definitions-by-last-part} unit identifier-counts]
-  (let [by-part (get by-last-part unit)
+(defn- included-uses [definitions-by-last-part unit identifier-counts]
+  (let [by-part (some-> (get definitions-by-last-part unit) deref)
         uses-of (fn [definition-names use-count]
                   (when (pos? use-count)
                     (map (fn [definition-name] [definition-name use-count]) definition-names)))]
@@ -122,15 +135,15 @@
       (into {} (mapcat (fn [[part definition-names]] (uses-of definition-names (get identifier-counts part 0)))) by-part)
       (into {} (mapcat (fn [[identifier use-count]] (uses-of (get by-part identifier) use-count))) identifier-counts))))
 
-(defn- included-binds [index unit identifier-counts]
-  (let [uses (included-uses index unit identifier-counts)]
+(defn- included-binds [definitions-by-last-part unit identifier-counts]
+  (let [uses (included-uses definitions-by-last-part unit identifier-counts)]
     (if (seq uses) [{:local nil :name nil :uses uses}] [])))
 
 (defn- import-requirements
   "One for each target, or an external one. An importing file that counts
   identifiers, as C does, uses what its targets define. An import with
   :own-names? says where names lead within the file."
-  [{:keys [unit-of language-of companion-of] :as index} path identifier-counts file-import]
+  [{:keys [unit-of language-of companion-of definitions-by-last-part] :as index} path identifier-counts file-import]
   (let [source-language (get language-of path)
         found (cond->> (targets index path file-import)
                 (not (:own-names? file-import)) (remove #(= path (:path %))))]
@@ -152,7 +165,7 @@
                               (when (and identifier-counts
                                          (or (:brings-all? file-import) (:reaches-names? file-import))
                                          (not= (get unit-of path) (get companion-of target-unit)))
-                                (included-binds index target-unit identifier-counts)))}))
+                                (included-binds definitions-by-last-part target-unit identifier-counts)))}))
             found)
       (if (:drop-unresolved? file-import)
         []
@@ -176,11 +189,11 @@
 
 (defn- companion-references
   "A caller of Board::read uses Board.cpp through Board.hpp."
-  [{:keys [companion-of unit-of] :as index} path identifier-counts requirements]
+  [{:keys [companion-of unit-of definitions-by-last-part]} path identifier-counts requirements]
   (let [own-unit (get unit-of path)]
     (into {}
           (keep (fn [companion]
-                  (let [uses (included-uses index companion identifier-counts)]
+                  (let [uses (included-uses definitions-by-last-part companion identifier-counts)]
                     (when (seq uses) [companion uses]))))
           (distinct (keep (fn [{:keys [target external?]}]
                             (let [companion (get companion-of target)]
@@ -224,7 +237,7 @@
 
 (defn- with-passed-on-uses
   "As a.$ink from _tokens.scss, through an index that forwards it."
-  [index requirements-of {:keys [requirements identifier-counts] :as facts}]
+  [definitions-by-last-part requirements-of {:keys [requirements identifier-counts] :as facts}]
   (let [direct (into #{(graph/node-id facts)} (map :target) requirements)
         further (into []
                       (comp (remove :external?)
@@ -233,7 +246,7 @@
                             (remove direct)
                             (distinct))
                       requirements)
-        uses (into {} (keep (fn [unit] (when-let [used (seq (included-uses index unit identifier-counts))] [unit (into {} used)]))) further)]
+        uses (into {} (keep (fn [unit] (when-let [used (seq (included-uses definitions-by-last-part unit identifier-counts))] [unit (into {} used)]))) further)]
     (cond-> facts
       (seq uses) (update :resolved-references #(merge-with (partial merge-with +) % uses)))))
 
@@ -286,23 +299,70 @@
                                               {:local used-name :name used-name :uses {nil use-count}}))}))
                      (update :resolved-references #(merge-with (partial merge-with +) % uses))))))
 
-(defn- with-names-shared [index resolved requirements-of]
+(defn- by-path [files]
+  (into {} (map (fn [{:keys [path] :as file}] [path [file]])) files))
+
+(defn- reaching
+  "The step from a file to what its imports reach."
+  [before index file-facts]
+  (steps/each before [resolve-file index] (by-path file-facts)))
+
+(defn- count-uses [index facts definitions-reached]
+  (resolve-file (assoc index :definitions-by-last-part definitions-reached) facts))
+
+(defn- counting
+  "The step that resolves a file that counts identifiers once more, with the
+  definitions of the pages it turned out to reach."
+  [before {:keys [companion-of] :as index} definitions-by-last-part file-facts reached]
+  (let [units-reached (fn [path]
+                        (mapcat (fn [{:keys [target]}] [target (get companion-of target)])
+                                (:requirements (get reached path))))]
+    (steps/each before [count-uses index]
+                (into {}
+                      (comp (filter :identifier-counts)
+                            (map (fn [{:keys [path] :as facts}]
+                                   [path [facts (select-keys definitions-by-last-part (units-reached path))]])))
+                      file-facts))))
+
+(defn- sharing
+  "The step that adds what a file uses through its scopes."
+  [before index outlines resolved requirements-of]
   (let [together (sourced-together resolved requirements-of)
-        scopes-seen (fn [{:keys [path sees]}] (into (vec sees) (get together path)))
-        index (update index :names-by-scope merge (names-by-scope resolved #(get together (:path %))))]
-    (mapv #(let [scopes (scopes-seen %)]
-             (if (seq scopes) (with-shared-uses index scopes %) %))
-          resolved)))
+        index (update index :names-by-scope merge (names-by-scope outlines #(get together (:path %))))]
+    (steps/each before [with-shared-uses index]
+                (into {}
+                      (keep (fn [{:keys [path sees] :as facts}]
+                              (when-let [scopes (seq (concat sees (get together path)))]
+                                [path [scopes facts]])))
+                      resolved))))
 
 (defn resolve-imports
-  "`adapters` are those of codecloud.languages, `manifests` the project
-  files read beside the sources."
-  ([adapters file-facts manifests] (resolve-imports adapters file-facts manifests {}))
-  ([adapters file-facts manifests options]
-   (let [index (with-resolvers (project-index file-facts manifests options) adapters)
-         resolved (mapv #(resolve-file index %) file-facts)
-         names-marked? #(and (:identifier-counts %) (names/marked? (:language %)))
-         requirements-of (into {} (comp (filter names-marked?) (map (juxt graph/node-id :requirements))) resolved)]
-     (with-names-shared index
-                        (mapv #(if (names-marked? %) (with-passed-on-uses index requirements-of %) %) resolved)
-                        requirements-of))))
+  "{:file-facts} with what each file's imports reach, and the steps that led
+  there. `before` is what this gave last time, or nil. `adapters` are those
+  of codecloud.languages, `manifests` the project files read beside the
+  sources."
+  [before adapters file-facts manifests options]
+  (let [in-order (fn [results] (into [] (keep #(get results (:path %))) file-facts))
+        outlined (steps/each (:outlined before) [outline] (by-path file-facts))
+        outlines (in-order (steps/results outlined))
+        indexed (steps/whole (:indexed before) [project-index adapters (mapv :seen outlines) manifests options])
+        index (:result indexed)
+        named (steps/each (:named before) [by-last-part]
+                          (update-vals (group-by (comp :unit :seen) outlines) #(mapv :definition-names %)))
+        definitions-by-last-part (steps/results named)
+        reached (reaching (:reached before) index file-facts)
+        facts-reached (steps/results reached)
+        counted (counting (:counted before) index definitions-by-last-part file-facts facts-reached)
+        resolved (in-order (into facts-reached (steps/results counted)))
+        names-marked? #(and (:identifier-counts %) (names/marked? (:language %)))
+        requirements-of (into {} (comp (filter names-marked?) (map (juxt graph/node-id :requirements))) resolved)
+        passed-on (mapv #(if (names-marked? %) (with-passed-on-uses definitions-by-last-part requirements-of %) %) resolved)
+        shared (sharing (:shared before) index outlines passed-on requirements-of)
+        facts-shared (steps/results shared)]
+    {:file-facts (mapv #(get facts-shared (:path %) %) passed-on)
+     :outlined outlined
+     :indexed indexed
+     :named named
+     :reached reached
+     :counted counted
+     :shared shared}))

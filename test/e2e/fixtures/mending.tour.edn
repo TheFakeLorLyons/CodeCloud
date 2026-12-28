@@ -1,0 +1,44 @@
+;; Proposals for test-resources/orchard, for the harness-choices job.
+{:title "Mending the orchard"
+ :cards
+ [{:title  "Clamp should clamp"
+   :kind   :bug
+   :code   [{:file "src/orchard/util.clj" :show [clamp normalize]}]
+   :say    "`clamp` only turns `x` into text. It should keep a number between 0 and 1.
+
+            Every caller already hands it a number, so nothing else has to change."
+   :change [{:file "src/orchard/util.clj"
+             :old  "(defn clamp [x]\n  (str/trim (str x)))"
+             :new  "(defn clamp\n  \"Between 0 and 1.\"\n  [x]\n  (max 0 (min 1 x)))"}]}
+
+  {:title   "Watering is growing"
+   :kind    :question
+   :code    [{:file "src/orchard/core.clj" :show [grow water]}]
+   :say     "`water` and `grow` do the same."
+   :change  [{:file "src/orchard/core.clj"
+              :old  "(defn water [x]\n  (trees/prune (util/normalize (soil/moisture x))))"
+              :new  "(def water grow)"}]
+   :options [:accept
+             {:label  "Drop water"
+              :change [{:file "src/orchard/core.clj"
+                        :old  "(defn water [x]\n  (trees/prune (util/normalize (soil/moisture x))))\n\n"
+                        :new  ""}]}
+             :reject
+             {:label "See clamp first" :go "Clamp should clamp"}]}
+
+  {:title  "A shorter name in two files"
+   :kind   :naming
+   :say    "`round-to` says nothing about what it rounds to. It is called in three places, and all of them change together."
+   :change [{:file "src/orchard/util.clj" :old "(defn round-to [x]" :new "(defn whole [x]"}
+            {:file "src/orchard/harvest.clj" :old "(defn basket [x]\n  (util/round-to x))" :new "(defn basket [x]\n  (util/whole x))"}
+            {:file "src/orchard/harvest.clj" :old "(defn yield [x]\n  (util/round-to x))" :new "(defn yield [x]\n  (util/whole x))"}
+            {:file "src/orchard/harvest.clj" :old "(defn season [x]\n  (util/round-to x))" :new "(defn season [x]\n  (util/whole x))"}]}
+
+  {:title  "Words that aren't there"
+   :kind   :naming
+   :say    "This one was written for older code."
+   :change [{:file "src/orchard/util.clj" :old "(defn squash [x]" :new "(defn press [x]"}]}
+
+  {:title   "Did this help?"
+   :say     "Only for the answers file."
+   :options [{:label "Yes"} {:label "Not yet"}]}]}

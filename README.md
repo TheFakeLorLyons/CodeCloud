@@ -27,16 +27,16 @@ Forever free, forever open source, forever opposed to exploitation and oligarchy
 
 | | |
 | --- | --- |
-| Version | 0.4.7, pre-alpha |
+| Version | 0.4.8, pre-alpha |
 | Languages highlighted | 19, and in VS Code every language its extensions color |
 | Languages read in depth* | 12 |
 | Arrangements** | 8 |
 | Color layers | 7 built in, plus any the cloud file defines |
 | Environments | 8 built in, plus rooms described in settings |
-| Source | 47,000 lines of Clojure and ClojureScript in 284 namespaces, 158 of them as `.cljc` files |
-| Tests | 575 tests, 35,882 assertions |
-| Download | 3.3 MB |
-| Network use | None by default; analysis runs on the local machine, the agent hub and the server for HTML windows listen only on 127.0.0.1, the assistant talks only to the model provider you add, and windows load only what you open in them |
+| Source | 54,000 lines of Clojure and ClojureScript in 316 namespaces, 178 of them as `.cljc` files |
+| Tests | 768 tests, 37,201 assertions |
+| Download | 3.5 MB |
+| Network use | None by default; analysis runs on the local machine, the agent hub and the server for HTML windows listen only on 127.0.0.1, a model you add for tours is reached only at its provider, and windows load only what you open in them |
 
 > *Q: "What does 'in depth' mean?" \
 > *A: In depth, above, refers to the fact that this program requires adapters for each language that you want to be able to edit in the cloud view. "Languages Highlighted" means it will interpret those files as source code, but it does not yet have the ability to edit the code from the cloud view. -Those programs are listed later in this readme. \
@@ -74,19 +74,21 @@ Forever free, forever open source, forever opposed to exploitation and oligarchy
 | REPL and terminals | Tabs of REPLs, of Calva's own REPL, and of terminals over the sky or in the grid, the REPLs in the namespace of the page clicked last, with evaluation on Calva's keys from the page being edited or from VS Code's editor, each result shown after the code it came from, and the terminals drawing Claude Code and other full-screen programs in their own colors |
 | AI agents | An MCP hub inside VS Code that Claude Code, opencode, Codex, VS Code's own agents, and any other MCP client connect to, serving the cloud's own tools for the codebase's shape, its pages, uses, and your focus, and wavescope's views of code at several resolutions |
 | Agents at work | Each agent's badge beside the line it works at, bands over what it read, a glow on what it changed, and pins it leaves for you, on pages in the cloud and in the grid alike, with the Coworkers pane showing whether each agent is ready, at work, or reconnecting and what its subagents do, and Follow, which takes up an agent the moment it connects, as soon as `claude` or another agent starts in a terminal |
-| Assistant | A pane in the cloud answering questions about the codebase with a model from Anthropic or any service speaking OpenAI's chat completions API, reading through the agent hub's tools, the places it names a click away |
+| A model of your own | A model from Anthropic or any service speaking OpenAI's chat completions API, on this computer or elsewhere, gives tours and answers on their cards, reading through the agent hub's tools |
 | Zoom portal | Ctrl+- from a file into the cloud at the same line, and a scroll into a page opens its file |
 | Editor theme colors | The theme's syntax colors, font styles, and bracket pair colors, fitted to either sky |
 | History | Recent commits, stepped through or played, with pages moving as the code changes, and any page of a commit put beside itself now, in the cloud or the grid |
 | Views and filters | Named views, toggles for each language, folder, and page, each file and folder reached in the cloud by Ctrl+click or its right-click menu, **Save view**, switches under **HUD appearance** for names only, for hiding the dependency lines, for flipping the UI to the left, for hiding the totals and hidden folders under the cloud's name, for the toolbar's colors, for hiding the toolbars until the pointer reaches them, and for hiding the inspector, the preview of definitions under **Code peeking**, the open windows, each shown in the cloud or hidden there, and what the cloud leaves out, any of it brought in gray, each section but the folders closing from its heading |
 | Finding and reading | Search, a names-only mode, an inspector that minimizes to its header or hides entirely, totals by language, a legend, and context menus |
 | Windows | Web pages, HTML files with their scripts and styles, Markdown and notebooks as VS Code renders them, with the scripts extensions add to Markdown previews, PDFs, and images floating in the cloud beside the code, each kept current as its file or page changes, and a local server's page waiting while the server starts |
+| Models | 3D scenes standing in the cloud with the code that builds them, a glTF file as it is or a script by Blender or another program, built again at each save. A click on a part marks the lines that made it, and the pointer on a line lights up what it made |
 | The editor's language features | Pages in a language CodeCloud reads without an adapter, such as Kotlin or Go, take their definitions and colors from the language extensions VS Code runs. In every language, those extensions answer the jumps a file's imports leave open, say what a name is, and list the places that use it on Ctrl+Shift-click |
 | Every language VS Code knows | In VS Code, files in a language CodeCloud does not list, such as Zig, Elixir, or Haskell, read as pages of that language whenever VS Code or an extension declares it, colored by VS Code's own grammar for it |
 | VS Code's tabs | The files VS Code's tabs show, listed in the windows menu, a click flying to a text file's page or opening an image, PDF, or notebook in a window |
-| Page commands | Any command VS Code's extensions offer, Calva's and Calva Power Tools' among them, the ones that matter most for the page's language listed first, run for a page's file from its right-click menu or with Ctrl+Alt+R or `C` as from the file's editor, command lines run in a terminal, and a window shown for what they serve |
+| Page commands | Any command VS Code's extensions offer, Calva's and Calva Power Tools' among them, the ones that matter most for the page's language listed first, run for a page's file from its right-click menu or with Ctrl+Alt+R as from the file's editor, command lines run in a terminal, and a window shown for what they serve |
 | The grid | Up to four cells pinned to the screen side by side, as VS Code splits its editors, each holding pages, windows, REPLs, and terminals as tabs and zoomed on its own, rearranged by their headers and tabs and resized by the borders between them, each column's rows on their own, the pages open for editing |
-| Side panes | Views, Arrange, Coworkers, the assistant, and the inspector open together in a dock on the right, or on the left with the UI flipped, each minimizing to its header, with the borders between them and the dock's edge dragged to resize |
+| Tours | Slideshows of the code on a whiteboard, written by a person or an agent as one file, each slide with parts of files, or a view of the cloud itself, on the left and a card about them on the right. A slide can propose a change for you to accept, modify, or reject, and its code can be typed in. What you or an agent changed since the last commit can be reviewed as a tour. You can talk on the cards with the agent that gives the tour, ask one for a tour of any code, and let it make its changes. A new tour invites you to follow it |
+| Side panes | Views, Arrange, Coworkers, Tours, and the inspector open together in a dock on the right, or on the left with the UI flipped, each minimizing to its header, with the borders between them and the dock's edge dragged to resize |
 | Layout by hand | Pages moved anywhere while the cloud is open, and spacing opened or closed, remembered for each cloud, with **Reset to default** putting both back |
 | Large codebases | A still cloud draws only as often as its cost allows, each analysis sends the view only the pages that changed, edits inside files leave the layout where it stands, and a page asks for its text only to draw from it, so a terminal stays quick beside a cloud of thousands of files |
 | Environments | **Simple**, the first look, light enough for large codebases and modest computers, in the editor theme's colors or one you choose; skies by day, at twilight, by night, by the clock, or by the editor theme, with birds and airplanes and a still sky for reduced motion; the **Backrooms**; the **Night Library**; and rooms or mazes described in settings, all listed when the pointer rests on the sky button |
@@ -128,13 +130,14 @@ Markdown, EDN, JSON, YAML, TOML, CSV, XML, SVG, Mermaid, and text files join the
 | Ctrl-drag or Alt-drag | Move a page |
 | Click a window | Use it until the pointer leaves it |
 | Drag a window's bar | Move the window |
+| Click a part of a model | Mark the lines that made it; a double-click brings them beside it |
 | Drag a grid cell's header | Trade places with the cell it is dropped on |
 | Drag a grid cell's tab | Move it to the cell it is dropped on |
 | Drag the gap between grid cells | Resize the cells beside it, each column's rows on their own; double-click it to even them |
 | Ctrl+scroll over a grid cell (Cmd on macOS) | Zoom that cell alone, from half the editor's size to three times it |
 | Ctrl-click or Cmd-click a name | Fly to its definition, from an earlier commit to where it is now |
 | Ctrl+Shift-click or Cmd+Shift-click a name | List the places that use it, where a VS Code extension knows them |
-| Alt+Left and Alt+Right, or the mouse's back and forward buttons | Go back along the jumps to definitions, files, and folders, or forward again |
+| Alt+Left and Alt+Right, or the mouse's back and forward buttons | Go back along the jumps to definitions, files, folders, and slides, or forward again |
 | Hold Ctrl or Cmd over readable code | Light a name gold and preview its definition, or light a bracket's partner, a keyword's form, or a literal's collection |
 | Hold Ctrl+Shift or Cmd+Shift over a changed page, with **Changes** on | See it as last committed: removed lines come back on red, changed lines show their old text, and added lines hide behind a green seam, or stay after the old ones, marked `+`, with **Ctrl+Shift hides new code** unchecked in the Arrange panel |
 | Ctrl+Shift+D or Cmd+Shift+D over a changed page, with **Changes** on | Keep the last commit beside it, or put it away. Each column of old code stands left of its column of new code, a line on the same row in both, and gray marks the rows one side lacks. Several pages can be side by side at once, and one being edited shows alone until you stop. Over any other page the keys are VS Code's |
@@ -158,10 +161,24 @@ Markdown, EDN, JSON, YAML, TOML, CSV, XML, SVG, Mermaid, and text files join the
 | Right-click | Actions for the page, window, folder, or sky, or for a file or folder in the Views pane |
 | Ctrl+click on a file or folder in the Views pane (Cmd on macOS) | Go to it in the cloud |
 | Ctrl+Alt+R (Cmd+Alt+R on macOS) | Run a command from any extension for the page in hand, even while a pane holds the keyboard |
-| `/`, `N`, `L`, `A`, `R`, `Q`, `G`, `T`, `C`, `I`, `F`, `?` | Search, names only, hide the dependency lines, arrange panel, REPL, assistant, grid, auto-hide the toolbars, a command for the page in hand, hide the inspector, follow an agent or stop, legend |
+| `V`, `A`, `C`, `T` | The Views, Arrange, Coworkers, and Tours panes, opened or closed |
+| `/`, `N`, `L`, `R`, `G`, `H`, `I`, `F`, `?` | Search, names only, hide the dependency lines, REPL, grid, auto-hide the toolbars, hide the inspector, follow an agent or stop, legend |
 | `[` and `]` | Close the cloud up or open it out |
 | The sky button | Click for the next environment, or rest the pointer on it and pick one from the list |
 | Home, or Ctrl+Alt+H | Show the whole cloud |
+| Left and right arrows, during a tour | The slide before or after; Home shows them all |
+| Up and down arrows, during a tour | Another tour of the folder |
+| Page Up and Page Down, or the wheel over the code, during a tour | Scroll code too long for the board |
+| 1 to 9, during a tour | Press the card's buttons, as numbered |
+| A click on a slide's code, during a tour | Type there. The keys of the cloud's editor work, and Esc gives the arrows back to the slides |
+| A click on the ⋯ between two parts, during a tour | Show the lines left out |
+| A click on a file's name, or on the cloud at its end, during a tour | Go to the file in the cloud, from where Alt+Left returns to the slide |
+| Drag or scroll in a slide's view of the cloud, during a tour | Turn it, or go nearer; double-click goes back to what the slide shows |
+| Right-click on a slide's code, during a tour | The menu its page has in the cloud |
+| Click in a card's box, during a tour | Type to the agent that gives the tour; Enter sends, Shift+Enter starts a line, and Esc leaves the box |
+| Ctrl+click on a name, during a tour (Cmd on macOS) | Its definition, on the slide; **Back** returns to the slide's own code |
+| Drag the bar between code and card, during a tour | Give either more room; double-click it to even them |
+| Esc, during a tour | Stop typing, then leave the tour for the cloud, which is as you left it |
 | Left and right arrows, Space | Step through history, play it. A click anywhere on the history bar shows the nearest commit |
 | Ctrl+- and Ctrl+= (Cmd on macOS) | Zoom from a file into its cloud and back |
 
@@ -193,7 +210,7 @@ Hold Ctrl, or Cmd on macOS, over readable code and the token under the pointer l
 
 Other tokens light what belongs with them. A bracket glows with its partner, a keyword lights the form it names, such as its value in a map, and a reader mark lights the form it marks. A number, string, or other literal lights the brackets of the collection holding it and the name of the call it feeds, and a name defined nowhere in the cloud, such as a library's or a local's, draws stronger. In Clojure, a name is found through its namespace's aliases and refers, so `str/join` finds nothing when `str` stands for `clojure.string`, and a local of the same name as a definition elsewhere stays a local. Brackets and names light in every language. In other languages a name the file's imports leave open can also glow for a definition of the same name, and the preview waits up to half a second for VS Code to say which one is meant.
 
-Each jump to a definition joins a trail, walked as a browser walks its history, and so does each file or folder the Views pane goes to. Alt+Left, the mouse's back button, or the back step under the cloud's name flies back to the view the jump left, and Alt+Right, the forward button, or the forward step takes the jump again, so a run of jumps two, three, or more deep can be walked back and forward. Each step is named for the function, line, file, or folder it goes to. A new jump from partway back drops the jumps ahead of it, as a browser drops its forward pages. A jump from an earlier commit leads to the code now, or to where the code was when it is gone, and the step back returns to that commit.
+Each jump to a definition joins a trail, walked as a browser walks its history, and so does each file or folder the Views pane goes to, and each slide of a tour. Alt+Left, the mouse's back button, or the back step under the cloud's name flies back to the view the jump left, and Alt+Right, the forward button, or the forward step takes the jump again, so a run of jumps two, three, or more deep can be walked back and forward. Each step is named for the function, line, file, folder, or slide it goes to. A new jump from partway back drops the jumps ahead of it, as a browser drops its forward pages. A jump from an earlier commit leads to the code now, or to where the code was when it is gone, and the step back returns to that commit.
 
 The preview draws its code at the zoom of the grid cell the name is in, and at the editor's size over the cloud. **Preview definitions while Ctrl is held**, under **Code peeking** in the Views pane, or the `codecloud.definitionPreview` setting, turns the preview off while the glow, Ctrl-click, and the trail stay.
 
@@ -240,7 +257,7 @@ A Markdown or notebook window shows a page the window's local server serves at t
 
 A click on a window hands it the pointer until the pointer leaves it. A window drawn smaller than its own size lays its page out at the size it shows while it holds the pointer, so its scroll bars, text, and links answer as in a browser at any display scale.
 
-A window for a server on this computer waits while nothing answers at its port yet, trying each second for five minutes, so a window opened beside the command that starts its server shows the page once the server is up. A web address in the REPL pane's output is a link, and a click shows its page in a window.
+A window for a server on this computer waits while nothing answers at its port yet, trying each second for five minutes, so a window opened beside the command that starts its server shows the page once the server is up. All pages of a VS Code window share its graphics, so a 3D page that crashes them takes the cloud's drawing along. The cloud comes back by itself, within seconds, or after about two minutes when they crashed twice. A web address in the REPL pane's output is a link, and a click shows its page in a window.
 
 The Views pane lists the open windows under its folders. A window's box hides it from the cloud while it stays open, and a hidden window pinned to the grid still shows in its cell; a click on a window's name shows it and flies there.
 
@@ -252,27 +269,72 @@ A cell holds tabs, as an editor group does. **Pin as a tab beside**, in the same
 
 Each cell zooms on its own, from half the editor's size to three times it, by Ctrl+scroll over it, Cmd+scroll on macOS, or by the zoom control in its header. The control's − and + take a step, its slider moves through the range, a double-click on the slider sets the editor's size again, and a percent typed in its box sets that zoom. A definition previewed from a cell draws at the cell's zoom. A pinned page shows its code in one column at that zoom, the scroll wheel scrolls it, and a click on its code edits it as anywhere in the cloud. A pinned window works as it does in the cloud, laid out narrower and drawn larger as its cell zooms in, and a REPL or terminal takes the keyboard in its cell, its text growing with the zoom. A page's header opens its file in VS Code and a window's reloads it. `G`, or the toolbar's grid button, which counts what is pinned, shows and hides the grid, and each cloud remembers what its grid holds, each cell's zoom, and where its borders stand. **Auto-hide the toolbars**, in the Views pane, hides the toolbar, the cloud's name, and the timeline until the pointer reaches the top or bottom edge, as a taskbar hides, and the grid fills the whole view meanwhile.
 
+## Models
+
+A model stands in the cloud, before the pages and in front of whatever sky there is. The cloud file names them:
+
+```clojure
+{:models ["scene.py"
+          {:file "made/hills.glb" :scale 20 :around? true}]}
+```
+
+A `.glb` or `.gltf` file shows as it is. A Python script runs in [Blender](https://www.blender.org), which stays open without a window, so a scene the size of the lighthouse below changes about a second after you save its code, or a picture, a linked `.blend` file, or data that Python opened for it. VS Code asks once before it runs, and its status bar tells when a build is under way. `:run` names another program to build a script with, and [the guide to makers](runners/README.md) says what it has to do.
+
+[The lighthouse](examples/lighthouse-scene/blender/README.md) comes with CodeCloud as an example to start from: five short files, a sea that moves, and a beam that turns. **CodeCloud: Open the Lighthouse Example** puts a copy in a folder you choose and opens its cloud.
+
+A click on a part of a Blender scene marks the lines that made it, strongest the one that says most. A double-click brings that page up beside the part, where it can be edited. In turn, the pointer or the caret on a line lights up what the line made, and inside a function that only shapes something, such as the waves of a sea, whatever it shaped. The right-click menu of a part goes to each of its lines, builds the model again, and hides it, and so does its box in the Views pane. A hidden model costs nothing, and its program stops.
+
+A meter is as tall as ten lines of code, and taller where a large cloud would dwarf the model. `:scale` sets how many lines it is. A model stands in the middle, with the pages above and behind it. One with `:around? true` has the cloud in its own middle instead, for landscapes and rooms of your own.
+
+A mistake in the script leaves the last model standing, says what went wrong, and marks the line in VS Code.
+
+## Tours
+
+A tour is a slideshow of code. It stands on a whiteboard in the place of the cloud, a blackboard by night, and each slide has its code on the left, scaled to fit, and a card about it on the right. A slide can show several parts of a file, and of several files, leaving out what lies between them. The first slide shows all the others small. Click one to go to it, or walk through them with the arrow keys.
+
+**From a slide to the cloud and back.** The button at the end of a file's name goes to the file in the cloud, and a right-click on the code has the menu that the page has there. What you choose from it that needs the cloud leaves the tour, and the rest is done on the slide. Slides are on the trail of jumps, so Alt+Left or the mouse's back button goes from the page back to the slide, from there to the slide you saw before it, and in the end to the cloud where you started the tour.
+
+**The thing itself on a slide.** A slide can show the cloud above its code, or in its place: a model with some of its parts lit up, a page set apart with those it is tied to, or a folder. Drag to turn it, scroll to go nearer, and double-click to go back. The button in its corner goes to the same place in the cloud, which otherwise stays as you left it.
+
+A slide can also propose a change, with the old lines in red and the new ones in green. **Accept** makes it, **Modify** makes it and puts the caret in it for you to go on, and **Reject** leaves the code alone. A card can have other choices too. The change is saved when you leave the slide, and until then the file is only changed, so you can edit it further. **Undo** takes it back as long as nobody has changed those lines since, or after **Modify** along with what you typed there. Ctrl+Z in VS Code takes it back too. A file with unsaved changes of your own from before is never saved for you. On the first slide, which marks how each card stands, you can choose several cards, or all of a kind, and accept them together. What you pick is written beside the tour, in a file ending in `.answers.edn`, where an agent can read it.
+
+Click in the code of a slide and type, as anywhere in the cloud. What you type is in VS Code's undo history and is saved when you leave the slide, as a change is. Typing in the green lines makes the change first, as **Modify** does. A part grows as you type in it, and opens where the caret comes to lines that the slide leaves out, so you never type out of sight. Finding and evaluating work there too, and Ctrl+click on a name shows its definition in the slide's place.
+
+**Review what has changed.** **Review N changed files** in the Tours pane makes a tour of everything that differs from the last commit, as does **CodeCloud: Review Changes as a Tour** in the command palette. **Review its changes** in the menu of a page or a folder takes only those. The changes are in the files already, so **Accept** leaves them, and **Reject** puts the committed code back, which **Undo** takes back. A slide is about a definition, a file, or a folder, and a change made alike in many places, such as a new name, is one slide. On the first slide you can accept many at once without looking at each. When you ask again, slides whose change is the same keep your answers. A new file is only shown, and the last slide names the files that are gone. The tour is a file, `tours/uncommitted.tour.edn`, which you may want in `.gitignore`.
+
+**Add to a tour**, in the menu of a page, puts the page, or the lines selected on it, on a slide of a tour you choose, or of a new one. The tour's file opens beside the cloud for you to write what it is about.
+
+A tour is one file, whose name ends in `.tour.edn`, anywhere in the cloud's folder. The Tours pane lists those it finds, and **Write one yourself** makes one to start from. When a new tour appears, CodeCloud asks whether you want to follow it, and nothing starts by itself. While a tour is open, the board follows its file as it is saved, and names the line of a mistake in it. A tour that you leave goes on at the same slide the next time, and the pane says which one that is. After the last slide it begins again.
+
+**Ask for a tour.** Type what it should be about in the Tours pane, or right-click a page, a folder, or selected code and choose **Ask for a tour of this**. Then press Enter, or **Ask a connected agent**. Under the button stand the agents that are connected, and a model of your own if you have chosen one. The one marked is asked: the agent you follow, or else the one that connected last, until you click another. If it runs in a shell tab of the cloud, the request is put in its prompt, for you to send. If it runs elsewhere, the request is copied, for you to paste there. With no agent connected, the button offers the ways to connect one, as **Connect an agent** does, and **Claude Code here** among them starts Claude Code in a shell tab with the request as its first message.
+
+**Talk on the cards.** Each card has a box to type in. The agent hears what you type, and its answer shows on the card. It can also change what the card proposes, or add slides. It never turns the page: the number in the corner rises, and an answer on another slide is told on the one you are on. Above the box stands who hears you, and whether they wait for you, are at work, or have left. **Shell** shows the agent's shell over the board, when it runs in one of the cloud's.
+
+A card of the kind **sketch** only shows an idea, in a dashed border. It is made real when you accept it.
+
+**Let the agent write**, on the first slide, starts off. While it is off, everything the agent proposes waits for you to accept it. While it is on, a change it newly proposes is made at once, and you can undo it on its slide. Sketches still wait. The switch goes back off when the tour closes. It covers changes made through the tour: an agent in a terminal also has editing tools of its own, under its own permissions. When it uses them on the tour's code, a notice says that the change came from outside the tour.
+
+An agent needs no connection for any of this. It can write the tour's file, read the answers beside it, and wait for the next one, from any terminal. Connected to the hub, it gets tools that also check each slide against the code and tell which slide you are on.
+
+[tours/README.md](tours/README.md) describes the file, and [how-codecloud-works.tour.edn](tours/how-codecloud-works.tour.edn) beside it is a tour of CodeCloud's own code.
+
 ## Commands for a page
 
-**Run a command…**, in a page's right-click menu, lists first the commands that matter most for the page's language, when their extensions are installed. A Clojure page offers CodeCloud's and Calva's **Load/Evaluate Current File and Its Requires/Dependencies**, Calva's **Run Custom REPL Command**, where Clay's snippets live, and Calva Power Tools' Clay commands, and a Quarto page offers Quarto's **Preview**. **Open the command palette…** follows, last or alone, and lists every command VS Code's extensions offer, labeled as the command palette labels them, running the one chosen as though from the page's own editor. The file shows in the editor group holding the cloud, its caret where the cloud's caret stands or at its first line, the command runs, and the cloud returns once it finishes. Commands that act on the editor's file, as Calva's and Calva Power Tools' **Clay: Watch file** do, act on the page this way. **CodeCloud: Run a Command for the Page**, Ctrl+Alt+R or Cmd+Alt+R in the cloud, or `C` while nothing is typed, offers the whole list for the page in hand, the one being edited, brought closer, or under the pointer, without the right-click; the menu shows the keys beside **Open the command palette…**. The sky's right-click menu has a **Run a command…** of its own, offering Calva's **Start a Project REPL and Connect** and **Connect to a Running REPL Server** in the cloud's root before VS Code's own command palette, and a folder's right-click menu has one offering them in that folder, such as **… in src/server**, so Calva skips its menus of project roots and types. A featured command names the folder through variables in its args, `${folder}` for the folder's full path, `${relativeFolder}`, and `${projectType}` for Calva's kind of project there, read from its `deps.edn`, `project.clj`, `shadow-cljs.edn`, or `bb.edn`, and a folder that cannot fill them leaves the command to ask as it would from the palette. The cloud answers those keys itself, before VS Code and any extension's keybindings see them, so they work while a pane holds the keyboard as well.
+**Run a command…**, in a page's right-click menu, lists first the commands that matter most for the page's language, when their extensions are installed. A Clojure page offers CodeCloud's and Calva's **Load/Evaluate Current File and Its Requires/Dependencies**, Calva's **Run Custom REPL Command**, where Clay's snippets live, and Calva Power Tools' Clay commands, and a Quarto page offers Quarto's **Preview**. **Open the command palette…** follows, last or alone, and lists every command VS Code's extensions offer, labeled as the command palette labels them, running the one chosen as though from the page's own editor. The file shows in the editor group holding the cloud, its caret where the cloud's caret stands or at its first line, the command runs, and the cloud returns once it finishes. Commands that act on the editor's file, as Calva's and Calva Power Tools' **Clay: Watch file** do, act on the page this way. **CodeCloud: Run a Command for the Page**, Ctrl+Alt+R or Cmd+Alt+R in the cloud, offers the whole list for the page in hand, the one being edited, brought closer, or under the pointer, without the right-click; the menu shows the keys beside **Open the command palette…**. The sky's right-click menu has a **Run a command…** of its own, offering Calva's **Start a Project REPL and Connect** and **Connect to a Running REPL Server** in the cloud's root before VS Code's own command palette, and a folder's right-click menu has one offering them in that folder, such as **… in src/server**, so Calva skips its menus of project roots and types. A featured command names the folder through variables in its args, `${folder}` for the folder's full path, `${relativeFolder}`, and `${projectType}` for Calva's kind of project there, read from its `deps.edn`, `project.clj`, `shadow-cljs.edn`, or `bb.edn`, and a folder that cannot fill them leaves the command to ask as it would from the palette. The cloud answers those keys itself, before VS Code and any extension's keybindings see them, so they work while a pane holds the keyboard as well.
 
-The `codecloud.pageCommands` setting puts commands of your own in every page's menu. Each has a `title`, and either a VS Code `command` with any `args` a keybinding would give it, or a `shell` command line, which runs in a terminal of its own in the cloud's folder with `${file}`, `${relativeFile}`, and `${line}` replaced by the page's place. A `window`, a web address or a port alone, shows in a window once the command runs, waiting for a server the command starts.
+**Commands of your own.** The cloud file's `:commands` stand in every page's menu, to start a program, run the tests, or show what a file makes:
 
-```json
-"codecloud.pageCommands": [
-  {
-    "title": "Clay: show this file",
-    "command": "calva.runCustomREPLCommand",
-    "args": { "snippet": "(scicloj.clay.v2.api/make! {:source-path \"$file\"})" },
-    "window": 1971
-  },
-  {
-    "title": "Serve this folder",
-    "shell": "python3 -m http.server 8000 --bind 127.0.0.1",
-    "window": 8000
-  }
-]
+```clojure
+{:commands [{:title "Serve this folder"
+             :shell "python3 -m http.server 8000 --bind 127.0.0.1"
+             :window 8000}
+            {:title "Clay: show this file"
+             :command "calva.runCustomREPLCommand"
+             :args {:snippet "(scicloj.clay.v2.api/make! {:source-path \"$file\"})"}
+             :window 1971}]}
 ```
+
+Each has a `:title`, and either a `:shell` line, which runs in a terminal of its own in the cloud's folder, or a VS Code `:command` with any `:args` a keybinding would give it. In a `:shell` line, `${file}`, `${relativeFile}`, and `${line}` become the page's place. A `:window`, a web address or a port alone, shows in a window once the command runs, waiting for a server the command starts. The setting `codecloud.pageCommands` takes the same in JSON, for commands you want in every cloud.
 
 ## What the cloud leaves out
 
@@ -306,7 +368,7 @@ A tab joined to one of VS Code's terminals runs commands there and reads their o
 
 ## AI agents
 
-CodeCloud runs an MCP server, the agent hub, inside VS Code, so AI agents can learn the codebase's shape and read code by its structure before reading its lines. The hub listens on 127.0.0.1 and accepts only requests carrying its token, which VS Code's secret storage keeps outside the repository. It serves nine tools of the cloud's own, answered from CodeCloud's analysis and from what you are looking at, and seven from yogthos's [wavescope-mcp](https://github.com/yogthos/wavescope-mcp), which ships inside CodeCloud and reads code at several resolutions.
+CodeCloud runs an MCP server, the agent hub, inside VS Code, so AI agents can learn the codebase's shape and read code by its structure before reading its lines. The hub listens on 127.0.0.1 and accepts only requests carrying its token, which VS Code's secret storage keeps outside the repository. It serves fourteen tools of the cloud's own, answered from CodeCloud's analysis and from what you are looking at, and seven from yogthos's [wavescope-mcp](https://github.com/yogthos/wavescope-mcp), which ships inside CodeCloud and reads code at several resolutions.
 
 **CodeCloud: Connect an Agent**, the radio tower in the status bar, and the Coworkers pane behind the toolbar's agents button each offer the ways to connect.
 
@@ -329,6 +391,11 @@ CodeCloud runs an MCP server, the agent hub, inside VS Code, so AI agents can le
 | `announce_work` | Shows you which file the agent works on and what it intends, under a subagent's own name when one passes it |
 | `point_out` | Pins a note to a line for you, which flies there when clicked |
 | `coworkers` | Every agent working here, with the file it is on, what it read and changed last, and what it intends |
+| `tour_guide` | How to write and give a tour, and the tours the folder has |
+| `tour_view` | The slide you are on with its code, what you picked and typed, and how to wait for what you do next |
+| `tour_cards` | Begins a tour, adds slides, or alters some, and refuses those that don't fit the code |
+| `tour_changes` | Writes a tour of what differs from the last commit, for you to accept or reject, and lists its slides for the agent to say why |
+| `tour_answer` | Puts an answer in the conversation on a card |
 
 | wavescope's tool | Returns |
 | --- | --- |
@@ -361,11 +428,9 @@ Every report an agent makes costs it tokens, so the **Reporting** buttons in the
 
 Each workspace keeps its port, so connected agents find the hub after VS Code restarts. Setting `codecloud.agents.address` to `0.0.0.0` lets agents in virtual machines, containers, or on other computers reach the hub, still with the token, and replacing the token from Connect an Agent shuts out every agent holding the old one.
 
-## The assistant
+## A model of your own
 
-`Q` or the toolbar's assistant button opens a pane where you can ask about the codebase. The assistant reads the code through the agent hub's tools before it answers, and the places it names, written as `path:line`, fly there when clicked.
-
-**CodeCloud: Choose the Assistant's Model**, or the model button at the top of the pane, lists each provider's models, marks the one in use, and adds or removes providers.
+A model can give tours without an agent around it, by an API key or from a program on this computer. **Choose a model** in the Tours pane, or **CodeCloud: Choose a Model for Tours**, lists each provider's models, marks the one in use, and adds or removes providers.
 
 | Provider | Needs |
 | --- | --- |
@@ -376,19 +441,11 @@ Each workspace keeps its port, so connected agents find the hub after VS Code re
 | LM Studio on this computer | Nothing; LM Studio's default address |
 | Another OpenAI-compatible server | Its address, and a key when it asks for one |
 
+The model reaches the agent hub as one more MCP client, so it shows in the cloud like any agent, and it needs the hub to be on. It reads the code through the hub's tools and changes no files, but it can propose changes on a tour. What you type on a card of its tour is its next question. While it works, the Tours pane says so and can stop it, and shows what it said last, such as why its provider refused it. After 24 rounds of tools in one question it pauses, so you can ask it to go on. Each tour you ask it for begins a new conversation.
+
 Requests to Anthropic ask it to cache the conversation, so each turn after the first pays mostly for what is new, and CodeCloud's output channel shows how many tokens each reply read from the cache. The cache lasts five minutes between turns, or an hour with `codecloud.assistant.cacheLifetime` set to `1h`, which costs more to write and pays off when questions come further apart.
 
 Keys go into VS Code's own password box, never into the cloud's view, and VS Code's secret storage keeps them out of the settings and the repository; removing a provider removes its key. The providers and the model chosen hold for every workspace.
-
-The assistant reaches the hub as one more MCP client, named for its model, so it shows in the cloud like any agent. It reads and explains, and changes no files. Its replies stream in as Markdown, each tool it calls shows as a row that opens to what the tool answered, and after 24 rounds of tools in one question it pauses so you can ask it to go on. With the hub off, it answers without tools, and the pane says so.
-
-| In the pane | Effect |
-| --- | --- |
-| Enter | Ask what was typed |
-| Shift+Enter | A new line |
-| The stop button | Stop the question, keeping what was said |
-| The new conversation button | Start over |
-| Esc | Give the keys back to the cloud; Esc again closes the pane |
 
 ## Settings
 
@@ -402,7 +459,8 @@ The assistant reaches the hub as one more MCP client, named for its model, so it
 | `codecloud.editorColors` | false | Draw code in the editor theme's colors |
 | `codecloud.definitionPreview` | true | Preview a name's definition while Ctrl, or Cmd on macOS, is held over it; the Views pane switches it |
 | `codecloud.toolbarColors` | colored | `colored` gives each icon at the top right a color of its own, `plain` draws them in the text color, and an object such as `{"all": "#ffffff"}` names colors by icon; the Views pane switches between the first two |
-| `codecloud.pageCommands` | [] | Commands in each page's right-click menu, VS Code commands or command lines, each with a window to show if it names one |
+| `codecloud.pageCommands` | [] | Commands for the right-click menu of every page in every cloud, as the cloud file's `:commands` are for its own |
+| `codecloud.blenderPath` | | Where Blender is, when CodeCloud doesn't find it by itself |
 | `codecloud.historyLimit` | 60 | Most commits on the timeline |
 | `codecloud.agents.enabled` | true | Run the agent hub |
 | `codecloud.agents.address` | 127.0.0.1 | Where the agent hub listens; `0.0.0.0` reaches other computers |
@@ -411,7 +469,7 @@ The assistant reaches the hub as one more MCP client, named for its model, so it
 | `codecloud.agents.wavescopeBands` | fine | What wavescope's reads around a line give agents: `fine`, the exact lines alone, or `all`, with the medium and coarse bands and the peaks |
 | `codecloud.agents.claudeCommand` | claude | The command that runs Claude Code, for registering the hub with it and starting it in a shell tab; a full path works when `claude` is not on the `PATH` VS Code started with |
 | `codecloud.shell.fullScreenCommands` | claude, vim, nvim, and others | Programs that draw over the whole screen, which a tab joined to one of VS Code's terminals runs there, shown at once |
-| `codecloud.assistant.cacheLifetime` | 5m | How long Anthropic keeps the assistant's conversation cached, `5m` or `1h` |
+| `codecloud.assistant.cacheLifetime` | 5m | How long Anthropic keeps the conversation with a model for tours cached, `5m` or `1h` |
 
 The color row at the foot of the sky button's list picks Simple's color, which `codecloud.simpleColor` keeps. Pages take their day look on a light color and their night look on a dark one, and **Default** returns Simple to the editor theme's colors.
 
@@ -439,14 +497,16 @@ A space in `codecloud.spaces` is one room around the cloud, or rooms in every di
 | Enter Cloud View | Open the current file's cloud, or offer to create one |
 | Zoom Out Toward the Cloud, Zoom Back In | One step of the zoom keys |
 | Create Cloud Here, Edit Cloud Settings, Refresh Cloud | Make, open, or reread a cloud file |
+| Open the Lighthouse Example | Put a copy of the example in a folder you choose, and open its cloud |
 | Show Only These in the Cloud, Hide in the Cloud, Show Everything in the Cloud | Filter from the explorer |
 | Open in the Cloud | Show an HTML, Markdown, PDF, or image file in a window of its cloud |
 | Show a Web Page in the Cloud | Show a web address, or a port on this computer, in a window of the cloud in front |
-| Run a Command for the Page | Offer every command extensions contribute and run the one picked for the page in hand, as from its editor; Ctrl+Alt+R or `C` in the cloud |
+| Run a Command for the Page | Offer every command extensions contribute and run the one picked for the page in hand, as from its editor; Ctrl+Alt+R in the cloud |
 | Connect an Agent | Connect an MCP client to the agent hub, copy its address or token, or replace the token |
 | Start Claude Code in a Shell Tab | Open a shell tab in the cloud in front that starts Claude Code, and follow it once it connects |
+| Review Changes as a Tour | Go through what changed since the last commit in the cloud in front, to accept or reject it |
 | Follow an Agent | Follow the agent that connected last in the cloud in front, or the next to connect; `F` in the cloud |
-| Choose the Assistant's Model | Choose the model the assistant uses, or add or remove a provider |
+| Choose a Model for Tours | Choose a model of your own to give tours, or add or remove a provider |
 | Evaluate the Form at the Caret, Evaluate the Enclosing Form, Evaluate the Top-Level Form | Evaluate from VS Code's editor through the cloud's REPL |
 | Evaluate the Enclosing Form up to the Caret, Evaluate the Top-Level Form up to the Caret, Evaluate the File up to the Caret | Evaluate up to the caret from VS Code's editor, closing the brackets open there |
 | Load/Evaluate Current File, Load/Evaluate Current File and Its Requires/Dependencies | Load the editor's file through the cloud's REPL, alone or with its requires/dependencies |
@@ -466,6 +526,8 @@ A space in `codecloud.spaces` is one room around the cloud, or rooms in every di
 | `:weights` | How much each measurement counts toward importance |
 | `:color-layers` | Extra color layers, shading pages by a measurement or by how often a flag matches, or coloring the paths patterns match |
 | `:include-paths` | More C and C++ include folders |
+| `:models` | 3D models in the cloud: files, or maps with a `:file` and `:scale`, `:around?`, or `:run` |
+| `:commands` | Commands for every page's right-click menu, each with a `:title`, a `:shell` line or a VS Code `:command`, and a `:window` to show |
 
 The measurements are `:lines`, `:functions`, `:definitions`, `:references`, `:dependents`, `:dependencies`, `:external-dependencies`, `:complection`, and `:flags`, and a color layer may also shade by `:importance`.
 
@@ -495,6 +557,7 @@ The measurements are `:lines`, `:functions`, `:definitions`, `:references`, `:de
 | 0.4.5 | Windows whose pages answer the pointer at any display scale, the Views pane's files and folders on the trail of jumps, Ctrl+Alt+H for the whole cloud, and conversations that outlast their cloud's tab |
 | 0.4.6 | Uncommitted changes as a color layer, boxes behind changed lines, and the committed text under Ctrl+Shift, a stricter host check on the agent hub, and JVM tests in seconds |
 | 0.4.7 | R, Rust, and Java read in depth, Ctrl-click by a file's own imports in every language, clouds of hundreds of pages drawn faster, a history that plays, old code beside new, and a UI that flips to the left |
+| 0.4.8 | Tours of the code on a whiteboard, given by people and by agents, a review of what has changed as a tour, 3D models in the cloud, commands in the cloud file, and a cloud that outlives a crash of the graphics |
 
 | TODOs | State |
 | --- | --- |
@@ -503,7 +566,8 @@ The measurements are `:lines`, `:functions`, `:definitions`, `:references`, `:de
 | Architecture view of components and interop seams | Planned |
 | Role highlighting of state, logic, models, and views | Planned |
 | Workbench, a full-screen editor with the cloud in a corner | Stretch goal |
-| A whiteboard in the cloud | Planned |
+| Drawing on the whiteboard | Planned |
+| Godot scenes in the cloud, first as models and then running | Planned |
 | The code a project depends on, such as `clojure.core`, as pages tinted apart from its own | Planned |
 
 | Known limit | Effect |
@@ -527,6 +591,9 @@ The measurements are `:lines`, `:functions`, `:definitions`, `:references`, `:de
 | Clouds of thousands of pages | Read the first 6,000 source files, the cloud's own before those brought in from the Ignored list, and draw slowly while their layout settles |
 | A large folder's first reading | Spreads across the processor's cores, on up to eight threads, when 32 or more files need analysis and the machine has three cores or more |
 | Interrupting an evaluation | Needs a server that supports it; nbb cannot, and on JDK 20 and later nREPL stops a runaway thread only when the JVM runs with `-Djdk.attach.allowAttachSelf` |
+| An agent on a tour | Hears you while it waits in the background, as Claude Code does after its turn. One that can't wait hears you once you tell it to go on, in its own window |
+| A tour of uncommitted changes | Lists no files outside the cloud, other than deleted ones, and none that were only moved. A new file can't be rejected, nor a deletion |
+| A model of your own on a tour | Hears what you type on its cards, and learns what you picked with the next question |
 | Following an agent started in a terminal | Needs VS Code's shell integration in that terminal; without it, `F` or **Follow an Agent** follows the agent once it connects |
 | Analysis after a change | Reads every file's facts again, which takes VS Code's extension host up to a second for 1,800 files, so changes that come together share one reading |
 | A large cloud's minimaps | Those of languages CodeCloud reads come with the cloud and draw at once. Those VS Code colors, such as Go's, draw a few at a time as their text arrives |
@@ -540,7 +607,7 @@ The measurements are `:lines`, `:functions`, `:definitions`, `:references`, `:de
 | wavescope in C and C++ projects | Workspace-wide landmarks skip C and C++ files; one file at a time works |
 | ChatGPT's app | Reaches only MCP servers on the internet, so OpenAI's models reach the hub through Codex |
 | Credit for changes | A guess from which agent read the file last; while an agent is connected, a rename or a replace across files made in VS Code can count as an agent's change, as can a change made outside VS Code, in a terminal or another editor; a write under unsaved changes glows the whole file |
-| The assistant's conversation | Lasts while VS Code runs; a cloud opened again goes on with the conversation its last tab left, and closing VS Code ends it |
+| The conversation with a model of your own | Lasts while VS Code runs; a cloud opened again goes on with the conversation its last tab left, and closing VS Code ends it |
 | The editor's hovers, definitions, and uses | Come from the language extension VS Code runs for a page's language; on a page an adapter reads, an extension slower than half a second is passed over for a jump, which then goes by name. On a page without an adapter, a page's colors and definitions follow its saved and unsaved text, yet a language server that starts after half a minute answers once the file changes |
 | Languages CodeCloud does not list | Read as pages in VS Code alone; the command line reads them from the EDN list `--languages` names, and the browser harness from its bundle. Their pages have no lines between them until an adapter reads them, a grammar's tokens color them without bracket pair colors, and a file that VS Code matches only by a pattern of several dots, such as `*.d.zig`, or by a glob in braces stays out |
 | Extensions' Markdown preview scripts and styles | Run inside the window's page as written into it, so one that loads further files relative to itself can miss them, and one that calls VS Code's preview API finds none |
@@ -551,7 +618,10 @@ The measurements are `:lines`, `:functions`, `:definitions`, `:references`, `:de
 | Views of other extensions | Custom editors, previews, and other views drawn by extensions cannot show as windows; their files' tabs open them in VS Code |
 | Page commands | A VS Code command shows the page's file in place of the cloud until it finishes, so a command waiting on a notice it shows keeps the file in front until the notice closes |
 | Pictures in Markdown windows | Show from the workspace folder and from https addresses |
-| Models without tool calls | A server refuses a request offering tools to a model that cannot call them, and the pane shows its answer; such a model needs the hub turned off |
+| Models in the cloud | Built with Blender 4.0 and 5.3 on Linux; macOS and Windows are untried. Blender's own materials show as glTF has them, so nodes that calculate colors show only once baked into a picture. An open Blender takes about 250 MB, until ten minutes without a save |
+| Compressed 3D models | A `.glb` file packed with Draco, meshopt, or KTX2 is not read, and a notice says so; export it without compression |
+| Very detailed 3D models | A part of more than 50,000 triangles answers a click, but doesn't light up under the pointer |
+| Models without tool calls | A server refuses a request offering tools to a model that cannot call them, and the Tours pane shows its answer; such a model can't give tours |
 
 ## Building from source
 
@@ -561,7 +631,7 @@ The build calls the ClojureScript compiler directly and bundles with esbuild. It
 npm install
 clojure -M:build release            # dist/extension.js, dist/analysis-worker.js, dist/webview.js, and dist/wavescope.mjs
 clojure -M:build test               # tests on Node
-npx vsce package                    # codecloud-0.4.7.vsix
+npx vsce package                    # codecloud-0.4.8.vsix
 clojure -M:build cli harness        # command-line analyzer and browser harness
 node dist/cli.js summary path/to/project
 node dist/cli.js bundle path/to/project --history 20   # then open dev/index.html?data=project
@@ -574,10 +644,11 @@ On Windows, antivirus scanners, sync clients such as Google Drive and OneDrive, 
 | `codecloud.languages` | A folder per language, with its look and what reads it in depth, the catalog and the adapters that list them, and the one lexer and the helpers they share |
 | `codecloud.model` | Reading, import resolution, the graph, and measurements, all portable `.cljc` |
 | `codecloud.presentation` | The view model as pure functions, `ui-state` routing each event to the namespace of its feature |
-| `codecloud.render` | three.js drawing, input, and panels, with a module for each kind of backdrop, and the windows and the grid |
+| `codecloud.render` | three.js drawing, input, and panels, with a module for each kind of backdrop, the models, and the windows and the grid |
 | `codecloud.agents` | The agent hub: MCP messages, the roster of agents, where they work, and the tools they get, the cloud's own among them as a registry of one namespace per tool |
-| `codecloud.assistant` | The assistant apart from VS Code: providers, streamed replies, conversations, and runs through the hub's tools |
+| `codecloud.assistant` | A model of one's own that gives tours, apart from VS Code: providers, streamed replies, conversations, and runs through the hub's tools |
 | `codecloud.io`, `codecloud.vscode` | Files, git, tree-sitter, nREPL and MCP connections, the server for HTML windows, and the VS Code host, its handlers for the view's messages grouped by feature and the VS Code API it uses split by area under `codecloud.vscode.api` |
+| `runners` | What runs in other programs to make models, so far Blender |
 | `codecloud.protocol`, `codecloud.packed` | Messages between view and host, and the lighter text they and the analysis threads' facts travel as |
 
 ## Testing
@@ -602,6 +673,7 @@ Settings and the cloud file cover the common cases without a build. A question s
 | A built-in environment | A map in `built-in` in `codecloud.presentation.environments`, naming its backdrop, light, and how folders gather |
 | A kind of backdrop | A module under `codecloud.render` with a create function and an update function, named in `kinds` in `codecloud.render.backdrop` |
 | A kind of window | Its size in `window-sizes` and its extensions in `kinds-by-extension` in `codecloud.presentation.windows-state`, a branch drawing it in `show-content!` in `codecloud.render.windows`, a branch in `load-file-window!` in `codecloud.vscode.session.window-messages` when it needs more than the file's address, and its extensions in the `when` clauses of the menus in `package.json`; pages of those files then offer **Open its preview** |
+| A program that makes models | `:run` in the cloud file, or for everyone an entry in `makers` in `codecloud.model.makers`, as [the guide to makers](runners/README.md) shows |
 | A measurement | A function of the graph node in `measurements` in `codecloud.model.metrics`, which `:weights` and `:color-layers` then accept |
 | An arrangement ranking by a measurement | A map in `arrangements` in `codecloud.presentation.arrangement` with its label, measurement, and unit, and a `:tie-breaker` measurement where many pages would tie |
 | A tool for agents | A namespace under `codecloud.agents.cloud-tools` defining `tool` as `{:spec :answer}`, with `:paths-to-read` naming the files its answer reads and `:touched` naming the places a call shows the agent at, added to `registry` there |

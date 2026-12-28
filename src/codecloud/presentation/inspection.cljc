@@ -76,6 +76,13 @@
                              (:text token)
                              (written-name token-lines token)))))))
 
+(defn word-at
+  "For a name that the lexer doesn't mark. nil without a letter."
+  [token-lines [line column] language-id]
+  (let [text (line-text token-lines line)
+        [[_ start] [_ end]] (editing-state/word-range {:lines [text]} [0 column] language-id)]
+    (re-find #".*[A-Za-z_].*" (subs text start end))))
+
 (defn- place [token]
   [(:line token) (:index token)])
 

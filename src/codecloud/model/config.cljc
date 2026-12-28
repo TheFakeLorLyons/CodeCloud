@@ -19,6 +19,8 @@
    :flags {}
    :complection {}
    :color-layers {}
+   :models []
+   :commands []
    :weights importance/default-weights})
 
 (def always-ignored
@@ -64,9 +66,27 @@
     ";; C and C++ includes search the folders that compile_commands.json,"
     ";; CMakeLists.txt, Makefiles, and meson.build name, and :include-paths"
     ";; adds more, as with :include-paths [\"include\" \"third_party\"]."
+    ";; :models stand among the pages: .glb and .gltf files, and Python"
+    ";; scripts that build a scene in Blender, as with"
+    ";;   :models [\"scene.py\" {:file \"made/hills.glb\" :scale 20 :around? true}]"
+    ";; where :scale is how many lines of code are as tall as a meter, when"
+    ";; the size it takes by itself doesn't suit, and :around? has the cloud"
+    ";; in the middle of the model, not behind it."
+    ";; :run names another program to build it with, such as"
+    ";;   {:file \"scene.mjs\" :run [\"node\" \"tools/build-scene.mjs\"]}"
+    ";; :commands stand in every page's right-click menu. A :shell line runs in"
+    ";; a terminal in this folder, with ${file}, ${relativeFile}, and ${line}"
+    ";; replaced by the page's place, and a VS Code :command with its :args."
+    ";; :window shows the port or web address the command serves."
     "{:ignore [\"out/\" \"target/\" \".shadow-cljs/\" \".cpcache/\"]"
     " :views {}"
     " :flags {:todo [\"TODO\" \"FIXME\" \"HACK\"]}"
+    " ;; Take the ;; away to try these. \"CodeCloud: Open the Lighthouse Example\""
+    " ;; has both ready to run."
+    " ;; :models [\"scene.py\"]"
+    " ;; :commands [{:title \"Serve this folder\""
+    " ;;             :shell \"python3 -m http.server 8000 --bind 127.0.0.1\""
+    " ;;             :window 8000}]"
     " :weights {:functions 1.0"
     "           :references 1.0"
     "           :lines 1.0}}"
@@ -99,19 +119,27 @@
 (defn- language-list? [value]
   (and (sequential? value) (every? #(or (keyword? %) (symbol? %) (string? %)) value)))
 
-(defn- language-id-of
-  ":cpp for \"C++\" or c++, nil for an unknown name."
-  [language-name]
-  (let [spelled (string/lower-case (name language-name))]
-    (some (fn [{:keys [id label tag]}]
-            (when (some #(= spelled %) [(name id) (string/lower-case label) tag]) id))
-          (catalog/known-kinds))))
+(defn- entry-name
+  "nil for a blank name."
+  [entry-key]
+  (when (or (string? entry-key) (symbol? entry-key) (keyword? entry-key))
+    (let [text (name entry-key)]
+      (when-not (string/blank? text) text))))
 
-(defn- entry-name [entry-key]
-  (cond
-    (keyword? entry-key) (name entry-key)
-    (symbol? entry-key) (name entry-key)
-    (string? entry-key) entry-key))
+(defn- named
+  "Cleans [key value], giving nil without a name or a value that `clean` takes."
+  [clean]
+  (fn [[entry-key value]]
+    (let [text (entry-name entry-key)
+          cleaned (clean value)]
+      (when (and text cleaned) [text cleaned]))))
+
+(defn- checked
+  "{:value :problems}. `clean` gives an entry as it is kept in `kept`, or
+  nil for one that isn't valid, which `problem-with` then puts in words."
+  [kept entries clean problem-with]
+  {:value (into kept (keep clean) entries)
+   :problems (into [] (comp (remove clean) (map problem-with)) entries)})
 
 (defn- view-selection
   "A bare vector lists include patterns."
@@ -122,36 +150,10 @@
          (every? #(or (nil? %) (pattern-list? %)) [(:include view-value) (:ignore view-value)]))
     {:include (vec (:include view-value)) :ignore (vec (:ignore view-value))}))
 
-(defn- validate-views [views]
-  (reduce-kv (fn [{:keys [views problems]} view-key view-value]
-               (let [view-label (entry-name view-key)
-                     selection (view-selection view-value)]
-                 (if (and view-label (not (string/blank? view-label)) selection)
-                   {:views (assoc views view-label selection) :problems problems}
-                   {:views views
-                    :problems (conj problems
-                                    (str "The view " (pr-str view-key) " needs a name and a vector of "
-                                         "patterns, or a map with :include and :ignore vectors."))})))
-             {:views {} :problems []}
-             views))
-
 (defn- flag-patterns [flag-value]
   (when (and (sequential? flag-value) (every? #(or (string? %) (symbol? %)) flag-value))
     {:text (vec (distinct (remove string/blank? (filter string? flag-value))))
      :symbols (vec (distinct (map str (filter symbol? flag-value))))}))
-
-(defn- validate-flags [flags]
-  (reduce-kv (fn [{:keys [flags problems]} flag-key flag-value]
-               (let [flag-label (entry-name flag-key)
-                     patterns (flag-patterns flag-value)]
-                 (if (and flag-label (not (string/blank? flag-label)) patterns)
-                   {:flags (assoc flags flag-label patterns) :problems problems}
-                   {:flags flags
-                    :problems (conj problems
-                                    (str "The flag " (pr-str flag-key) " needs a name and a vector of "
-                                         "strings to find in the text or symbols to find in the code."))})))
-             {:flags {} :problems []}
-             flags))
 
 (defn- valid-weight? [[weight-key weight-value]]
   (and (contains? metrics/measurements weight-key)
@@ -172,38 +174,44 @@
        (or (contains? color-names (string/lower-case value))
            (some? (re-matches #"#[0-9a-fA-F]{6}" value)))))
 
-(defn- color-layer
-  "{:metric :colors [low high]} or {:patterns :color}, or nil when it isn't
-  valid. A flag's metric is [:flag name]."
-  [layer-key {:keys [label metric flag colors patterns color] :as entry}]
+(defn- color-layer-entry
+  "[key layer]. The layer has :metric and :colors [low high], or :patterns
+  and :colors [color]. A flag's metric is [:flag name]."
+  [[layer-key {:keys [label metric flag colors patterns color] :as entry}]]
   (let [layer-name (entry-name layer-key)
-        layer-label (or label layer-name)
-        cloud-key (keyword "cloud" layer-name)
-        ramp? (and (sequential? colors) (= 2 (count colors)) (every? color-text? colors))]
-    (when (and (map? entry) (string? layer-label))
-      (cond
-        (and (contains? color-layer-measurements metric) ramp?)
-        {:key cloud-key :label layer-label :metric metric :colors (vec colors)}
+        layer {:key (keyword "cloud" layer-name) :label (or label layer-name)}
+        ramp? (and (sequential? colors) (= 2 (count colors)) (every? color-text? colors))
+        shown-by (cond
+                   (and (contains? color-layer-measurements metric) ramp?) {:metric metric :colors (vec colors)}
+                   (and (entry-name flag) ramp?) {:metric [:flag (entry-name flag)] :colors (vec colors)}
+                   (and (pattern-list? patterns) (seq patterns) (color-text? color)) {:patterns (vec patterns) :colors [color]})]
+    (when (and (map? entry) layer-name (string? (:label layer)) shown-by)
+      [(:key layer) (merge layer shown-by)])))
 
-        (and (entry-name flag) ramp?)
-        {:key cloud-key :label layer-label :metric [:flag (entry-name flag)] :colors (vec colors)}
+(defn- model-entry
+  "{:file :run :scale :around?}, or nil when it isn't valid. A name alone is
+  its file."
+  [entry]
+  (let [{:keys [file run scale around?] :as described} (if (string? entry) {:file entry} entry)]
+    (when (and (map? described) (string? file) (not (string/blank? file))
+               (or (nil? run) (and (sequential? run) (seq run) (every? string? run)))
+               (or (nil? scale) (and (number? scale) (pos? scale))))
+      (cond-> {:file (normalized-folder file)}
+        run (assoc :run (vec run))
+        scale (assoc :scale scale)
+        around? (assoc :around? true)))))
 
-        (and (pattern-list? patterns) (seq patterns) (color-text? color))
-        {:key cloud-key :label layer-label :patterns (vec patterns) :colors [color]}))))
-
-(defn- validate-color-layers [layers]
-  (reduce-kv (fn [{:keys [layers problems]} layer-key entry]
-               (if-let [layer (and (entry-name layer-key) (color-layer layer-key entry))]
-                 {:layers (assoc layers (:key layer) layer) :problems problems}
-                 {:layers layers
-                  :problems (conj problems
-                                  (str "The color layer " (pr-str layer-key) " needs :metric, one of "
-                                       (collections/spoken-list (map str (sort color-layer-measurements)))
-                                       ", or :flag naming one of :flags, with :colors [low high], or :patterns with a"
-                                       " :color. The named colors are "
-                                       (collections/spoken-list (sort color-names)) ", and #rrggbb names any other."))}))
-             {:layers {} :problems []}
-             layers))
+(defn command-entry
+  "{:title :window} with :command and :args, or with :shell. nil without a
+  title and something to run."
+  [entry]
+  (when (map? entry)
+    (let [{:keys [title command shell window]} (update-vals (select-keys entry [:title :command :shell :window]) collections/trimmed)]
+      (when (and title (or command shell))
+        (cond-> {:title title}
+          command (merge {:command command} (select-keys entry [:args]))
+          (not command) (assoc :shell shell)
+          window (assoc :window window))))))
 
 (def ^:private entry-rules
   "Each entry's :valid?, its :problem when not, and :clean, which gives
@@ -219,13 +227,19 @@
    {:key :views
     :valid? map?
     :problem ":views must be a map from a view's name to its patterns."
-    :clean (fn [views] (let [{checked :views :keys [problems]} (validate-views views)]
-                         {:value checked :problems problems}))}
+    :clean (fn [views]
+             (checked {} views (named view-selection)
+                      (fn [[view-key]]
+                        (str "The view " (pr-str view-key) " needs a name and a vector of patterns, or a map with "
+                             ":include and :ignore vectors."))))}
    {:key :flags
     :valid? map?
     :problem ":flags must be a map from a flag's name to the strings and symbols it finds."
-    :clean (fn [flags] (let [{checked :flags :keys [problems]} (validate-flags flags)]
-                         {:value checked :problems problems}))}
+    :clean (fn [flags]
+             (checked {} flags (named flag-patterns)
+                      (fn [[flag-key]]
+                        (str "The flag " (pr-str flag-key) " needs a name and a vector of strings to find in the text "
+                             "or symbols to find in the code."))))}
    {:key :complection
     :valid? map?
     :problem ":complection must be a map such as {:lines 40 :branches 8}."
@@ -253,14 +267,33 @@
    {:key :color-layers
     :valid? map?
     :problem ":color-layers must be a map from a layer's name to its :metric or :flag with :colors, or :patterns and :color."
-    :clean (fn [layers] (let [{checked :layers :keys [problems]} (validate-color-layers layers)]
-                          {:value checked :problems problems}))}
+    :clean (fn [layers]
+             (checked {} layers color-layer-entry
+                      (fn [[layer-key]]
+                        (str "The color layer " (pr-str layer-key) " needs :metric, one of "
+                             (collections/spoken-list (map str (sort color-layer-measurements)))
+                             ", or :flag naming one of :flags, with :colors [low high], or :patterns with a"
+                             " :color. The named colors are "
+                             (collections/spoken-list (sort color-names)) ", and #rrggbb names any other."))))}
+   {:key :models
+    :valid? sequential?
+    :problem ":models must be a vector of files such as [\"scene.py\" \"made/hills.glb\"]."
+    :clean (fn [models]
+             (checked [] models model-entry
+                      #(str "The model " (pr-str %) " needs a file's path, or a map with its :file, a positive :scale, "
+                            "and :run as a vector of strings.")))}
+   {:key :commands
+    :valid? sequential?
+    :problem ":commands must be a vector of maps such as {:title \"Run the tests\" :shell \"npm test\"}."
+    :clean (fn [commands]
+             (checked [] commands command-entry
+                      #(str "The command " (pr-str %) " needs a :title, and a line to run as its :shell or a VS Code :command.")))}
    {:key :languages
     :valid? language-list?
     :problem ":languages must be a vector of language names such as [:clojure :python]."
     :clean (fn [language-names]
-             (let [unknown (remove language-id-of language-names)]
-               {:value (vec (distinct (keep language-id-of language-names)))
+             (let [unknown (remove catalog/language-named language-names)]
+               {:value (vec (distinct (keep catalog/language-named language-names)))
                 :problems (when (seq unknown)
                             [(str "CodeCloud does not know the language "
                                   (collections/spoken-list (map pr-str unknown))

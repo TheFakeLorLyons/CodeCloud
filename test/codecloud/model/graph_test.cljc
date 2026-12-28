@@ -1,11 +1,11 @@
 (ns codecloud.model.graph-test
   (:require [clojure.test :refer [deftest is testing]]
+            [codecloud.fixtures :as fixtures]
             [codecloud.languages.clojure.read :as clojure]
             [codecloud.model.cycles :as cycles]
             [codecloud.model.graph :as graph]
             [codecloud.model.importance :as importance]
-            [codecloud.model.restriction :as restriction]
-            [codecloud.model.snapshot :as snapshot]))
+            [codecloud.model.restriction :as restriction]))
 
 (def sources
   {"src/shop/core.clj" "(ns shop.core (:require [shop.cart :as cart] [shop.db :as db]))
@@ -30,7 +30,7 @@
   (some #(when (and (= from (:from %)) (= to (:to %))) %) edges))
 
 (deftest builds-nodes-and-edges
-  (let [{:keys [nodes edges]} (graph/build-graph file-facts)]
+  (let [{:keys [nodes edges]} (graph/build-graph nil file-facts)]
     (testing "files of one namespace merge into one node"
       (is (= ["src/shop/db.clj" "src/shop/db.cljs"] (map :path (:files (get nodes "shop.db")))))
       (is (= #{"load-cart" "browser-only"} (set (map :name (:definitions (get nodes "shop.db")))))))
@@ -56,12 +56,12 @@
   (let [facts (mapv (fn [[path text]] (clojure/read-namespace path text {}))
                     {"src/a.clj" "(ns a (:use b)) (defn x [] (helper) (helper) (map inc []))"
                      "src/b.clj" "(ns b) (defn helper [] 1)"})
-        {:keys [edges nodes]} (graph/build-graph facts)]
+        {:keys [edges nodes]} (graph/build-graph nil facts)]
     (is (= 2 (:reference-count (edge-between edges "a" "b"))))
     (is (= 2 (:inbound-count (first (:definitions (get nodes "b"))))))))
 
 (deftest clojure-nodes-keep-the-names-their-requirements-reach
-  (let [{:keys [nodes]} (graph/build-graph file-facts)]
+  (let [{:keys [nodes]} (graph/build-graph nil file-facts)]
     (testing "aliases name the namespaces they stand for"
       (is (= {"cart" "shop.cart" "db" "shop.db"} (:aliases (get nodes "shop.core"))))
       (is (= {"core" "shop.core"} (:aliases (get nodes "build.clj"))) "a script's top-level require counts"))
@@ -72,25 +72,31 @@
                     {"src/a.clj" "(ns a (:use b) (:require [c :refer [deep] :rename {deep shallow}]))"
                      "src/b.clj" "(ns b)"
                      "src/c.clj" "(ns c) (defn deep [] 1)"})
-        {:keys [nodes]} (graph/build-graph facts)]
+        {:keys [nodes]} (graph/build-graph nil facts)]
     (testing "referred names keep the qualified names they stand for, renamed ones by their new names"
       (is (= {"shallow" "c/deep"} (:refers (get nodes "a")))))
     (testing ":use refers every name of its namespace"
       (is (= ["b"] (:refer-all (get nodes "a")))))))
 
 (deftest finds-cycles
-  (let [{:keys [nodes edges]} (graph/build-graph file-facts)
-        {found :cycles cycle-id-of :cycle-id-of} (cycles/find-cycles (keys nodes) edges)]
+  (let [{:keys [edges]} (graph/build-graph nil file-facts)
+        {found :cycles cycle-id-of :cycle-id-of} (cycles/find-cycles edges)]
     (is (= [["shop.cart" "shop.pricing"] ["shop.loop"]] (map :members found)))
     (is (= ["shop.cart" "shop.pricing" "shop.cart"] (:path (first found))))
     (is (= ["shop.loop" "shop.loop"] (:path (second found))))
     (is (nil? (cycle-id-of "shop.core")))
     (testing "alias-only requirements cannot close a cycle"
-      (is (empty? (:cycles (cycles/find-cycles ["x" "y"] [{:from "x" :to "y" :kind :load :load-platforms #{:clj}}
-                                                           {:from "y" :to "x" :kind :alias :load-platforms #{}}])))))
+      (is (empty? (:cycles (cycles/find-cycles [{:from "x" :to "y" :kind :load :load-platforms #{:clj}}
+                                                {:from "y" :to "x" :kind :alias :load-platforms #{}}])))))
     (testing "a loop exists only when one platform's requires close it"
-      (is (empty? (:cycles (cycles/find-cycles ["x" "y"] [{:from "x" :to "y" :kind :load :load-platforms #{:clj}}
-                                                           {:from "y" :to "x" :kind :load :load-platforms #{:cljs}}])))))))
+      (is (empty? (:cycles (cycles/find-cycles [{:from "x" :to "y" :kind :load :load-platforms #{:clj}}
+                                                {:from "y" :to "x" :kind :load :load-platforms #{:cljs}}])))))))
+
+(deftest cycles-leave-out-what-leads-to-them-and-from-them
+  (let [loading (fn [from to] {:from from :to to :kind :load :load-platforms #{:clj}})
+        edges [(loading "start" "a") (loading "a" "b") (loading "b" "a") (loading "b" "between")
+               (loading "between" "c") (loading "c" "d") (loading "d" "c") (loading "d" "end")]]
+    (is (= [["a" "b"] ["c" "d"]] (map :members (:cycles (cycles/find-cycles edges)))))))
 
 (deftest cljc-namespaces-may-require-their-own-macros
   (let [facts [(clojure/read-namespace "src/lib/core.cljc"
@@ -98,9 +104,9 @@
                                     (defmacro m [] 1) (defn f [] (util/g))"
                                        {})
                (clojure/read-namespace "src/lib/util.cljc" "(ns lib.util) (defn g [] 2)" {})]
-        {:keys [nodes edges]} (graph/build-graph facts)]
+        {:keys [nodes edges]} (graph/build-graph nil facts)]
     (is (nil? (edge-between edges "lib.core" "lib.core")))
-    (is (empty? (:cycles (cycles/find-cycles (keys nodes) edges))))
+    (is (empty? (:cycles (cycles/find-cycles edges))))
     (is (= ["lib.util"] (:requires (get nodes "lib.core"))))
     (is (= #{:clj :cljs} (:load-platforms (edge-between edges "lib.core" "lib.util"))))))
 
@@ -139,7 +145,7 @@
                                          {:functions 0 :references 0 :lines 0})))))
 
 (deftest snapshots-mark-cyclic-edges
-  (let [built (snapshot/build-snapshot file-facts {:id :working-tree :label "Working tree" :time 0})]
+  (let [built (fixtures/build-snapshot file-facts {:id :working-tree :label "Working tree" :time 0})]
     (is (true? (:cyclic? (edge-between (:edges built) "shop.cart" "shop.pricing"))))
     (is (false? (:cyclic? (edge-between (:edges built) "shop.core" "shop.cart"))))
     (is (= 0 (get-in built [:namespaces "shop.cart" :cycle-id])))
@@ -149,7 +155,7 @@
            (map :path (get-in built [:namespaces "shop.db" :files]))))))
 
 (deftest hidden-pages-leave-the-measurements
-  (let [built (snapshot/build-snapshot file-facts {:id :working-tree :label "Working tree" :time 0})
+  (let [built (fixtures/build-snapshot file-facts {:id :working-tree :label "Working tree" :time 0})
         hidden #{"shop.core" "build.clj"}
         shown-ids (into #{} (remove hidden) (keys (:namespaces built)))
         restricted (restriction/restrict built shown-ids {})
@@ -163,7 +169,7 @@
       (is (= (+ 1 1 1) (get-in cart [:metrics :references])))
       (is (= 1 (:inbound-count (some #(when (= "total" (:name %)) %) (:definitions cart))))))
     (testing "the shown pages measure as a codebase of only their files would"
-      (let [alone (snapshot/build-snapshot (remove #(contains? #{"src/shop/core.clj" "build.clj"} (:path %)) file-facts)
+      (let [alone (fixtures/build-snapshot (remove #(contains? #{"src/shop/core.clj" "build.clj"} (:path %)) file-facts)
                                            {:id :working-tree :label "Working tree" :time 0})
             measured (fn [found-snapshot]
                        (into {}

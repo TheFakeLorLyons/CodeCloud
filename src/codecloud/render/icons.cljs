@@ -1,5 +1,15 @@
 (ns codecloud.render.icons
-  "Line icons as hiccup, on a 24 unit grid.")
+  "Line icons as hiccup, on a 24 unit grid, and the buttons made of them."
+  (:require [clojure.string :as string]))
+
+(defn button
+  "`title` can end with its key in parentheses, which its label leaves out.
+  `attributes` can replace any of these."
+  ([title icon on-click] (button title icon on-click {}))
+  ([title icon on-click attributes]
+   [:button.icon-button (merge {:type "button" :title title :aria-label (string/replace title #" \([^)]+\)$" "") :on-click on-click}
+                               attributes)
+    icon]))
 
 (defn- icon [& shapes]
   (into [:svg {:viewBox "0 0 24 24" :width 20 :height 20 :fill "none" :stroke "currentColor"
@@ -180,12 +190,12 @@
   (icon [:path {:d "M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-8.5L6 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V6A1.5 1.5 0 0 1 5 4.5z"}]
         [:path {:d "M12 7.3l1 2.4 2.4 1-2.4 1-1 2.4-1-2.4-2.4-1 2.4-1z" :fill "currentColor" :stroke-width 1}]))
 
-(def new-conversation
-  (icon [:path {:d "M10.5 5H6a1.5 1.5 0 0 0-1.5 1.5v12A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5V14"}]
-        [:path {:d "M17.5 3.8l2.7 2.7-7.4 7.4-3.4.7.7-3.4z"}]))
-
 (def send
   (icon [:path {:d "M12 19V5.5M6.5 10.5L12 5l5.5 5.5"}]))
+
+(def copy
+  (icon [:rect {:x 9 :y 9 :width 11 :height 11 :rx 2}]
+        [:path {:d "M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"}]))
 
 (def web
   (icon [:circle {:cx 12 :cy 12 :r 8.5}]
@@ -200,6 +210,9 @@
         [:circle {:cx 9 :cy 10 :r 1.6}]
         [:path {:d "M4 17.5l5-4.5 3.5 3 3-2.5 4.5 4"}]))
 
+(def cloud
+  (icon [:path {:d "M7 18.5h9.8a4.1 4.1 0 0 0 .5-8.2 5.6 5.6 0 0 0-10.9 1.3A3.5 3.5 0 0 0 7 18.5z"}]))
+
 (def reload
   (icon [:path {:d "M19 12a7 7 0 1 1-2.05-4.95"}]
         [:path {:d "M19.5 4.5v4h-4"}]))
@@ -209,6 +222,10 @@
         [:rect {:x 13 :y 4 :width 7 :height 7 :rx 1.2}]
         [:rect {:x 4 :y 13 :width 7 :height 7 :rx 1.2}]
         [:rect {:x 13 :y 13 :width 7 :height 7 :rx 1.2}]))
+
+(def tours
+  (icon [:rect {:x 3.5 :y 4.5 :width 17 :height 11.5 :rx 1.2}]
+        [:path {:d "M12 4.5V16M8 20l4-4 4 4M14.5 8.5h3.5M14.5 11.5h2.5"}]))
 
 (def windows
   (icon [:rect {:x 3.5 :y 7.5 :width 13 :height 12 :rx 1.6}]
