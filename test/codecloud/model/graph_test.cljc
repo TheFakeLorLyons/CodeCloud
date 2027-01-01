@@ -73,8 +73,8 @@
                      "src/b.clj" "(ns b)"
                      "src/c.clj" "(ns c) (defn deep [] 1)"})
         {:keys [nodes]} (graph/build-graph nil facts)]
-    (testing "referred names keep the qualified names they stand for, renamed ones by their new names"
-      (is (= {"shallow" "c/deep"} (:refers (get nodes "a")))))
+    (testing "referred names keep the pages and names they stand for, renamed ones by their new names"
+      (is (= {"shallow" ["c" "deep"]} (:refers (get nodes "a")))))
     (testing ":use refers every name of its namespace"
       (is (= ["b"] (:refer-all (get nodes "a")))))))
 

@@ -76,7 +76,7 @@
   [paths]
   (into {}
         (keep (fn [{:keys [path companion]}] (when companion [path companion])))
-        (languages/linked (map (fn [path] {:path path :language :cpp}) paths) [])))
+        (languages/linked (map (fn [path] {:path path :language :cpp}) paths) [] {})))
 
 (deftest pairs-headers-with-their-sources
   (testing "in the same folder"
@@ -147,7 +147,7 @@
         paired (fn [file-facts]
                  (into {}
                        (keep (fn [{:keys [path companion]}] (when companion [path companion])))
-                       (languages/linked file-facts [])))]
+                       (languages/linked file-facts [] {})))]
     (testing "an interface sits beside its only implementation"
       (is (= {"m/shapes.cppm" "m/shapes_impl.cpp"}
              (paired [(unit "m/shapes.cppm" "shapes" true nil) (unit "m/shapes_impl.cpp" "shapes" false nil)]))))
@@ -164,7 +164,7 @@
                                                  (unit "m/shapes.cpp" "shapes" false nil)
                                                  (unit "m/circles.cppm" "shapes" true "circles")
                                                  {:path "m/shapes.hpp" :language :cpp}]
-                                                [])))))))
+                                                [] {})))))))
 
 (defn- built-snapshot
   "Of {path text}, build files included."

@@ -38,7 +38,7 @@
   (let [facts-of (fn [path & lines] (languages/analyze-file path (string/join "\n" lines) {}))
         files [(facts-of "b/board.hpp" "class Board {};") (facts-of "R/draw.R" "draw <- function() 1") (facts-of "a.py" "import os")
                (facts-of "b/board.cpp" "#include \"board.hpp\"") (facts-of "src/lib.rs" "mod maze;") (facts-of "src/maze.rs" "")]
-        linked (languages/linked files [(languages/analyze-file "DESCRIPTION" "Package: maze\n" {})])]
+        linked (languages/linked files [(languages/analyze-file "DESCRIPTION" "Package: maze\n" {})] {})]
     (is (= (map :path files) (map :path linked)) "in the order given")
     (is (= [:header nil nil :source nil nil] (map :file-role linked)))
     (is (= ["b/board.cpp" nil nil nil nil nil] (map :companion linked)))
@@ -156,7 +156,7 @@
     (let [built (polyglot-snapshot)]
       (is (= pairs (into {}
                          (keep (fn [{:keys [path companion]}] (when companion [path companion])))
-                         (languages/linked (vals facts-by-path) []))))
+                         (languages/linked (vals facts-by-path) [] {}))))
       (is (= (frequencies (vals expected-languages)) (get-in built [:totals :languages])))
       (is (= (count facts-by-path) (get-in built [:totals :files])))
       (is (= :module (get-in built [:namespaces "web/index.html" :kind])))
@@ -393,6 +393,9 @@
     (is (= [["a" :value 1 1] ["b" :value 1 1] ["rest" :value 1 1] ["low" :value 2 2] ["high" :value 2 2]]
            (definitions-in "a.py" "a, (b, *rest) = load(x, y=1)" "low = high = 3" "self.x = 1" "found[at] = 2" "a += 1"
                            "print(a, sep=b)"))))
+  (testing "not the parameters of a lambda"
+    (is (= [["add" :value 1 1] ["sum" :value 1 1] ["tries" :value 2 2]]
+           (definitions-in "a.py" "add = sum = lambda a, b=1, *c: a + b" "tries = 3"))))
   (testing "names an if or a try gives, each once"
     (is (= [["fast" :value 2 2] ["json" :value 8 8] ["slow" :value 9 10]]
            (definitions-in "a.py" "if FAST:" "    fast = 1" "else:" "    fast = 2" "try:" "    import json" "except: # none"
@@ -425,6 +428,11 @@
   (testing "a $'...' string goes on past \\'"
     (is (= [["ask" :function 1 1] ["stop" :function 2 2]]
            (definitions-in "a.sh" "ask() { echo $'it\\'s {'; }" "stop() { :; }"))))
+  (testing "neither a here-string nor a shift opens a here document"
+    (doseq [line ["  read -r word <<< \"$line\"" "  tr a b <<<word" "  (( mask = 1 << bits ))" "  mask=$(( 1 << bits ))"]]
+      (is (= [["ask" :function 1 3] ["stop" :function 4 4]]
+             (definitions-in "a.sh" "ask() {" line "}" "stop() { :; }"))
+          line)))
   (testing "a word such as while among a command's arguments opens nothing"
     (is (= [["cleanup" :function 1 5] ["stop" :function 6 6]]
            (definitions-in "a.sh" "cleanup() {" "  end_all $1 while; for a in b; do :; \\" "  done" "  while true; do :; done; echo done" "}" "stop() { :; }"))))
@@ -458,7 +466,13 @@
       (is (= [[path :path]] (run-by (str program " " path))) (str program " runs a file of " (name id))))
     (testing "Python and Clojure also run a module by its name"
       (is (= [["tools.build" :python-module]] (run-by "python3 -m tools.build")))
-      (is (= [["tools.build" :clojure-namespace]] (run-by "clojure -m tools.build"))))))
+      (is (= [["tools.build" :clojure-namespace]] (run-by "clojure -m tools.build"))))
+    (testing "code in place of a file is no file"
+      (doseq [line ["python3 -c 'print(1)'" "bash -lc 'make all'" "node -e 'draw()'" "node -p SIZE" "perl -lne 'print'"
+                    "php -r 'draw();'"]]
+        (is (= [] (run-by line)) line))
+      (is (= [["build.sh" :path]] (run-by "bash -e build.sh")) "where -e is for errors")
+      (is (= [["build.py" :path]] (run-by "python3 build.py -c 3")) "after a file, options are its own"))))
 
 (deftest finds-what-a-style-sheet-defines
   (testing "rules, custom properties, and animations, each name where it is first styled"

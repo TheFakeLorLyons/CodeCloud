@@ -50,6 +50,13 @@
                                               {:system "Be brief." :turns turns :tools tools :max-tokens 4096 :cache-lifetime "1h"})
                      [:body "cache_control"]))
           "or for an hour when asked")))
+  (testing "Anthropic, which refuses text of spaces alone"
+    (let [messages-for (fn [tool-calls]
+                         (get-in (providers/reply-request anthropic "secret" "claude-sonnet-4-5"
+                                                          {:turns [{:role :assistant :text "\n\n" :tool-calls tool-calls}] :max-tokens 4096})
+                                 [:body "messages"]))]
+      (is (= ["tool_use"] (map #(get % "type") (get-in (messages-for [{:id "call-a" :name "uses_of" :input {}}]) [0 "content"]))))
+      (is (= [] (messages-for [])))))
   (testing "OpenAI's chat completions"
     (let [{:keys [url headers body]} (providers/reply-request ollama "key" "llama3.2" {:system "Be brief." :turns turns :tools tools})]
       (is (= "http://localhost:1234/v1/chat/completions" url))
@@ -61,6 +68,11 @@
               {"role" "tool" "tool_call_id" "call-a" "content" "5 uses"}]
              (get body "messages"))
           "the arguments go back as the model wrote them")
+      (is (= [nil nil "Its uses, then." nil]
+             (map #(get % "reasoning_content")
+                  (get-in (providers/reply-request ollama "key" "deepseek-flash" {:system "" :turns (assoc-in turns [1 :reasoning] "Its uses, then.")})
+                          [:body "messages"])))
+          "with the reasoning, when it has to go back too")
       (is (= [{"type" "function" "function" {"name" "uses_of" "description" "Every use" "parameters" {"type" "object"}}}]
              (get body "tools")))
       (is (not (contains? (:body (providers/reply-request ollama nil "llama3.2" {:system "" :turns [] :tools []})) "tools"))
@@ -125,6 +137,25 @@
            (providers/completed (reduce providers/openai-chunk providers/empty-reply chunks)))
         "a call arriving without an id is given one from its place"))
   (is (= "model not found" (:error (providers/openai-chunk providers/empty-reply {"error" {"message" "model not found"}})))))
+
+(deftest reasoning-is-kept-where-it-has-to-go-back
+  (let [streamed (fn [& deltas]
+                   (:reasoning (providers/completed (reduce providers/openai-chunk providers/empty-reply
+                                                            (map (fn [delta] {"choices" [{"delta" delta}]}) deltas)))))
+        whole (fn [message] (:reasoning (providers/whole-reply :openai-chat {"choices" [{"message" message}]})))
+        detail (fn [text & [signature]] {"reasoning_details" [{"type" "reasoning.text" "text" text "signature" signature "index" 0}]})]
+    (testing "as DeepSeek gives it"
+      (is (= "Its uses, then." (streamed {"reasoning_content" "Its uses," "content" nil} {"reasoning_content" " then."}
+                                         {"reasoning_content" nil "content" "Two pages."})
+             (whole {"reasoning_content" "Its uses, then." "content" "Two pages."})))
+      (is (= "" (whole {"reasoning_content" "" "content" "Two pages."})) "empty too"))
+    (testing "as OpenRouter does"
+      (is (= "Its uses, then." (streamed (detail "Its uses,") (detail " then.") {"content" "Two pages."})
+             (whole (detail "Its uses, then.")))))
+    (testing "but not when it is signed, or when there is none"
+      (is (nil? (streamed (detail "Its uses,") (detail nil "c2lnbmVk") {"content" "Two pages."})))
+      (is (nil? (whole {"reasoning_details" [{"type" "reasoning.encrypted" "data" "ZGF0YQ=="}]})))
+      (is (nil? (streamed {"content" "Two pages."}))))))
 
 (deftest errors-say-what-the-provider-said
   (is (= "The provider answered 401, refusing the key: invalid x-api-key"

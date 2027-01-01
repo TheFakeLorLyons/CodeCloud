@@ -392,8 +392,11 @@
          :width column-width
          :height (- top bottom)}))))
 
-(defn named-by-path? [{:keys [kind]}]
-  (contains? #{:script :module} kind))
+(defn named-by-path?
+  "Not a page that has its namespace's name. Of several that declare the
+  same one, only the first has."
+  [{page-name :name declared :namespace}]
+  (not= page-name declared))
 
 (defn language-of [node]
   (:language node :plain))

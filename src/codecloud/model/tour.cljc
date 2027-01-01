@@ -43,10 +43,10 @@
     (str "tours/" (if (seq words) (string/join "-" words) "tour") file-ending)))
 
 (defn invitation-words
-  "[whose what], such as [\"Claude Code has a tour for you: \" \"Saving, 5
-  slides\"]. Without its maker or its slides while they aren't known."
-  [maker-name {:keys [title slide-count]}]
-  [(if maker-name (str maker-name " has a tour for you: ") "A tour for you: ")
+  "[whose what], such as [\"The agent (Codex) has a tour for you: \" \"Saving,
+  5 slides\"]. Without its maker or its slides while they aren't known."
+  [maker {:keys [title slide-count]}]
+  [(if maker (str maker " has a tour for you: ") "A tour for you: ")
    (str title (when slide-count (str ", " (counted slide-count "slide"))))])
 
 (def words-to-come
@@ -222,6 +222,13 @@
     {:cards cards
      :problems (into [] (mapcat #(card-problems titles templates %)) cards)}))
 
+(defn giver
+  "The name of the agent that gives the tour, as it wrote it itself. nil
+  when it wrote none."
+  [{:keys [agent]}]
+  (when (or (string? agent) (ident? agent))
+    (not-empty (string/trim (name agent)))))
+
 (defn without-indentation [text]
   (string/join "\n" (source/docstring-lines (string/split-lines text))))
 
@@ -254,18 +261,19 @@
 
 (defn answers-text
   "In the order of the cards, a line for each. `problems` are what keeps the
-  tour from being read, or a slide from fitting the code. `written-at` is
-  how an agent that waits for the file tells a new one from the one it read."
-  [tour-path {:keys [cards answers problems]} written-at]
+  tour from being read, or a slide from fitting the code. `acted-at` is when
+  the person last picked or typed something, by which an agent that waits
+  knows that they did, or nil when they haven't yet."
+  [tour-path {:keys [cards answers problems]} acted-at]
   (let [titles (distinct (concat (filter answers (map :title cards)) (keys answers)))
         lines (cond-> (mapv #(str (pr-str %) " " (pr-str (get answers %))) titles)
                 (seq problems) (conj (str ":problems " (pr-str (vec problems)))))]
-    (str ";; What was picked and said on the cards of " (source/file-name tour-path) ", as of " written-at
+    (str ";; What was picked and said on the cards of " (source/file-name tour-path) (when acted-at (str ", as of " acted-at))
          ". CodeCloud writes this file.\n"
          "{" (string/join "\n " lines) "}\n")))
 
-(defn written-at
-  "When an answers file was written, as its text says, or nil."
+(defn acted-at
+  "As an answers file's text says, or nil."
   [text]
   (second (re-find #"^;;[^\n]*, as of ([\dT:.-]+Z)\. " (or text ""))))
 
@@ -336,10 +344,10 @@
   "The answers file's text when a tour that nobody has open gets other
   cards, or nil when all that was picked on it still stands. The session
   that has a tour open does this itself."
-  [tour-path {:keys [answers] :as given} cards written-at]
+  [tour-path {:keys [answers] :as given} cards acted-at]
   (let [{answers-after :answers :as after} (with-cards given cards)]
     (when (not= answers answers-after)
-      (answers-text tour-path after written-at))))
+      (answers-text tour-path after acted-at))))
 
 ;; Conversations
 

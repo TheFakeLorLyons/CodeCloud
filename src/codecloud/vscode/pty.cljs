@@ -9,6 +9,7 @@
             [codecloud.vscode.api :as api]
             [codecloud.vscode.api.configuration :as configuration]
             [codecloud.vscode.api.terminals :as terminals]
+            ["fs" :as fs]
             ["module" :as node-module]
             ["path" :as path]))
 
@@ -133,14 +134,64 @@
 
 ;; Agents started in a shell
 
-(defn- note-launch! [{:keys [post!]} tab label command-line]
-  (when-let [agent-name (launch/launched-agent command-line)]
-    (post! (protocol/message :host/agent-launched {:agent agent-name :tab tab :terminal label :at (js/Date.now)}))))
+(defn folder
+  "Where the shell of `tab` is now, and so an agent started in it. Without
+  Linux's /proc, where it began."
+  [{:keys [shells]} tab]
+  (when-let [{:keys [^js pty cwd]} (get @shells tab)]
+    (try (fs/readlinkSync (str "/proc/" (.-pid pty) "/cwd"))
+         (catch :default _error cwd))))
+
+(defn- program-in-front
+  "On Windows always the same, as node-pty doesn't know it there."
+  [{:keys [^js pty]}]
+  (string/replace (path/basename (str (.-process pty))) #"^-" ""))
+
+(defn- shell-in-front?
+  "A shell's startup file can put another shell in its place, so the one an
+  agent was started from counts too."
+  [{:keys [file started-from] :as shell}]
+  (and (not (windows?))
+       (contains? #{(path/basename file) started-from} (program-in-front shell))))
+
+(defn- watch-for-end!
+  "Tells once the shell is back in front, which a busy computer may take a
+  while to leave."
+  ([context tab] (watch-for-end! context tab {:looks 0 :left? false}))
+  ([{:keys [shells post!] :as context} tab {:keys [looks left?]}]
+   (let [look-milliseconds 2000
+         most-looks-before-leaving 5]
+     (js/setTimeout (fn []
+                      (when-let [shell (get @shells tab)]
+                        (let [in-front? (shell-in-front? shell)]
+                          (if (and in-front? (or left? (>= looks most-looks-before-leaving)))
+                            (do (swap! shells assoc-in [tab :agent-runs?] false)
+                                (post! (protocol/message :host/agent-ended {:tab tab})))
+                            (watch-for-end! context tab {:looks (inc looks) :left? (or left? (not in-front?))})))))
+                    look-milliseconds))))
+
+(defn- launched! [{:keys [shells post!] :as context} tab agent-name]
+  (let [{:keys [label agent-runs?]} (get @shells tab)]
+    (swap! shells assoc-in [tab :agent-runs?] true)
+    (post! (protocol/message :host/agent-launched {:agent agent-name :tab tab :terminal label :at (js/Date.now)}))
+    (when-not (or agent-runs? (windows?))
+      (watch-for-end! context tab))))
+
+(defn- look-for-agent!
+  "Notices one started from the shell's history, by Tab, or by an alias,
+  which the keys typed don't tell. It takes a moment to come in front."
+  [{:keys [shells] :as context} tab]
+  (doseq [milliseconds [1000 3000 6000]]
+    (js/setTimeout (fn []
+                     (when-let [{:keys [agent-runs?] :as shell} (get @shells tab)]
+                       (when-let [agent-name (when-not agent-runs? (launch/launched-agent (program-in-front shell)))]
+                         (launched! context tab agent-name))))
+                   milliseconds)))
 
 (defn- start-agent!
   "Once for each shell."
-  [{:keys [shells agent-command! post!]} tab prompt]
-  (when-let [{:keys [label file started-agent?]} (get @shells tab)]
+  [{:keys [shells agent-command!] :as context} tab prompt]
+  (when-let [{:keys [file started-agent?]} (get @shells tab)]
     (when-not started-agent?
       (swap! shells assoc-in [tab :started-agent?] true)
       (task/then (agent-command! file prompt)
@@ -149,7 +200,7 @@
                    ;; the line, so the launch is reported by name.
                    (when-let [^js pty (get-in @shells [tab :pty])]
                      (.write pty (str command "\r"))
-                     (post! (protocol/message :host/agent-launched {:agent "Claude Code" :tab tab :terminal label :at (js/Date.now)}))))))))
+                     (launched! context tab "Claude Code")))))))
 
 ;; Tabs
 
@@ -187,6 +238,7 @@
                                                                (when-not (zero? code) (str " with code " code)))
                                           ". Open another shell with +.")]
                          (note! context tab message)
+                         (post! (protocol/message :host/agent-ended {:tab tab}))
                          (post! (protocol/message :host/shell-status {:tab tab :status :closed :terminal? true :message message})))))
         (when start-agent?
           (js/setTimeout #(start-agent! context tab prompt) prompt-patience-milliseconds)))
@@ -196,14 +248,22 @@
           (note! context tab message))))))
 
 (defn write!
-  "Notes when a line typed starts an agent."
+  "Notes when a line typed to the shell, and not to an agent in it, starts
+  an agent."
   [{:keys [shells] :as context} {:keys [tab data]}]
-  (when-let [{:keys [^js pty typing label]} (get @shells tab)]
-    (.write pty data)
-    (let [{:keys [lines] :as read} (launch/typed typing data)]
-      (swap! shells assoc-in [tab :typing] (:typing read))
-      (doseq [line lines]
-        (note-launch! context tab label line)))))
+  (when-let [{:keys [^js pty typing agent-runs?] :as shell} (get @shells tab)]
+    (let [{:keys [lines] :as read} (launch/typed typing data)
+          agent-name (some launch/launched-agent lines)
+          program (when (string/includes? data "\r") (program-in-front shell))
+          to-shell? (and program
+                         ;; One not noticed yet may be in front.
+                         (not (launch/launched-agent program))
+                         (or (windows?) (not agent-runs?) (shell-in-front? shell)))]
+      (swap! shells update tab merge {:typing (:typing read)} (when to-shell? {:started-from program}))
+      (.write pty data)
+      (cond
+        (and to-shell? agent-name) (launched! context tab agent-name)
+        (and to-shell? (not (windows?))) (look-for-agent! context tab)))))
 
 (defn resize! [{:keys [shells]} {:keys [tab columns rows]}]
   (when-let [{:keys [^js pty]} (get @shells tab)]

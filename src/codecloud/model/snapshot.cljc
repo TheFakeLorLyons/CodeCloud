@@ -56,14 +56,16 @@
 (defn build
   "{:snapshot} with the steps that led there. `before` is the last build, or
   nil. The snapshot is the same either way, but quicker from one that shares
-  most of its files. Manifests guide resolution without becoming pages."
-  [before all-facts {:keys [id label weights include-paths] taken-at :time}]
+  most of its files. Manifests guide resolution without becoming pages, and
+  so do the cloud file's :include-paths and :main-folder."
+  [before all-facts {:keys [id label weights] taken-at :time :as options}]
   (let [manifests (filterv :manifest all-facts)
+        settings (select-keys options [:include-paths :main-folder])
         resolved (resolution/resolve-imports (:resolved before)
                                              languages/adapters
-                                             (languages/linked (filterv (complement :manifest) all-facts) manifests)
+                                             (languages/linked (filterv (complement :manifest) all-facts) manifests settings)
                                              manifests
-                                             {:include-paths include-paths})
+                                             settings)
         {:keys [nodes] :as graph} (graph/build-graph (:graph before) (:file-facts resolved))
         marked (steps/whole (:marked before) [with-cycles-marked (:edges graph)])
         {:keys [cycles cycle-of edges]} (:result marked)

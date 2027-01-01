@@ -1,7 +1,8 @@
 (ns codecloud.render.hud.tours
   "The Tours pane: the tours found, a box to ask an agent for one and whom
   to ask, a tour of what has changed, and a way to write one."
-  (:require [codecloud.counting :refer [counted]]
+  (:require [codecloud.agents.roster :as roster]
+            [codecloud.counting :refer [counted]]
             [codecloud.model.source :as source]
             [codecloud.model.tour :as tour]
             [codecloud.model.uncommitted :as uncommitted]
@@ -43,17 +44,17 @@
                                                         %)
                                       {:class "needs-text" :disabled true})
                 :below [:button.action-button.is-primary.needs-text.ask-agent
-                        {:type "button" :disabled true :on-click #(compose/submit! (partial ask! dispatch shown) %)}
-                        agent-request/ask-label]}))
+                        {:type "button" :disabled true :on-click #(compose/submit! (partial ask! dispatch shown) %)}]}))
 
-(defn- agent-choice [dispatch theme-key asked {agent-name :name :keys [id] :as agent}]
+(defn- agent-choice [dispatch theme-key asked {agent-name :name :keys [id unconnected?] :as agent}]
   (let [chosen? (= id (:id asked))]
     [:button.agent-choice {:type "button" :role "radio" :aria-checked (str chosen?)
                            :class (when chosen? "is-selected")
                            :data-focus (str "ask:" id)
                            :on-click #(dispatch [:choose-agent id])}
      (coworkers/initials-mark agent theme-key true)
-     [:span.agent-choice-name agent-name]]))
+     [:span.agent-choice-name agent-name]
+     (when unconnected? [:span.agent-choice-note "not connected"])]))
 
 (defn- whom-to-ask
   "The agents to choose from, how the model stands, and the ways to have
@@ -66,7 +67,7 @@
      [:p.pane-note (if serving? "No agent is connected yet." "The agent hub is off, so no agent can connect.")])
    (when running?
      [:div.model-at-work {:role "status"}
-      [:span (str model " is at work")]
+      [:span (str (roster/agent-words model) " is at work")]
       [:button.action-button {:type "button" :data-focus "stop" :on-click #(dispatch [:assistant-stop])} "Stop"]])
    (when said
      (into [:div.model-said.prose] (markdown/hiccup said {})))
@@ -103,9 +104,11 @@
              (when (panes/open? state :tours)
                (let [{:keys [paths invitation places]} tours
                      serving? (get-in state [:agents :serving?])
-                     agents (mapv #(select-keys % [:id :name :initials :hue]) (agent-request/agents state))
+                     agents (mapv #(assoc (select-keys % [:id :name :initials :hue]) :unconnected? (agent-request/unconnected? %))
+                                  (agent-request/agents state))
                      asked (agent-request/at-hand state)]
                  (swap! shown assoc :asked asked)
+                 (dom/set-text! (dom/find-in root ".ask-agent") (agent-request/ask-label asked))
                  (dom/toggle-class! (dom/find-in root ".tours-empty") "is-hidden" (seq paths))
                  (dom/on-change! shown :list [paths (:path invitation) places]
                                  #(dom/replace-children! (dom/find-in root ".tour-list")

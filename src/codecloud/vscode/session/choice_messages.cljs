@@ -63,9 +63,16 @@
 ;; Answers
 
 (defn read-answers!
-  "A task of those kept beside the tour."
+  "A task of the {:answers :acted-at} kept beside the tour."
   [{:keys [root-directory]} tour-path]
-  (task/then (files/read-text (files/absolute-path root-directory (tour/answers-path tour-path))) tour/read-answers))
+  (task/then (files/read-text (files/absolute-path root-directory (tour/answers-path tour-path)))
+             (fn [text] {:answers (tour/read-answers text) :acted-at (tour/acted-at text)})))
+
+(defn- note-act!
+  "Before the answers are written, for something the person did. An agent
+  that waits wakes for it, but not for what it did itself."
+  [{:keys [state]}]
+  (swap! state assoc-in [:tour :acted-at] (.toISOString (js/Date.))))
 
 (defn find-problems!
   "A task of what is wrong with the tour, for whoever writes it: the
@@ -88,9 +95,9 @@
   "With the `problems` that `find-problems!` found, or finds now."
   ([session] (task/then (find-problems! session) #(write-answers! session %)))
   ([{:keys [host root-directory state] :as session} problems]
-   (let [{:keys [path] :as given} (:tour (swap! state assoc-in [:tour :problems] (vec problems)))
+   (let [{:keys [path acted-at] :as given} (:tour (swap! state assoc-in [:tour :problems] (vec problems)))
          file-path (files/absolute-path root-directory (tour/answers-path path))
-         text (tour/answers-text path given (.toISOString (js/Date.)))]
+         text (tour/answers-text path given acted-at)]
      (task/recover (agent-edits/write-text! host file-path text)
                    (fn [error]
                      (common/post-notice! session (str "CodeCloud could not write your answer: " (task/error-text error))))))))
@@ -125,6 +132,7 @@
 (defmethod common/handle-message :view/say [{:keys [state] :as session} {:keys [title text after]}]
   (common/in-turn! session (fn []
                              (swap! state update :tour tour/with-said title text after)
+                             (note-act! session)
                              (post-answers! session)
                              (write-answers! session))))
 
@@ -192,11 +200,14 @@
 
 (defmethod common/handle-message :view/pick [session {:keys [titles picked typing by-agent?]}]
   (common/in-turn! session (fn []
+                             (when-not by-agent? (note-act! session))
                              (task/then (on-each-card! session titles typing #(pick-on-card! session % picked by-agent?))
                                         (fn [_] (when by-agent? (tell-made! session titles)))))))
 
 (defmethod common/handle-message :view/undo-picks [session {:keys [titles]}]
-  (common/in-turn! session (fn [] (on-each-card! session titles nil #(undo-on-card! session %)))))
+  (common/in-turn! session (fn []
+                             (note-act! session)
+                             (on-each-card! session titles nil #(undo-on-card! session %)))))
 
 ;; Typing
 
@@ -219,6 +230,7 @@
                                 (swap! state update :tour tour/with-typing text-before
                                        {:file path :start (source/offset-of text-before [line column]) :from replaced :to text})
                                 (when (not= answers-before (get-in @state [:tour :answers]))
+                                  (note-act! session)
                                   (write-answers! session)))
                               (post-answers-soon! session)))))))
 
@@ -230,22 +242,27 @@
 ;; Leaving a slide
 
 (defn- forget-undone!
-  "A card is open again once Ctrl+Z in an editor has taken its change back."
+  "A card is open again once its change has been taken back in an editor,
+  by the person with Ctrl+Z or by an agent."
   [{:keys [state] :as session}]
-  (let [made (filter (comp seq val) (get-in @state [:tour :made]))]
+  (let [{:keys [made undid?]} (:tour @state)
+        made (filter (comp seq val) made)]
+    (swap! state update :tour dissoc :undid?)
     (task/then (open-files! session (map :file (mapcat val made)))
                (fn [opened]
                  (let [texts (update-vals opened text-of)
                        undone (into [] (comp (filter (fn [[_ spots]] (change/undone? texts spots))) (map key)) made)]
                    (when (seq undone)
                      (forget-picks! session undone)
+                     (when undid? (note-act! session))
                      (tell! session [] nil)))))))
 
 (defn notice-undo!
-  "After a change to a document."
-  [{:keys [state] :as session}]
+  "After a change to a document, `undid?` when the person took one back."
+  [{:keys [state] :as session} undid?]
   (let [settle-milliseconds 300]
     (when (seq (get-in @state [:tour :made]))
+      (when undid? (swap! state assoc-in [:tour :undid?] true))
       (common/soon-in-turn! session :undone settle-milliseconds #(forget-undone! session)))))
 
 (defn leave-slide!

@@ -49,27 +49,36 @@
                                   (when (seq own-binds)
                                     [(assoc (import-of path 1 (vec (sort-by :local own-binds))) :file path :own-names? true)]))))))
 
-(defn following
-  "A :link that adds the :imports and :local-references of files carrying
-  `written-fact`, which it takes away. Most changes are to one file, so it
-  keeps what no other file's names could see change:
+(defn keeping
+  "A :link that leads each file by what all of them say together. Most
+  changes are to one file, so it keeps what no other file's names could see
+  change:
 
   :seen-by-others  (fn [facts]) giving what other files' names can depend on
-  :project         (fn [file-facts manifests]) giving what all files say
-                   together
-  :gather          (fn [project facts]) giving what a file's names lead to"
-  [{:keys [written-fact seen-by-others project gather]}]
-  (let [last-followed (atom nil)
-        led (fn [together facts] (with-imports (dissoc facts written-fact) (gather together facts)))
-        follow (fn [before files manifests]
+  :project         (fn [file-facts manifests settings]) giving what all
+                   files say together
+  :lead            (fn [project facts]) giving a file's facts"
+  [{:keys [seen-by-others project lead]}]
+  (let [last-led (atom nil)
+        follow (fn [before files manifests settings]
                  (let [by-path (into {} (map (juxt :path vector)) files)
                        outlined (steps/each (:outlined before) [seen-by-others] by-path)
-                       seen [(steps/results outlined) manifests]
-                       together (if (= seen (:seen before)) (:together before) (project files manifests))]
+                       seen [(steps/results outlined) manifests settings]
+                       together (if (= seen (:seen before)) (:together before) (project files manifests settings))]
                    {:outlined outlined
                     :seen seen
                     :together together
-                    :led (steps/each (:led before) [led together] by-path)}))]
-    (fn [file-facts manifests]
+                    :led (steps/each (:led before) [lead together] by-path)}))]
+    (fn [file-facts manifests settings]
+      (vals (steps/results (:led (swap! last-led follow file-facts manifests settings)))))))
+
+(defn following
+  "A :link that adds the :imports and :local-references of files carrying
+  `written-fact`, which it takes away. :gather is (fn [project facts])
+  giving what a file's names lead to, and the rest as in `keeping`."
+  [{:keys [written-fact gather] :as how}]
+  (let [link (keeping (assoc how :lead (fn [together facts]
+                                         (with-imports (dissoc facts written-fact) (gather together facts)))))]
+    (fn [file-facts manifests settings]
       ;; One that could not be read stays as it was.
-      (vals (steps/results (:led (swap! last-followed follow (filterv written-fact file-facts) manifests)))))))
+      (link (filterv written-fact file-facts) manifests settings))))

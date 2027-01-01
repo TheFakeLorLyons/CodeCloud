@@ -2,6 +2,7 @@
   "The guide for whoever writes a tour, and the invitation to one that has
   just appeared, as when an agent writes one. Nothing starts by itself."
   (:require [clojure.string :as string]
+            [codecloud.agents.roster :as roster]
             [codecloud.io.files :as files]
             [codecloud.io.task :as task]
             [codecloud.model.tour :as tour]
@@ -29,11 +30,11 @@
   "In the cloud when it is in view, else in VS Code."
   [{:keys [presence-summary] :as host} cloud-file tour-file text]
   (let [invitation (invitation-to cloud-file tour-file text)
-        maker-name (:name (presence-state/tour-maker @presence-summary tour-file))
+        maker (some-> (presence-state/tour-maker @presence-summary tour-file) :name roster/agent-words)
         open-session (clouds/session-showing host cloud-file)]
     (if (and open-session (panels/panel-visible? (:panel open-session)))
       (common/post! open-session (protocol/message :host/tour-invitation invitation))
-      (task/then (prompts/info-message (string/join (tour/invitation-words maker-name invitation)) "Start" "Later")
+      (task/then (prompts/info-message (string/join (tour/invitation-words maker invitation)) "Start" "Later")
                  (fn [choice]
                    (when (= "Start" choice)
                      (clouds/open-cloud! host cloud-file {:file-path tour-file :tour? true} nil)))))))

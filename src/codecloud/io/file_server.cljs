@@ -78,7 +78,13 @@
      (let [secret-bytes 16
            secret (.toString (.randomBytes crypto secret-bytes) "hex")
            documents (atom {})
-           ^js server (.createServer http (fn [request response] (serve! root secret documents request response)))]
+           ^js server (.createServer http (fn [request ^js response]
+                                            ;; Node throws for a path it can't take, as one
+                                            ;; with a null byte.
+                                            (try
+                                              (serve! root secret documents request response)
+                                              (catch :default _error
+                                                (answer! response 400 {"Content-Type" "text/plain"} "Bad request")))))]
        (.once server "error" reject)
        (.listen server 0 "127.0.0.1"
                 (fn []

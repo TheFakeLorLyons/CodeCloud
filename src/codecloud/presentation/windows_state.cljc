@@ -437,14 +437,6 @@
     (changed (assoc state :menu nil) (load-request window))
     (unchanged state)))
 
-(defn show-web-page
-  "Reloads a window already on the address."
-  [state address]
-  (if-let [{:keys [id]} (some #(when (and (= :web (:kind %)) (= address (:source %))) %) (:windows state))]
-    (let [{reloaded :state reload-effects :effects} (reload-window state id)]
-      (apply changed reloaded (conj reload-effects [:fly-to-window id])))
-    (open-window state {:kind :web :source address})))
-
 (defn- toggle-window-shown [state window-id]
   (if-let [{:keys [hidden?]} (window-of state window-id)]
     (let [toggled (with-window-hidden state window-id (not hidden?))]
@@ -457,6 +449,14 @@
       (let [shown (with-window-hidden closed window-id false)]
         (changed shown (remember-windows shown) (hiding-request (window-of shown window-id)) [:fly-to-window window-id]))
       (changed closed [:fly-to-window window-id]))))
+
+(defn show-web-page
+  "Reloads a window already on the address."
+  [state address]
+  (if-let [{:keys [id]} (some #(when (and (= :web (:kind %)) (= address (:source %))) %) (:windows state))]
+    (let [{reloaded :state reload-effects :effects} (reload-window state id)]
+      (update (fly-to-window reloaded id) :effects #(into reload-effects %)))
+    (open-window state {:kind :web :source address})))
 
 (defn- reveal-window [state window-id]
   (if-let [{:keys [kind source]} (window-of state window-id)]

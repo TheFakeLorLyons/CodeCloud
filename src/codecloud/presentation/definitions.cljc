@@ -58,8 +58,7 @@
       (let [own (named-on page-id written)]
         (cond
           (seq own) own
-          (contains? refers written) (let [[target local-name] (graph/split-qualified-name (get refers written))]
-                                       (named-on target local-name))
+          (contains? refers written) (apply named-on (get refers written))
           :else (mapcat #(named-on % written) refer-all))))))
 
 (defn- pages-in-scope

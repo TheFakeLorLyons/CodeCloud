@@ -39,7 +39,7 @@
         node {:definitions [{:name "built" :kind :function :private? false :line 3 :end-line 6
                              :path "target/generated.clj" :inbound-count 0 :local-count 0}]
               :parse-error? false :name "orchard.generated" :cycle-id nil :external-requires [] :hotspots []
-              :requires [] :id "orchard.generated" :kind :namespace :required-by [] :ignored? true
+              :requires [] :id "orchard.generated" :kind :namespace :namespace "orchard.generated" :required-by [] :ignored? true
               :files [(merge {:path "target/generated.clj" :dialect "clj" :content-key "generated" :parse-error nil :ignored? true}
                              (source/line-measures lines))]
               :line-count (count lines) :method-count 0

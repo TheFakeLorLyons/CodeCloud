@@ -7,6 +7,7 @@
             [codecloud.vscode.api.prompts :as prompts]
             [codecloud.vscode.assistant-host :as assistant-host]
             [codecloud.vscode.clouds :as clouds]
+            [codecloud.vscode.pty :as pty]
             [codecloud.vscode.session.common :as common]
             [codecloud.vscode.settings :as settings]))
 
@@ -34,8 +35,18 @@
    :post! #(common/post! session %)
    :cloud-name (clouds/cloud-name cloud-file)})
 
-(defmethod common/handle-message :view/connect-agent [{:keys [host]} {:keys [prompt]}]
-  (agents/connect-agent! host prompt))
+(defn- request-for
+  "What `agents/connect-running!` takes, for the agent in shell tab `tab`."
+  [session {agent-name :agent :keys [tab]}]
+  {:running {:agent agent-name :folder (pty/folder session tab)}
+   :hub-command! (fn [text]
+                   (common/post! session (protocol/message :host/hub-command {:agent agent-name :tab tab :text text :at (js/Date.now)})))})
+
+(defmethod common/handle-message :view/connect-agent [{:keys [host] :as session} {:keys [prompt running]}]
+  (agents/connect-agent! host (merge {:prompt prompt} (when running (request-for session running)))))
+
+(defmethod common/handle-message :view/connect-running [{:keys [host] :as session} running]
+  (agents/connect-running! host (request-for session running)))
 
 (defmethod common/handle-message :view/copy [_session {:keys [text]}]
   (prompts/write-clipboard! text))
@@ -45,6 +56,9 @@
 
 (defmethod common/handle-message :view/agents-wavescope-bands [_session {:keys [bands]}]
   (settings/save-agents-wavescope-bands! bands))
+
+(defmethod common/handle-message :view/listen-on-tours [_session {:keys [listen?]}]
+  (settings/save-listen-on-tours! listen?))
 
 (defmethod common/handle-message :view/dismiss-pin [{:keys [host]} {:keys [pin-id]}]
   (agents/dismiss-pin! host pin-id))

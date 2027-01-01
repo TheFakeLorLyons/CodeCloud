@@ -10,7 +10,7 @@
 (defn- page
   "A Clojure namespace page in the file at `path`, with `fields` added."
   [namespace-name path & {:as fields}]
-  (merge {:id namespace-name :name namespace-name :kind :namespace :language :clojure
+  (merge {:id namespace-name :name namespace-name :kind :namespace :namespace namespace-name :language :clojure
           :files [{:path path}] :requires [] :required-by [] :importance 0.5 :metrics {:lines 10}}
          fields))
 

@@ -13,6 +13,8 @@
     (is (= {:lines 0.5 :dependents 2} (:weights validated)))
     (is (= ["clj" "cljs"] (:extensions validated)))
     (is (= 1 (count problems))))
+  (is (= {:config {:main-folder "code/app"} :problems []} (config/validate {:main-folder "./code\\app/"})))
+  (is (= [{} {}] (map (comp :config config/validate) [{:main-folder "./"} {:main-folder ["app"]}])) "a folder's path and no other")
   (testing "values of the wrong shape are dropped with a problem each"
     (let [{validated :config problems :problems} (config/validate {:ignore "dev/" :extensions "clj"})]
       (is (= {} validated))
@@ -143,31 +145,41 @@
            (set (keys (:color-layers (config/combine {:color-layers {:cloud/a {:key :cloud/a}}}
                                                      {:color-layers {:cloud/b {:key :cloud/b}}}))))))))
 
-(defn- with-insertion
-  "As an editor would apply it."
-  [text {:keys [line column] :as insertion}]
-  (let [lines (string/split text #"\n" -1)
-        offset (+ (reduce + (map #(inc (count %)) (take (dec line) lines))) (dec column))]
-    (str (subs text 0 offset) (:text insertion) (subs text offset))))
+(defn- with-view
+  "The text once the view is saved in it, as an editor would change it."
+  [text view-label selection]
+  (let [{[line column end-line end-column] :span added :text} (config/view-edit text view-label selection)
+        lines (string/split text #"\n" -1)
+        offset (fn [at-line at-column] (+ (reduce + (map #(inc (count %)) (take at-line lines))) at-column))]
+    (str (subs text 0 (offset line column)) added (subs text (offset end-line end-column)))))
+
+(defn- views-in [text]
+  (let [{:keys [problems] :as read-file} (config/cloud-file-config text)]
+    (or (not-empty problems) (:views (:config read-file)))))
 
 ; My linter flags this function and I am not sure why; but it passes the test.
 (deftest saves-views-into-cloud-file-text
   (let [view {:include ["/src/ui/"] :ignore ["/src/ui/legacy/"]}
-        into-template (with-insertion config/cloud-file-template
-                        (config/view-insertion config/cloud-file-template "ui" view))
-        second-view (with-insertion into-template
-                      (config/view-insertion into-template "server side" {:include ["/src/server/"]}))
-        without-views "{:ignore [\"out/\"]}\n"
-        added-map (with-insertion without-views (config/view-insertion without-views "ui" view))]
-    (is (= {"ui" {:include ["/src/ui/"] :ignore ["/src/ui/legacy/"]}}
-           (:views (:config (config/cloud-file-config into-template)))))
-    (is (= #{"ui" "server side"} (set (keys (:views (:config (config/cloud-file-config second-view)))))))
+        into-template (with-view config/cloud-file-template "ui" view)
+        second-view (with-view into-template "server side" {:include ["/src/server/"]})
+        added-map (with-view "{:ignore [\"out/\"]}\n" "ui" view)]
+    (is (= {"ui" view} (views-in into-template)))
+    (is (= #{"ui" "server side"} (set (keys (views-in second-view)))))
     (is (string/includes? second-view "\n         \"server side\""))
-    (is (= {"ui" {:include ["/src/ui/"] :ignore ["/src/ui/legacy/"]}}
-           (:views (:config (config/cloud-file-config added-map)))))
+    (is (= {"ui" view} (views-in added-map)))
     (is (= ["out/"] (:ignore (:config (config/cloud-file-config added-map)))))
-    (is (:error (config/view-insertion "[1 2 3]" "ui" view)))
-    (is (:error (config/view-insertion "{:views [1]}" "ui" view)))))
+    (is (:error (config/view-edit "[1 2 3]" "ui" view)))
+    (is (:error (config/view-edit "{:views [1]}" "ui" view)))))
+
+(deftest saving-a-view-under-a-name-that-is-taken-replaces-it
+  (let [view {:include ["/src/ui/"] :ignore ["/src/ui/legacy/"]}]
+    (is (= "{:views {:ui {:include [\"/src/ui/\"] :ignore [\"/src/ui/legacy/\"]} ; the screens\n         :db [\"db/\"]}}"
+           (with-view "{:views {:ui {:include [\"old/\"]\n              :ignore []} ; the screens\n         :db [\"db/\"]}}" "ui" view))
+        "in its place, with the rest of the file as it was")
+    (is (= {"ui" view} (views-in (with-view "{:views {\"ui\" [\"src/ui/\"]}}" "ui" view))) "whichever way the name is written")
+    (is (= {"ui" view} (views-in (with-view "{:views {:ui [\"a/\"] \"ui\" [\"b/\"]}}" "ui" view))) "or both")
+    (is (= [nil true] (map #(:replaced? (config/view-edit "{:views {:ui [\"a/\"]}}" % view)) ["db" "ui"])) "and the person can be told")
+    (is (string/includes? (:error (config/view-edit "{:views {:ui nil}}" "ui" view)) "neither a map nor a vector"))))
 
 (deftest recognizes-source-paths
   (is (fixtures/source-path? config/default-config "src/a/b.cljc"))

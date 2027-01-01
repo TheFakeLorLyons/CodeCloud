@@ -18,6 +18,18 @@
           :cloud-name "polyglot"
           :root "/work/polyglot"}))
 
+(def ^:private with-a-copy
+  "Two projects of one name, the second an old copy of the first."
+  (delay
+   (let [texts {"new/src/shop/till.clj" "(ns shop.till)\n(defn total [items] (count items))\n"
+                "new/src/shop/core.clj" "(ns shop.core (:require [shop.till :as till]))\n(defn run [] (till/total []))\n"
+                "old/src/shop/till.clj" "(ns shop.till)\n\n(defn total [items] (reduce + items))\n"
+                "old/src/shop/core.clj" "(ns shop.core (:require [shop.till :as till]))\n(defn run [] (till/total [1]))\n"}]
+     {:snapshot (fixtures/snapshot-of-texts texts)
+      :cloud-name "shop"
+      :root "/work/shop"
+      :texts texts})))
+
 (def ^:private minute 60000)
 
 (defn- context-of
@@ -68,7 +80,13 @@
   (testing "one folder"
     (is (string/starts-with? (ask orchard (context-of orchard) "cloud_overview" {"folder" "src/orchard/ui/"})
                              "orchard, under src/orchard/ui: 3 of 18 pages, 27 lines, all Clojure."))
-    (is (= "ERROR No page lies under lib." (ask orchard (context-of orchard) "cloud_overview" {"folder" "lib"}))))
+    (is (= "ERROR No page lies under lib." (ask orchard (context-of orchard) "cloud_overview" {"folder" "lib"})))
+    (let [labels (delay {:snapshot (fixtures/snapshot-of-texts {".github/label.py" "x = 1\n" "app.py" "y = 2\n"})
+                         :cloud-name "labels"
+                         :root "/work/labels"})
+          overview-of #(ask labels (context-of labels) "cloud_overview" {"folder" %})]
+      (is (string/starts-with? (overview-of ".github") "labels, under .github: 1 of 2 pages") "one whose name begins with a dot")
+      (is (string/starts-with? (overview-of ".") "labels: 2 pages in 2 files") "the cloud's own")))
   (testing "a codebase in several languages, with loops its languages allow"
     (let [text (ask polyglot (context-of polyglot) "cloud_overview" {})]
       (is (string/starts-with? text "polyglot: 44 pages in 44 files"))
@@ -90,6 +108,14 @@
       (is (= text (ask orchard (context-of orchard) "page_details" {"page" "src/orchard/core.clj"})))
       (is (= text (ask orchard (context-of orchard) "page_details" {"page" "/work/orchard/src/orchard/core.clj"})))
       (is (= text (ask orchard (context-of orchard) "page_details" {"page" "core"})))))
+  (testing "a page whose namespace another one has the name of"
+    (let [named (answer-lines (ask with-a-copy (context-of with-a-copy) "page_details" {"page" "shop.till"}))
+          copy (answer-lines (ask with-a-copy (context-of with-a-copy) "page_details" {"page" "old/src/shop/till.clj"}))]
+      (is (contains? named "shop.till: Clojure namespace in new/src/shop/till.clj, 2 lines."))
+      (is (contains? named "Its namespace is also declared in old/src/shop/till.clj. A require leads to the nearest."))
+      (is (contains? copy "old/src/shop/till.clj: Clojure namespace shop.till, 3 lines."))
+      (is (contains? copy "Required by 1 page:"))
+      (is (contains? copy "  old/src/shop/core.clj (load, 1 use)"))))
   (testing "a file that does not parse"
     (is (contains? (answer-lines (ask orchard (context-of orchard) "page_details" {"page" "orchard.broken"}))
                    "Does not parse: EOF while reading, expected ) to match ( at [8,5], at line 9.")))
@@ -123,6 +149,10 @@
   (testing "a bare name with its page"
     (is (string/includes? (ask orchard (context-of orchard) "uses_of" {"name" "grow" "page" "orchard.core"})
                           "Found 6 uses, all in other pages:")))
+  (testing "a definition of a page that goes by its path"
+    (is (= (str "old/src/shop/till.clj/total: function, line 3.\nFound 1 use, all in other pages:\n"
+                "  old/src/shop/core.clj:2 in run: (defn run [] (till/total [1]))")
+           (ask with-a-copy (context-of with-a-copy) "uses_of" {"name" "old/src/shop/till.clj/total"}))))
   (testing "names several pages define, or none"
     (is (= (str "ERROR 3 pages define works: orchard.core-test/works, orchard.trees-test/works, orchard.util-test/works. "
                 "Name it with its page.")
@@ -361,9 +391,22 @@
               "tour_guide" "tour_view" "tour_answer" "tour_cards" "tour_changes"]
              (names :off)))))
   (testing "the instructions say only what the level asks"
-    (is (string/includes? (tools/instructions :full) "a subagent passes its own name"))
-    (is (string/includes? (tools/instructions :agents) "A subagent leaves announce_work to the agent that started it"))
-    (is (string/includes? (tools/instructions :brief) "once per task, as the task starts"))
-    (is (not-any? #(string/includes? (tools/instructions :off) %) ["announce_work" "point_out" "coworkers"]))
-    (is (every? #(string/includes? (tools/instructions %) "cloud_overview gives the codebase's shape") tools/reporting-levels))
-    (is (string/includes? (tools/instructions :off) "tour_guide says how") "giving a tour is no reporting")))
+    (is (string/includes? (tools/instructions :full nil) "a subagent passes its own name"))
+    (is (string/includes? (tools/instructions :agents nil) "A subagent leaves announce_work to the agent that started it"))
+    (is (string/includes? (tools/instructions :brief nil) "once per task, as the task starts"))
+    (is (not-any? #(string/includes? (tools/instructions :off nil) %) ["announce_work" "point_out" "coworkers"]))
+    (is (every? #(string/includes? (tools/instructions % nil) "cloud_overview gives the codebase's shape") tools/reporting-levels))
+    (is (string/includes? (tools/instructions :off nil) "tour_guide says how") "giving a tour is no reporting"))
+  (testing "and where to try things out, as the person wants to watch or not"
+    (is (string/includes? (tools/instructions :off true) "in a folder of the workspace that git doesn't ignore"))
+    (is (string/includes? (tools/instructions :off false) "in a temporary folder outside the workspace"))
+    (is (not (string/includes? (tools/instructions :full nil) "try out")) "but not an agent that runs nothing"))
+  (testing "nothing is long enough to be cut off"
+    (let [;; Where Claude Code cuts what a server says of itself and of a tool.
+          most-characters 2048]
+      (is (every? #(<= (count %) most-characters)
+                  (for [reporting tools/reporting-levels
+                        show-tests? [nil true false]]
+                    (tools/instructions reporting show-tests?))))
+      (is (every? #(<= (count (get % "description")) most-characters)
+                  (concat (cloud-tools/listed-tools :full) tools/wavescope-tools))))))

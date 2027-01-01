@@ -17,6 +17,10 @@
   (is (= "An agent" (roster/agent-name nil)))
   (is (= "An agent" (roster/agent-name {"name" ""}))))
 
+(deftest a-sentence-is-about-the-agent-whichever-it-is
+  (is (= ["The agent (Codex)" "The agent" "The agent"] (map roster/agent-words ["Codex" "An agent" nil])))
+  (is (= "the agent (deepseek-chat)" (roster/agent-words "the agent" "deepseek-chat"))))
+
 (deftest sessions-come-and-go
   (let [opened (-> {}
                    (roster/opened "first" claude-info "2025-06-18" 0)

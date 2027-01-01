@@ -22,17 +22,25 @@
 (defn post-notice! [session message]
   (post! session (protocol/message :host/notice {:message message})))
 
+(defn window-open?
+  "It may have closed while what it shows was read."
+  [{:keys [state]} window-id]
+  (some? (get-in @state [:windows window-id :window])))
+
 (defn post-window!
   "What a window shows, numbered, so the view shows each change once."
   [{:keys [state] :as session} window-id fields]
-  (let [version (get-in (swap! state update-in [:windows window-id :version] (fnil inc 0)) [:windows window-id :version])]
-    (post! session (protocol/message :host/window (assoc fields :id window-id :version version)))))
+  (when (window-open? session window-id)
+    (let [version (get-in (swap! state update-in [:windows window-id :version] (fnil inc 0)) [:windows window-id :version])]
+      (post! session (protocol/message :host/window (assoc fields :id window-id :version version))))))
 
 (defn follow-window!
   "`watcher` keeps the window current. Lets go of the one before it."
-  [{:keys [state]} window-id watcher]
-  (some-> (get-in @state [:windows window-id :watcher]) vector api/dispose!)
-  (swap! state assoc-in [:windows window-id :watcher] watcher))
+  [{:keys [state] :as session} window-id watcher]
+  (if (window-open? session window-id)
+    (do (api/dispose! [(get-in @state [:windows window-id :watcher])])
+        (swap! state assoc-in [:windows window-id :watcher] watcher))
+    (api/dispose! [watcher])))
 
 (defn debounce!
   "Runs `action` once `milliseconds` pass without another call for `timer-key`."

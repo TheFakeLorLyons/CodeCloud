@@ -13,6 +13,58 @@
 (defn- press! [page key-name]
   (p/do (blur! page) (.press (.-keyboard page) key-name)))
 
+(def ^:private closed-width
+  "Of a toolbar button, in pixels."
+  38)
+
+(defn- opened? [page button]
+  (p/let [{:keys [width]} (dom/box page button)]
+    (> width (* 2 closed-width))))
+
+(defn- closed? [page button]
+  (p/let [{:keys [width]} (dom/box page button)]
+    (= closed-width width)))
+
+(defn- toolbar-buttons [page]
+  (p/let [matching (fn [condition]
+                     (p/let [found (dom/evaluate page "condition => [...document.querySelectorAll('.hud-toolbar .icon-button')]
+                                                         .filter(button => button.matches(condition)).map(button => button.dataset.icon)"
+                                                 condition)]
+                       (vec found)))
+          _ (.hover (.locator page ".views-button"))
+          swelled (wait/until #(opened? page ".views-button") 3000)
+          words (dom/texts page ".views-button .tool-label > *")
+          titled (matching "[title]")
+          _ (harness/dispatch! page [:hide-folder "dev"])
+          _ (dom/click! page ".views-button")
+          _ (harness/state-becomes! page [:open-panes :views] some?)
+          lit (matching ".is-active")
+          _ (.move (.-mouse page) 640 600)
+          ;; Without letting go of the focus first, as a person wouldn't.
+          _ (.press (.-keyboard page) "v")
+          _ (harness/state-becomes! page [:open-panes :views] nil?)
+          shrunk (wait/until #(closed? page ".views-button") 3000)
+          still-lit (matching ".is-active")
+          ringed (matching ":focus-visible")
+          _ (harness/dispatch! page [:clear-filter])
+          _ (.hover (.locator page ".whole-cloud-button"))
+          _ (wait/until #(opened? page ".whole-cloud-button") 3000)
+          {:keys [x y]} (wait/until #(p/let [before (dom/box page ".whole-cloud-button")
+                                             _ (wait/pause 100)
+                                             after (dom/box page ".whole-cloud-button")]
+                                       (when (= before after) after))
+                                    3000)
+          ;; Each button takes the pointer 4 pixels beyond its edge.
+          _ (.move (.-mouse page) (- x 5) (+ y 19))
+          _ (wait/until #(closed? page ".whole-cloud-button") 3000)
+          next-one (matching ":hover")
+          _ (.move (.-mouse page) 640 600)]
+    (check! "a toolbar button opens to its name and key under the pointer, and has no tooltip"
+            (and swelled (= ["Views" "V"] (vec words)) (empty? titled)) [words titled])
+    (check! "it is lit while its pane is open, and not for the filter that stays on, nor for a key pressed after a click"
+            (and shrunk (= [["views"] [] []] [lit still-lit ringed])) [lit still-lit ringed])
+    (check! "the pointer goes from a long name to the next button, and not past it" (= ["environment"] next-one) next-one)))
+
 (defn- views-tree [page]
   (p/let [_ (dom/click! page ".views-button")
           opened (harness/state-becomes! page [:open-panes :views] some?)
@@ -264,6 +316,45 @@
           back (wait/until #(p/let [now (open?)] (= before now)) 5000)]
     (check! (str (string/upper-case letter) " opens and closes the pane of its own") (and turned back) [pane before turned back])))
 
+(defn- held! [page letter]
+  (p/let [_ (blur! page)
+          ^js keyboard (.-keyboard page)
+          _ (.down keyboard letter)
+          _ (.down keyboard letter)
+          _ (.down keyboard letter)]
+    (.up keyboard letter)))
+
+(defn- toolbar-keys
+  "Of the buttons that open no pane."
+  [page]
+  (p/let [first-sky (harness/state-at page [:sky-mode])
+          _ (press! page "e")
+          next-sky (harness/state-becomes! page [:sky-mode] #(not= first-sky %))
+          _ (harness/dispatch! page [:choose-sky-mode first-sky])
+          _ (held! page "e")
+          held-sky (harness/state-at page [:sky-mode])
+          _ (harness/dispatch! page [:choose-sky-mode first-sky])
+          _ (press! page "w")
+          menu-open (harness/state-becomes! page [:windows-menu-open?] true?)
+          ready (wait/until #(dom/evaluate page "() => document.activeElement.id === 'codecloud-window-address'") 5000)
+          _ (.type (.-keyboard page) "wen")
+          typed (dom/evaluate page "() => document.querySelector('.windows-address-form input').value")
+          still-open (harness/state-at page [:windows-menu-open?])
+          _ (.press (.-keyboard page) "Escape")
+          ;; With no frame between.
+          _ (.press (.-keyboard page) "?")
+          legend-open? (harness/state-at page [:legend-open?])
+          _ (press! page "?")
+          menu-closed (harness/state-becomes! page [:windows-menu-open?] false?)
+          _ (held! page "n")
+          new-files (p/then (harness/sent page) #(count (filter #{:view/new-file} %)))]
+    (check! "E goes to the next environment, once however long it is held"
+            (and (some? next-sky) (= next-sky held-sky)) [first-sky next-sky held-sky])
+    (check! "W opens the windows menu, whose address takes the letters" (and menu-open ready still-open (= "wen" typed))
+            [menu-open ready still-open typed])
+    (check! "Esc closes it, and the cloud's keys work again at once" (and (false? menu-closed) legend-open?) [menu-closed legend-open?])
+    (check! "N asks for a new file, once however long it is held" (= 1 new-files) new-files)))
+
 (defn- hiding-bars [page]
   (p/let [_ (press! page "h")
           hiding (harness/state-becomes! page [:auto-hide-bars?] true?)
@@ -325,7 +416,7 @@
           ordered (wait/until #(p/let [places (p/all (mapv (fn [id] (harness/screen-of page id))
                                                            (into changed (remove (set changed)) visible-ids)))]
                                  (in-order? places))
-                              15000)
+                              harness/glide-patience)
           _ (harness/dispatch! page [:visit-namespace "orchard.core"])
           ranking (wait/until #(dom/text page ".hud-inspector .inspector-rank") 5000)]
     (check! "Most changes places the pages" (= :changes arranged) arranged)
@@ -376,7 +467,8 @@
    (p/let [chromium (browser/launch!)
            page (harness/open! chromium {:data "orchard" :sky "night"})
            _ (harness/still! page)]
-     (p/do (views-tree page)
+     (p/do (toolbar-buttons page)
+           (views-tree page)
            (going-to page)
            (flying-after-everything page)
            (switches page)
@@ -392,6 +484,7 @@
            (dock page)
            (inspector page)
            (legend page)
+           (toolbar-keys page)
            (check! "the page threw no errors" (empty? (harness/errors page)) (harness/errors page))
            (harness/close! page)
            (arranging-by-changes chromium)))))

@@ -425,6 +425,7 @@ body {
   top: 14px;
   right: 16px;
   display: flex;
+  justify-content: flex-end;
   gap: 6px;
   pointer-events: auto;
 }
@@ -460,6 +461,68 @@ body {
 
 .icon-button.is-active {
   border-color: var(--accent);
+}
+
+/* Under the pointer, a toolbar button swells to hold its name and key. */
+.hud-toolbar .icon-button {
+  position: relative;
+  flex: none;
+  grid-template-columns: 36px 0fr;
+  width: auto;
+  min-width: 38px;
+  border-radius: 19px;
+  transition: grid-template-columns 180ms ease, min-width 180ms ease, background 160ms ease, transform 160ms ease;
+}
+
+.hud-toolbar .icon-button:hover,
+.hud-toolbar .icon-button:focus-visible,
+.sky-picker:hover > .icon-button,
+.windows-picker:hover > .icon-button {
+  grid-template-columns: 36px 1fr;
+  min-width: var(--least-width, 38px);
+}
+
+/* No gap between two buttons, where one would close before the next opens
+   and carry it away from the pointer. */
+.hud-toolbar .icon-button::after {
+  content: "";
+  position: absolute;
+  inset: 0 -5px;
+}
+
+.tool-icon {
+  display: inline-grid;
+}
+
+.tool-label {
+  display: flex;
+  justify-self: stretch;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.tool-key {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 450;
+  color: var(--ink-soft);
+}
+
+.tool-label > :last-child {
+  margin-right: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-toolbar .icon-button {
+    transition: none;
+  }
 }
 
 /* The environments open under the sky button while the pointer rests on
@@ -527,6 +590,11 @@ body {
   display: inline-grid;
   width: 20px;
   color: var(--accent);
+  visibility: hidden;
+}
+
+.sky-choice.is-chosen .sky-choice-mark {
+  visibility: visible;
 }
 
 .sky-choice.is-chosen .sky-choice-name {
@@ -604,11 +672,6 @@ body {
 .icon-button[data-icon="wholeCloud"] { --icon-hue: 270; }
 .icon-button[data-icon="legend"] { --icon-hue: 165; }
 
-.agents-button,
-.tours-button {
-  position: relative;
-}
-
 .agents-button.has-problem {
   border-color: var(--cycle-warning);
 }
@@ -634,10 +697,6 @@ body {
 .tours-waiting:empty,
 .grid-count:empty {
   display: none;
-}
-
-.grid-button {
-  position: relative;
 }
 
 /* Search */
@@ -3954,6 +4013,10 @@ body {
   left: 16px;
 }
 
+.hud.is-flipped .hud-toolbar {
+  justify-content: flex-start;
+}
+
 .hud.is-flipped .hud-legend,
 .hud.is-flipped .hud-repl {
   right: 16px;
@@ -4710,8 +4773,9 @@ body {
   display: none;
 }
 
-/* Over the code, clear of the card and of the first slide's buttons. */
-.hud.is-touring .hud-notices {
+/* Over the code, clear of the card and of the first slide's buttons. Names
+   the find bar to outweigh its rule, which would stretch them over the code. */
+.hud.is-touring .hud-find ~ .hud-notices {
   top: auto;
   bottom: 50px;
   left: 50px;
@@ -5486,24 +5550,32 @@ body {
   min-height: 38px;
 }
 
-.agent-writes {
+.overview-switches {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  column-gap: 20px;
+  margin-left: auto;
+}
+
+.overview-switch {
   display: flex;
   flex: none;
   align-items: center;
   gap: 8px;
   height: 38px;
-  margin-left: auto;
   color: var(--ink-soft);
   font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
 }
 
-.agent-writes:has(input:checked) {
+.overview-switch:has(input:checked) {
   color: var(--ink);
 }
 
-.agent-writes input {
+.overview-switch input {
   width: 17px;
   height: 17px;
   margin: 0;
@@ -5727,6 +5799,12 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.agent-choice-note {
+  flex: none;
+  color: var(--ink-soft);
+  font-weight: 450;
 }
 
 /* Side by side at the dock's first width. */

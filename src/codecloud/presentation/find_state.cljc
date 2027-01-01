@@ -63,17 +63,20 @@
   (not (or (editing-state/word-character? (character-at text (dec start)) language)
            (editing-state/word-character? (character-at text end) language))))
 
+(def most-matches
+  "As many as are found in one file, and replaced in one go."
+  5000)
+
 (defn matches
-  "[{:from [line column] :to [line column] :groups}]. Stops after a few thousand."
+  "[{:from [line column] :to [line column] :groups}], `most-matches` at most."
   [lines {:keys [word?] :as find-session} language]
-  (let [most-matches 5000]
-    (if-let [pattern (compiled find-session)]
-      (vec (take most-matches
-                 (for [[line text] (map-indexed vector lines)
-                       {:keys [start end groups]} (line-matches pattern text)
-                       :when (or (not word?) (whole-word? text start end language))]
-                   {:from [line start] :to [line end] :groups groups})))
-      [])))
+  (if-let [pattern (compiled find-session)]
+    (vec (take most-matches
+               (for [[line text] (map-indexed vector lines)
+                     {:keys [start end groups]} (line-matches pattern text)
+                     :when (or (not word?) (whole-word? text start end language))]
+                 {:from [line start] :to [line end] :groups groups})))
+    []))
 
 (defn remembered-matches
   "`cache` is an atom. For a view that asks every frame."

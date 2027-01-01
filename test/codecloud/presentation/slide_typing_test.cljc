@@ -1,6 +1,7 @@
 (ns codecloud.presentation.slide-typing-test
   (:require [clojure.string :as string]
             [clojure.test :refer [deftest is testing]]
+            [codecloud.agents.roster :as roster]
             [codecloud.presentation.choices :as choices]
             [codecloud.presentation.event-runs :as event-runs]
             [codecloud.presentation.file-texts :as file-texts]
@@ -19,7 +20,7 @@
 
 (def ^:private snapshot
   {:id :working-tree
-   :namespaces {"app.save" {:id "app.save" :name "app.save" :kind :namespace :language :clojure
+   :namespaces {"app.save" {:id "app.save" :name "app.save" :kind :namespace :namespace "app.save" :language :clojure
                             :files [{:path path :language :clojure :content-key "k" :line-count 43}]
                             :definitions [{:name "write!" :path path :line 3 :end-line 4 :kind :function}
                                           {:name "save!" :path path :line 42 :end-line 43 :kind :function}]}}})
@@ -185,7 +186,13 @@
     (is (= [:send :focus-editor] (map first effects)))
     (is (= [:modify "Changed"] [(get-in state [:tour :answers "Throwing" :picked]) (choices/standing-words state (choices/card state))]))
     (is (empty? (sent state [:end-editing] [:modify])) "which is made only once")
-    (is (= [42 3] (caret (after state [:end-editing] [:modify]))))))
+    (is (= [42 3] (caret (after state [:end-editing] [:modify]))))
+    (testing "and a model of one's own that gives the tour is told, once"
+      (let [with-model (assoc-in throwing [:presence :agents]
+                                 [{:id "s1" :client roster/assistant-client :connection :connected :tour "a.tour.edn"}])
+            told (fn [state] (keep :text (sent state [:modify])))]
+        (is (= ["On the card “Throwing” of the tour a.tour.edn, I picked modify."] (told with-model)))
+        (is (empty? (told (after with-model [:modify] [:end-editing]))))))))
 
 (def ^:private with-throwing
   (concat (butlast save-lines) ["  (or (write! file)" "      (throw 1)))"]))

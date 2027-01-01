@@ -74,7 +74,7 @@
     {:path path
      :definition-names definition-names
      :seen (cond-> (merge {:language :plain :unit (graph/node-id facts)}
-                          (select-keys facts [:path :language :default-name :companion :module]))
+                          (select-keys facts [:path :language :namespace :default-name :companion :module]))
              (seq shares-in) (assoc :shares-in shares-in :definition-names definition-names))}))
 
 (defn- project-index
@@ -220,7 +220,7 @@
       (cond-> (assoc facts :requirements (into (filterv #(not (and (:js-module? %) (contains? replaced (:target %))))
                                                         (:requirements facts))
                                                added))
-        (seq references) (assoc :resolved-references references)))))
+        (seq references) (update :resolved-references #(merge-with (partial merge-with +) % references))))))
 
 (defn- brought-units
   "The units whose names `unit` passes on, itself first."

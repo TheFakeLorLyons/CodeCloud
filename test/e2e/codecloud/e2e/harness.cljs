@@ -109,20 +109,31 @@
   (p/let [found (dom/evaluate page "() => window.codecloudFindBoxes()")]
     (js->clj found)))
 
-(defn still!
-  "Waits for the layout and any flight."
-  ([page] (still! page 20000))
-  ([page patience]
-   (wait/until #(p/let [layout-settled (settled? page)
-                        in-flight (flying? page)]
-                  (and layout-settled (not in-flight)))
-               patience)))
+(defn marked-lines
+  "How many lines of a page near enough to read show that they changed."
+  [page namespace-id]
+  (dom/evaluate page "id => window.codecloudMarkedLines(id)" namespace-id))
 
 (defn drawn!
   "Waits until what the page has been told is on screen. In software a frame
   can take longer than any pause in a job."
   [page]
   (dom/evaluate page "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))))"))
+
+(def glide-patience
+  "Milliseconds. A frame moves the camera and the pages a tenth of a second
+  at most, so in software a flight or a glide can last most of a minute."
+  90000)
+
+(defn still!
+  "Waits for the layout, any flight, and pages that glide."
+  [page]
+  (p/let [_ (drawn! page)
+          resting (wait/until #(p/let [layout-settled (settled? page)
+                                       in-flight (flying? page)]
+                                 (and layout-settled (not in-flight)))
+                              glide-patience)]
+    (when-not resting (throw (js/Error. "the cloud never came to rest")))))
 
 (defn state-becomes!
   "Resolves to the last value read."
@@ -131,8 +142,10 @@
    (p/let [_ (wait/until #(p/let [value (state-at page state-path)] (wanted? value)) patience)]
      (state-at page state-path))))
 
-(defn- ready-to-point-into? [page namespace-id]
-  (dom/evaluate page "id => window.codecloudReadyToPointInto(id)" namespace-id))
+(defn readable!
+  "Resolves to whether the page came to rest with its code readable."
+  [page namespace-id]
+  (wait/until #(dom/evaluate page "id => window.codecloudReadyToPointInto(id)" namespace-id) glide-patience 50))
 
 (defn lift-page!
   "Resolves once a click into its code would edit, which takes a slow
@@ -146,7 +159,7 @@
                         5000)
           _ (.press (.-keyboard page) "Enter")
           _ (still! page)
-          ready (wait/until #(ready-to-point-into? page namespace-id) 60000 50)]
+          ready (readable! page namespace-id)]
     (when-not ready
       (check/check! (str "the search lifts " namespace-id " until its code is readable") false))))
 
@@ -154,12 +167,14 @@
   (get @page-errors page []))
 
 (defn open!
-  "Resolves once the snapshot arrived. `options` are the query string."
-  [chromium options]
+  "Resolves once the snapshot arrived. `options` are the query string, and
+  `script` runs in the page before its own."
+  [chromium options & [{:keys [script]}]]
   (p/let [url (harness-url)
           page (.newPage chromium (clj->js {:viewport {:width 1280 :height 800}
                                             :deviceScaleFactor (job/scale)}))]
     (.addInitScript page #js {:path (path/join (job/root) "test" "e2e" "drawing_watch.js")})
+    (when script (.addInitScript page script))
     (.on page "pageerror" (fn [error] (swap! page-errors update page (fnil conj []) (.-message error))))
     (browser/screenshot-on-failure! page "harness")
     (p/do (.goto page (str url "?" (query-string options)))

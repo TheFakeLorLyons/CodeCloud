@@ -164,7 +164,7 @@
 
 (def ^:private view-files
   "Loaded beside the bundle: pdf.js and xterm.js's styles, with their
-  licenses. The worker ends in .js so webviews serve it as JavaScript."
+  licenses. pdf.js ends in .js so webviews serve it as JavaScript."
   {"node_modules/pdfjs-dist/build/pdf.min.mjs" "dist/pdfjs.js"
    "node_modules/pdfjs-dist/build/pdf.worker.min.mjs" "dist/pdf.worker.mjs"
    "node_modules/pdfjs-dist/LICENSE" "dist/pdfjs-LICENSE.txt"

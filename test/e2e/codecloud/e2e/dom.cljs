@@ -51,11 +51,15 @@
   (.getAttribute (.first (.locator frame selector)) attribute-name))
 
 (defn box
-  "In page coordinates, or nil."
+  "In page coordinates, or nil. Asks twice, since an element has no box when
+  a pane redraws at that moment."
   [frame selector]
-  (p/let [found (count-of frame selector)
-          measured (when (pos? found) (.boundingBox (.first (.locator frame selector))))]
-    (some-> measured (js->clj :keywordize-keys true))))
+  (p/loop [attempts 2]
+    (p/let [found (count-of frame selector)
+            measured (when (pos? found) (.boundingBox (.first (.locator frame selector))))]
+      (if (and (pos? found) (nil? measured) (< 1 attempts))
+        (p/recur (dec attempts))
+        (some-> measured (js->clj :keywordize-keys true))))))
 
 (defn center [{:keys [x y width height]}]
   [(+ x (/ width 2)) (+ y (/ height 2))])

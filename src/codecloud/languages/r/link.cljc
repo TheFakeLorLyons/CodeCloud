@@ -44,7 +44,7 @@
 
 (defn with-scopes
   "Adds the scopes, given which folders the manifests say are packages."
-  [file-facts manifests]
+  [file-facts manifests _settings]
   (let [folder-of (into {}
                         (keep (fn [{:keys [path manifest]}]
                                 (when (and (= :r-package (:kind manifest)) (:name manifest))

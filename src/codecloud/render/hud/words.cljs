@@ -13,8 +13,11 @@
   (let [snapshot-id (:id snapshot)]
     (if (or (nil? snapshot-id) (= :working-tree snapshot-id))
       "Working tree"
-      (let [commit (some #(when (= snapshot-id (:sha %)) %) commits)]
-        (str (:subject commit) ", " (counting/ago (js/Date.now) (:time commit)))))))
+      (if-let [commit (some #(when (= snapshot-id (:sha %)) %) commits)]
+        (str (:subject commit) ", " (counting/ago (js/Date.now) (:time commit)))
+        ;; Amending or rebasing takes a commit away while it shows.
+        (let [short-sha-length 7]
+          (str "Commit " (subs snapshot-id 0 (min short-sha-length (count snapshot-id)))))))))
 
 (defn capitalized [text]
   (if (string/blank? text)

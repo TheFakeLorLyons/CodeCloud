@@ -60,11 +60,12 @@
 ;; Turns
 
 (defn- anthropic-messages
-  "Tool results go in a user message. An empty assistant turn is left out."
+  "Tool results go in a user message. An empty assistant turn is left out,
+  and so is text of spaces alone, which Anthropic refuses."
   [{:keys [role text tool-calls results]}]
   (case role
     :user [{"role" "user" "content" text}]
-    :assistant (let [content (vec (concat (when (seq text) [{"type" "text" "text" text}])
+    :assistant (let [content (vec (concat (when-not (string/blank? text) [{"type" "text" "text" text}])
                                           (for [{:keys [id input] tool-name :name} tool-calls]
                                             {"type" "tool_use" "id" id "name" tool-name "input" (or input {})})))]
                  (if (seq content) [{"role" "assistant" "content" content}] []))
@@ -75,11 +76,12 @@
 
 (defn- openai-messages
   "Each tool result is a message of its own."
-  [{:keys [role text tool-calls results]}]
+  [{:keys [role text reasoning tool-calls results]}]
   (case role
     :user [{"role" "user" "content" text}]
     :assistant (if (or (seq text) (seq tool-calls))
                  [(cond-> {"role" "assistant" "content" (not-empty text)}
+                    reasoning (assoc "reasoning_content" reasoning)
                     (seq tool-calls) (assoc "tool_calls" (vec (for [{:keys [id input-json] tool-name :name} tool-calls]
                                                                 {"id" id
                                                                  "type" "function"
@@ -168,6 +170,21 @@
       "error" (assoc reply :error (or (get-in data ["error" "message"]) "The provider reported an error."))
       reply)))
 
+(defn- with-reasoning
+  "Adds what a message, or a piece of one, has of the model's reasoning.
+  DeepSeek refuses a request with tools unless every earlier reply brings
+  its own back. OpenRouter gives it as `reasoning_details`, and takes it back
+  under DeepSeek's name. What is signed could only go back whole, so it
+  stays out."
+  [reply {content "reasoning_content" details "reasoning_details"}]
+  (let [text (cond
+               (string? content) content
+               (seq details) (string/join (map #(get % "text") details)))
+        plain? #(and (= "reasoning.text" (get % "type")) (nil? (get % "signature")))]
+    (cond-> reply
+      text (update :reasoning str text)
+      (not-every? plain? details) (assoc :signed? true))))
+
 (defn openai-chunk
   "Tool calls come in pieces by index, the first with the call's id and name."
   [reply data]
@@ -185,23 +202,29 @@
                                          call-id (assoc :id call-id)
                                          call-name (assoc :name call-name)
                                          arguments (update :input-json str arguments))))))
-                      reply
+                      (with-reasoning reply delta)
                       (get delta "tool_calls"))
         (string? content) (update :text str content)
         finish (assoc :stop finish)))))
 
+(defn- reasoning-to-keep [{:keys [reasoning signed?]}]
+  (when (and reasoning (not signed?))
+    {:reasoning reasoning}))
+
 (defn completed
-  "{:text :tool-calls :stop :error :usage}, a call being {:id :name :input-json}."
-  [{:keys [text calls stop error usage]}]
-  {:text text
-   :tool-calls (vec (for [[index {:keys [id input-json] tool-name :name}] (sort-by key calls)
-                          :when (seq tool-name)]
-                      {:id (or id (str "call-" index))
-                       :name tool-name
-                       :input-json (if (string/blank? input-json) "{}" input-json)}))
-   :stop stop
-   :error error
-   :usage usage})
+  "{:text :tool-calls :stop :error :usage}, a call being {:id :name
+  :input-json}, and the :reasoning that has to go back with it."
+  [{:keys [text calls stop error usage] :as reply}]
+  (merge {:text text
+          :tool-calls (vec (for [[index {:keys [id input-json] tool-name :name}] (sort-by key calls)
+                                 :when (seq tool-name)]
+                             {:id (or id (str "call-" index))
+                              :name tool-name
+                              :input-json (if (string/blank? input-json) "{}" input-json)}))
+          :stop stop
+          :error error
+          :usage usage}
+         (reasoning-to-keep reply)))
 
 (defn whole-reply
   "For servers that don't stream. As `completed`, but an Anthropic call has
@@ -217,14 +240,15 @@
                   :error nil
                   :usage (get body "usage")})
     :openai-chat (let [{message "message" finish "finish_reason"} (first (get body "choices"))]
-                   {:text (or (get message "content") "")
-                    :tool-calls (vec (map-indexed (fn [index {call-id "id" {call-name "name" arguments "arguments"} "function"}]
-                                                    {:id (or call-id (str "call-" index))
-                                                     :name call-name
-                                                     :input-json (if (string/blank? arguments) "{}" arguments)})
-                                                  (get message "tool_calls")))
-                   :stop finish
-                   :error (some-> (get body "error") (get "message"))})))
+                   (merge {:text (or (get message "content") "")
+                           :tool-calls (vec (map-indexed (fn [index {call-id "id" {call-name "name" arguments "arguments"} "function"}]
+                                                           {:id (or call-id (str "call-" index))
+                                                            :name call-name
+                                                            :input-json (if (string/blank? arguments) "{}" arguments)})
+                                                         (get message "tool_calls")))
+                           :stop finish
+                           :error (some-> (get body "error") (get "message"))}
+                          (reasoning-to-keep (with-reasoning {} message))))))
 
 (defn usage-words
   "For the log, or nil."

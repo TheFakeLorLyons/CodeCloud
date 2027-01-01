@@ -48,18 +48,31 @@
           :cards (cards-in (begun))
           :answers {"Slugs" {:picked :reject :said [{:text "Why private?" :after 0}]}}}))
 
+(def ^:private waking
+  "What comes before the command that a tool gives to wait with."
+  (str "To hear when they pick or type something, run this in the background, in the same step as any answer, unless it runs "
+       "already. Then end your turn, and call tour_view once it ends:\n"))
+
+(def ^:private answers-path "tours/clamping.answers.edn")
+
+(def ^:private not-listening "Don't wait for what they do on it, and end your turn")
+
+(defn- answers-at [acted-at]
+  (tour/answers-text tour-path @given acted-at))
+
 (defn- on-slide
   "The context while the person is on that slide."
   [slide]
-  {:texts (begun) :tours [tour-path] :given @given :focus {:tour {:slide slide}}})
+  {:texts (assoc (begun) answers-path (answers-at "2026-12-26T03:33:52.781Z")) :tours [tour-path] :given @given :focus {:tour {:slide slide}}})
 
 (deftest an-agent-begins-a-tour
-  (let [{:keys [text effect texts]} (ask {:texts @files} "tour_cards" {"title" "Clamping" "cards" [clamping slower]})]
-    (is (= {:kind :tour :path tour-path :doing "writing the tour “Clamping”"} (dissoc effect :writes)))
+  (let [{:keys [text effect texts]} (ask {:texts @files :listen-on-tours? true} "tour_cards" {"title" "Clamping" "cards" [clamping slower]})]
+    (is (= {:kind :tour :path tour-path :doing "writing the tour “Clamping”" :listens? true} (dissoc effect :writes)))
     (is (= (str "2 slides are in tours/clamping.tour.edn, which has 2 now. CodeCloud asks the person whether to start it.\n"
                 "Lines of code on each: 5, 8.\n"
-                "To hear when they pick or type something, run this in the background, end your turn, and call tour_view once it ends:\n"
-                "  until [ -e '/work/orchard/tours/clamping.answers.edn' ]; do sleep 1; done")
+                waking
+                "  until grep -qs '^;;.*, as of [0-9T:.-]*Z\\. ' '/work/orchard/tours/clamping.answers.edn'; do sleep 1; done\n"
+                "When they would rather you didn't listen, stop that command, and call tour_view with listen false.")
            text))
     (is (= [{:title "Clamping" :say "It takes any bounds." :options [:next]
              :code [{:file "src/orchard/util.clj" :show ['clamp [1 2]] :light ["defn clamp"]}]}
@@ -198,8 +211,8 @@
              "  14    (str/trim (str x)))"
              "  15  "
              "  16  (defn ratio [x]"])
-           (string/replace text #"\nTo hear when[\s\S]*" "")))
-    (is (= {:kind :tour :path tour-path :doing "giving the tour “Clamping”"} effect)))
+           (string/replace text #"\nDon't wait for[\s\S]*" "")))
+    (is (= {:kind :tour :path tour-path :doing "giving the tour “Clamping”" :listens? false} effect)))
   (testing "with the change in the slide while it is open"
     (let [text (:text (ask (assoc-in (on-slide 2) [:given :answers] {}) "tour_view" {}))]
       (is (string/includes? text "  2. Slugs (8 lines): open\n"))
@@ -223,9 +236,10 @@
            (:error (ask {:texts {}} "tour_view" {"tour" "../out.tour.edn"}))) "nor any outside")))
 
 (deftest an-agent-answers-on-a-card
-  (let [{:keys [text texts effect]} (ask (on-slide 2) "tour_answer" {"text" "It isn't used elsewhere."})]
+  (let [{:keys [text texts effect]} (ask (assoc (on-slide 2) :listen-on-tours? true) "tour_answer" {"text" "It isn't used elsewhere."})]
     (is (= ["It isn't used elsewhere."] (:replies (second (cards-in texts)))) "on the one they are on")
-    (is (string/starts-with? text "The answer is on “Slugs”.\nTo hear when"))
+    (is (= "The answer is on “Slugs”.\nWait with the command from tour_view, unless it runs already, and end your turn." text)
+        "since another would miss what was typed after tour_view was asked")
     (is (= "answering on “Slugs”" (:doing effect))))
   (is (string/includes? (:text (ask (on-slide 2) "tour_answer" {"text" "Yes." "card" "Clamping"}))
                         "They wait for one on “Slugs” too."))
@@ -233,18 +247,50 @@
          (:error (ask (on-slide 2) "tour_answer" {"text" "Yes." "card" "Gone"}))))
   (is (= "Write the answer, as text." (:error (ask (on-slide 2) "tour_answer" {})))))
 
-(deftest an-agent-hears-of-the-next-word
-  (let [waiting (fn [context] (last (string/split-lines (:text (ask (merge (on-slide 2) context) "tour_view" {})))))
-        answers (tour/answers-text tour-path @given "2026-12-26T03:33:52.781Z")
-        elsewhere #(assoc % :root "/work/o's" :workspace-roots ["/work/o's"])
-        answered (fn [text] {:texts (assoc (begun) "tours/clamping.answers.edn" text)})]
-    (is (= "  while grep -q '2026-12-26T03:33:52.781Z' '/work/orchard/tours/clamping.answers.edn'; do sleep 1; done"
-           (waiting (answered answers))))
-    (is (= "  until [ -e '/work/o'\\''s/tours/clamping.answers.edn' ]; do sleep 1; done"
-           (waiting (elsewhere {})) (waiting (elsewhere (answered (string/replace answers "2026-12" "';rm'")))))
+(deftest an-agent-hears-of-the-next-pick-or-word
+  (let [own-model {:caller "s" :presence {:agents [{:id "s" :client roster/assistant-client}]}}
+        last-line (fn [context tool-name arguments]
+                    (->> (:text (ask (merge (on-slide 2) {:listen-on-tours? true} context) tool-name arguments))
+                         string/split-lines
+                         (remove #(string/starts-with? % "When they would rather"))
+                         last))
+        waiting (fn [context] (last-line context "tour_view" {}))
+        elsewhere {:root "/work/o's" :workspace-roots ["/work/o's"]}
+        with-answers (fn [text] {:texts (assoc (begun) answers-path text)})]
+    (is (= "  while grep -q '2026-12-26T03:33:52.781Z' '/work/orchard/tours/clamping.answers.edn'; do sleep 1; done" (waiting {})))
+    (is (= "  until grep -qs '^;;.*, as of [0-9T:.-]*Z\\. ' '/work/o'\\''s/tours/clamping.answers.edn'; do sleep 1; done"
+           (waiting (assoc elsewhere :texts (begun))) (waiting (merge elsewhere (with-answers (answers-at "';rm'")))))
         "with nothing of the files run by a shell")
-    (is (= "What they type next comes to you by itself."
-           (waiting {:caller "s" :presence {:agents [{:id "s" :client roster/assistant-client}]}})))))
+    (is (= (waiting {:texts (begun)}) (waiting (with-answers (answers-at nil))) (last-line (with-answers (answers-at nil)) "tour_answer" {"text" "Yes."}))
+        "the same while an answers file only tells of the agent's own mistakes")
+    (is (= "What they pick or type next comes to you by itself." (waiting own-model) (last-line own-model "tour_answer" {"text" "Yes."})))))
+
+(deftest an-agent-listens-only-when-it-is-wanted
+  (let [as-before (fn [tour-file listens?]
+                    {:caller "s" :presence {:agents [{:id "s" :client "claude-code" :tour tour-file :listens? listens?}]}})
+        here "/work/orchard/tours/clamping.tour.edn"
+        listens? (fn [context arguments]
+                   (let [{:keys [text effect]} (ask (merge (on-slide 2) context) "tour_view" arguments)]
+                     (is (= (:listens? effect) (string/includes? text "do sleep 1; done") (not (string/includes? text not-listening))))
+                     (:listens? effect)))
+        answered (fn [context] (last (string/split-lines (:text (ask (merge (on-slide 2) context) "tour_answer" {"text" "Yes."})))))]
+    (is (string/includes? (:text (ask {:texts @files} "tour_cards" {"title" "Clamping" "cards" [clamping]})) not-listening))
+    (is (= [false true true false] (map #(listens? {} %) [{} {"listen" true} {"listen" "true"} {"listen" false}])))
+    (testing "what it said of this tour holds until it says otherwise"
+      (is (= [true false] (map #(listens? (as-before here true) %) [{} {"listen" false}])))
+      (is (true? (listens? (as-before "\\work\\orchard\\tours\\clamping.tour.edn" true) {})) "with either kind of slash")
+      (is (false? (listens? (assoc (as-before here false) :listen-on-tours? true) {})) "whatever the setting")
+      (is (false? (listens? (as-before "/work/orchard/tours/other.tour.edn" true) {})) "of this one alone"))
+    (is (true? (listens? {:listen-on-tours? true} {})))
+    (is (= "End your turn without waiting, unless they have asked you to listen: then call tour_view with listen true." (answered {})))
+    (is (= "Wait with the command from tour_view, unless it runs already, and end your turn." (answered (as-before here true))))))
+
+(deftest an-agent-is-not-woken-by-what-it-writes
+  (let [elsewhere (assoc (on-slide 2) :given nil)
+        {:keys [effect]} (ask elsewhere "tour_cards" {"tour" tour-path "cards" [{"title" "Slugs" "change" []}]})
+        rewritten (get-in effect [:writes answers-path])]
+    (is (= {"Slugs" {:said [{:text "Why private?" :after 0}]}} (tour/read-answers rewritten)) "the pick goes with its change")
+    (is (= "2026-12-26T03:33:52.781Z" (tour/acted-at rewritten)))))
 
 (deftest the-guide-is-read-on-demand
   (is (= [tours/guide-path] (cloud-tools/paths-to-read {:snapshot @snapshot} "tour_guide" {})))

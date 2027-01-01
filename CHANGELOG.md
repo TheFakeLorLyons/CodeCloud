@@ -1,5 +1,197 @@
 # Changelog
 
+## 0.4.9, pre-alpha
+
+### 0.4.9-4
+
+BUGFIXES:
+- What CodeCloud tells an agent of itself reaches it whole again. With the last
+  version's request to keep experiments where you can watch, it grew longer than
+  Claude Code takes, which cut off its end.
+- An agent that you asked to listen on a tour is no longer told that you didn't
+  once VS Code has been reloaded.
+- A window opened before the cloud's pages have come, such as a web page, is
+  flown to once it has its place beside them. The view went to an empty part of
+  the sky.
+- Esc closes the windows menu.
+
+IMPROVEMENTS:
+- `M` shows names only, which was `N`.
+- A letter held down acts once.
+
+FEATURES:
+- `N` makes a new file, `W` opens the windows menu, and `E` goes to the next
+  environment.
+- **Agents always listen**, on a tour's first slide, sets
+  `codecloud.agents.listenOnTours` for the tours that come after.
+
+### 0.4.9-3
+
+IMPROVEMENTS:
+- An agent no longer waits for what you do on a tour it made unless you want it
+  to, since a tour is often only for reading and each time an agent wakes, its
+  model gets your whole conversation with it again. Tell it in your own words, or
+  press **Ask it to listen** on a card. `codecloud.agents.listenOnTours` has
+  agents always listen.
+- A tour's card tells when the agent isn't listening. It said that the agent
+  waits for you, or hears of it, whether or not it did.
+
+FEATURES:
+- Agents are asked to keep the tests and experiments they write in the workspace,
+  where the cloud shows them, and to say where to look. Tell an agent if you would
+  rather not watch, or turn off `codecloud.agents.showTests`.
+
+### 0.4.9-2
+
+BUGFIXES:
+- A web page in a window of the cloud can no longer pass for CodeCloud itself. The
+  cloud took messages from any page it showed, so one could put words on the
+  screen, and might have run code in a connected REPL or started an agent. It now
+  takes only those that come from VS Code.
+
+### 0.4.9-1
+
+BUGFIXES:
+- An agent that waits for you on a tour wakes for what you click and type, and
+  no longer for what it did itself, such as changing what a card proposes, making
+  a mistake in the tour's file, or taking back its own change. Each time an agent
+  wakes, its model gets your whole conversation with it again.
+- What you type or click while the agent writes an answer on the same card
+  reaches it as soon as it is done. It heard of that only after the next thing
+  you did.
+- The box to type in on a card is whole when a tour goes on at the slide where
+  you left it. Its hint was cut off until you typed.
+- DeepSeek can give tours while it thinks, which it does unless told not to. It
+  refuses a request with tools that lacks the reasoning of its earlier replies,
+  and CodeCloud didn't send that back. This holds through OpenRouter too.
+- Changing to another model of your own begins a new conversation, since a
+  provider can refuse replies that another one gave. The tour stays as it is.
+- The boxes and lists of VS Code that CodeCloud opens, as for adding a model,
+  have the keyboard. One that opened after another, or after the command palette,
+  often lost it to the cloud, so what you typed went nowhere until you clicked it.
+- Clojure files that declare the same namespace in different places, as in a
+  project and its copy, or in notes that begin with an `ns` form, each have their
+  own page. They were all on one, below each other, so a long file of notes could
+  hide the namespace it was about. The file where Clojure would look for the
+  namespace has the page with its name, and the others go by their paths. A
+  require, a click on a name, and the REPL lead to the nearest of them. A `.clj`
+  and a `.cljs` that make up one namespace still share a page, also when one is
+  the client's and the other the server's.
+- Saving a view under a name that the cloud file already has replaces that view.
+  It wrote the name a second time, after which the file couldn't be read and
+  every setting in it was ignored until you mended it by hand.
+- A conversation with a model of your own goes on after a reply that failed or
+  was cut off while the model called a tool. The provider refused every later
+  question, since that call never got an answer or couldn't be read. A call that
+  was cut off no longer runs without its input, and the model is told why.
+- Nor does a reply of blank lines alone, as before a tool call, end a
+  conversation with an Anthropic model. Anthropic refuses such text, so it is no
+  longer sent back.
+- `cloud_overview` finds a folder whose name begins with a dot, such as
+  `.github`. Agents were told that no page lies there.
+- An address that can't be read, asked of the server behind an HTML or Markdown
+  window, gets an error back. It was an error in the extension itself.
+- Closing a Markdown or notebook window while its page is still being drawn
+  leaves nothing behind. The other Markdown windows stopped following your edits
+  after that, until the cloud was opened again.
+- A shell tab keeps every line of a program's output. One was lost when the
+  output arrived in two parts that split its line end, as can happen on Windows
+  and in a terminal.
+- A page command with a `:window` shows that window again when you had hidden it.
+  The camera flew to where nothing was to be seen.
+- Closing a REPL's tab while it still evaluates takes the waiting result off the
+  page. It went on waiting beside the line.
+- Changes that a formatter makes at one place come in its order. They came the
+  other way around.
+- A shell script's functions are found after a here-string, as `cat <<< word`, and
+  after a shift, as `((1 << bits))`. Both were read as the start of a here
+  document, which took in the rest of the file.
+- Code that a shell script hands to a program, as in `python3 -c` or `node -e`, is
+  no longer taken for the name of a file it runs.
+- A Python lambda's parameters with defaults, as `n` in `lambda n=2: n * n`, are no
+  longer listed among what the file defines.
+- A Clojure name that holds a quote, as `step'`, is read whole. Ctrl+click on it
+  led to `step`.
+- A commit that an amend or a rebase takes away while it shows is named by its
+  hash. The caption read *, 57 years ago*.
+- A pen or touch that the system takes over while it selects code ends the
+  selecting. It went on with the next move of the pointer.
+- A provider of models added after another of its name was removed gets a number
+  that is free. Two could have the same.
+- A press on a page with Ctrl or Alt that carries it nowhere leaves it in its
+  folder's cloud. It counted as moved by hand.
+- Enter takes the word that an input method offers, as for Japanese or Chinese,
+  also in the REPL, the find bar, and the search. There it sent the line, went to
+  the next match, or opened the page found.
+- Choosing an environment by key leaves the keyboard on it and the list open, to
+  try the next. The list closed.
+- A Blender script that ends with `sys.exit()`, `sys.exit(0)`, or
+  `sys.exit(main())` has its model. It counted as failed.
+- With replace open on a tour's slide, clicks reach all of the code. The
+  empty place for notices lay over its left part and took them.
+- The REPL pane keeps its size and place once you have clicked in it. When you
+  came back to the cloud from another tab of VS Code, it was at its smallest, in
+  the corner, and over a tour's board its last lines lay below the window.
+- A toolbar button is lit only while what it opens is open. One that was clicked
+  kept the keyboard, so the next key drew a ring around it, and Views, Arrange,
+  and Coworkers stayed lit for a filter, an arrangement, or an agent.
+- An agent that runs in a shell tab without a connection shows on a tour's card
+  and in the Coworkers pane. The card said *No agent is connected*, also while
+  one answered in the tour's file.
+- An agent started from the shell's history, with Tab, or by an alias in a shell
+  tab is noticed, on Linux and macOS. Only a command typed in full was.
+
+IMPROVEMENTS:
+- CodeCloud speaks of the agent, whichever it is, with its name after it, as in
+  *The agent (Codex) waits for you*. Lists and badges have the name alone.
+- A model of your own hears what you click on a tour's cards, as other agents
+  do. It learned of that only with the next thing you typed.
+- Changed lines stand on their colored boxes only while the **Changes** layer is
+  on, in a page's code and in its minimap, and the legend tells of the boxes only
+  then. They showed whatever layers were on. A tour's slides show what a change
+  adds and removes as before, and so do two versions of a page side by side.
+- The README is shorter and tells more of what CodeCloud is. What it does, tours,
+  and every key, click, and command are in files of their own, `FEATURES.md`,
+  `TOURS.md`, and `CONTROLS.md` in the folder `features`.
+- A toolbar button opens under the pointer to show its name and its key beside the
+  icon. They showed in a box below it, after a moment.
+- `CONTROLS.md` names the zoom keys that work also with
+  `codecloud.useStandardZoomKeys` off.
+- The find bar says *5,000+* when a file has more matches than it finds, and
+  replaces, in one go. It said 5,000.
+
+FEATURES:
+- **Connect it** connects an agent that is already running in a shell tab. For
+  Claude Code, CodeCloud registers the hub and puts `/reload-plugins` in its
+  prompt, and your conversation goes on. **Connect an Agent** has ways for one
+  that runs elsewhere, too.
+- A tour's file can name the agent that gives it, as in `:agent "Codex"`.
+- The cloud file can name a `:main-folder`, as in `:main-folder "app"`. When files
+  in several places declare the same namespace, as in a project and its copy, the
+  pages in that folder have the names. Without one, a file in a folder such as
+  `src` comes before others, and then the one the fewest folders down.
+- A file that git ignores has a namespace's name only when no other file declares
+  it, so bringing one in from the **Ignored** list renames none of your pages.
+
+Impl details:
+- The time in the first line of a tour's answers file is when the person last picked or typed something, where it was when the file was written. There is none until they do, since the file may tell of the agent's mistakes before. Until then an agent waits with `until grep`, where it waited for the file. After that its command is as it was.
+- A change taken back in an editor counts as the person's when VS Code gives an undo as its reason.
+- Once there is an answers file, only `tour_view` gives that command. Another from `tour_answer` or `tour_cards` could leave two running, or miss what was typed while the agent wrote.
+- `roster/agent-words` names an agent in a sentence.
+- A reply's `:reasoning` is kept when it came as `reasoning_content`, or unsigned in OpenRouter's `reasoning_details`, and goes back as `reasoning_content`. Signed reasoning stays out as before, since it could only go back whole.
+- A page draws its changes from the last commit's text. `shown/drawn-node` leaves that text out unless the Changes layer is on, so turning the layer on or off draws the changed pages again and no others.
+- `prompts` opens a box once the cloud has answered `:host/catch-up`, up to two seconds, since the cloud takes the focus only when it gets to it. Of 34 boxes opened without that 11 lost the keyboard, and of 28 with it none did. A fixed wait of 250 ms still failed in 3 of 4 clouds just opened. `workbench.action.focusQuickOpen` is no way back: it gives the keyboard to a box's list.
+- `clojure/link.cljc` gives each file its page, and leads its requirements and references to the pages they mean. Files for different platforms share a page across folders unless the folders where their paths part both declare another namespace for one platform, as a project and its copy do. A page's `:namespace` is the one its files declare, and its `:name` is its id. A file that starts with `in-ns` is on its namespace's page when it lies in that one's folder or below. Pages' `:refers` are pairs of a page and a name, since a path has slashes too.
+- `links/keeping` is the part of `links/following` that keeps what an edit leaves alone, now for any language's link. An adapter's `:link` has the cloud file's settings as its third argument.
+- The browser jobs wait until pages have stopped gliding, however slow the machine draws. Search brings its page closer without a flight, which the wait didn't know of, so `harness-cloud` could measure a page on its way.
+- The guide tells agents what waking costs, to start the next wait in the same step as an answer, and to offer a new conversation for the tour when theirs is long.
+- The stars' `smoothstep` has its edges in the order GLSL asks for. What the other order draws is up to the graphics card.
+- `clojure-format` indents new lines in Clojure, so `new-line-indentation` has no way of its own for them anymore.
+- `presence-state/unconnected` tells the agents in shell tabs that haven't reached the hub, which `agent-request/agents` lists after the connected ones. The host looks every two seconds which program is in front of a tab's shell while an agent runs there, and sends `:host/agent-ended` once it is the shell again. node-pty doesn't know that on Windows, so there an agent counts as running until its tab closes.
+- **Connect it** registers the hub for the folder that the tab's shell is in, since Claude Code keeps a registration for one folder alone. Linux tells it in `/proc`. Elsewhere it is the folder the tab began in.
+- A new reply or a new `:agent` in the file of an open tour, with no connected agent on it, says that an agent answers `:by-file?`. That lasts until the tour is left or the agent quits.
+- The browser jobs look twice before they say that an element has no box. The Coworkers pane redraws every 15 seconds, and a job that measured it just then found nothing.
+
 ## 0.4.8, pre-alpha
 
 ### 0.4.8-hotfix2

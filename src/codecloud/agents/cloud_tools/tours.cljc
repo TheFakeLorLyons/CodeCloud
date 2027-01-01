@@ -62,20 +62,56 @@
 
 ;; Telling how it stands
 
+(defn- comes-by-itself?
+  "A model of one's own has no shell, and is told what the person does."
+  [{:keys [presence caller]}]
+  (some #(and (= caller (:id %)) (roster/assistant? %)) (:agents presence)))
+
+(defn- listens?
+  "Whether the agent is to wait for what the person does on the tour: as it
+  says now, or said of this tour before, or else as the setting has it."
+  [{:keys [root presence caller listen-on-tours?]} path arguments]
+  (let [said (get arguments "listen")
+        {tour-before :tour listened? :listens?} (some #(when (= caller (:id %)) %) (:agents presence))]
+    (cond
+      (some? said) (contains? #{true "true"} said)
+      (and (some? listened?) (= (some-> tour-before source/forward-slashes) (str (source/forward-slashes root) "/" path))) listened?
+      :else (boolean listen-on-tours?))))
+
+(def ^:private not-listening-words
+  (str "Don't wait for what they do on it, and end your turn: many people only want to read a tour. They may have told you otherwise "
+       "in words of their own, or tell you later. Then call tour_view with listen true, and ask them when you can't tell. "
+       "Unless they know it, say in a line that you can listen if they like."))
+
 (defn- waiting-words
-  "How the agent hears of what the person does next. A model of one's own
-  has no shell, and is asked again by itself."
-  [{:keys [root texts presence caller]} path]
+  "How a listening agent hears of what the person does next."
+  [{:keys [root texts] :as context} path]
   (let [answers-path (tour/answers-path path)
         ;; Quoted for the shell, since a tour can come from anywhere.
         file (str "'" (string/replace (str (source/forward-slashes root) "/" answers-path) "'" "'\\''") "'")
-        written-at (tour/written-at (get texts answers-path))]
-    (if (some #(and (= caller (:id %)) (roster/assistant? %)) (:agents presence))
-      "What they type next comes to you by itself."
-      (str "To hear when they pick or type something, run this in the background, end your turn, and call tour_view once it ends:\n  "
-           (if written-at
-             (str "while grep -q '" written-at "' " file "; do sleep 1; done")
-             (str "until [ -e " file " ]; do sleep 1; done"))))))
+        acted-at (tour/acted-at (get texts answers-path))]
+    (if (comes-by-itself? context)
+      "What they pick or type next comes to you by itself."
+      (str "To hear when they pick or type something, run this in the background, in the same step as any answer, unless it runs "
+           "already. Then end your turn, and call tour_view once it ends:\n  "
+           (if acted-at
+             (str "while grep -q '" acted-at "' " file "; do sleep 1; done")
+             (str "until grep -qs '^;;.*, as of [0-9T:.-]*Z\\. ' " file "; do sleep 1; done"))
+           "\nWhen they would rather you didn't listen, stop that command, and call tour_view with listen false."))))
+
+(defn- waiting-on-words
+  "As `waiting-words`, after the agent has written. What the person did
+  since tour_view told of them is only heard with the command it gave."
+  [{:keys [texts] :as context} path listening?]
+  (let [acted? (some? (tour/acted-at (get texts (tour/answers-path path))))]
+    (cond
+      (comes-by-itself? context) (waiting-words context path)
+      (not listening?) (if acted?
+                            (str "End your turn without waiting, unless they have asked you to listen: then call tour_view "
+                                 "with listen true.")
+                            not-listening-words)
+      acted? "Wait with the command from tour_view, unless it runs already, and end your turn."
+      :else (waiting-words context path))))
 
 (defn- conversation-lines [{:keys [title replies]} {:keys [said]}]
   (cons (str "On “" title "”:")
@@ -131,13 +167,14 @@
         talked? (fn [{:keys [title replies] :as card}]
                   (or (waits? (:answers given) card)
                       (and (= shown card) (seq (tour/conversation replies (get-in given [:answers title :said]))))))
+        listening? (listens? context path arguments)
         misfits (for [card cards, reason (slide-code/misfits state card)] (str "  “" (:title card) "”: " reason))
         measured-cards (measured state cards)]
     (cond
       error {:error error}
       problems {:error (problem-words reading)}
       :else
-      {:effect {:kind :tour :path path :doing (str "giving the tour “" title "”")}
+      {:effect {:kind :tour :path path :doing (str "giving the tour “" title "”") :listens? listening?}
        :text (string/join
               "\n"
               (concat
@@ -156,23 +193,22 @@
                (when (seq misfits) (cons "These don't fit the code, so mend them:" misfits))
                (when shown (cons (str "Slide " slide " shows:") (code-lines state shown)))
                (when (and shown (= :cloud (:source (:latest carets)))) (viewer-focus/caret-lines context (:latest carets)))
-               [(waiting-words context path)]))})))
+               [(if (or listening? (comes-by-itself? context)) (waiting-words context path) not-listening-words)]))})))
 
 ;; Writing in it
-
-(defn- timestamp [milliseconds]
-  #?(:clj (str (java.time.Instant/ofEpochMilli milliseconds))
-     :cljs (.toISOString (js/Date. milliseconds))))
 
 (defn- written
   "The answer that writes the tour as `text`, with other `cards` when
   given, and says the `lines`."
-  [{:keys [now] :as context} {:keys [path open? given] cards-before :cards} {:keys [text cards doing]} lines]
-  (let [answers-text (when (and cards (not open?))
-                       (tour/answers-text-after path (assoc given :cards cards-before) cards (timestamp now)))
-        writes (cond-> {path text} answers-text (assoc (tour/answers-path path) answers-text))]
-    {:effect {:kind :tour :path path :writes writes :doing doing}
-     :text (string/join "\n" (concat lines [(waiting-words (update context :texts merge writes) path)]))}))
+  [{:keys [texts] :as context} {:keys [path open? given] cards-before :cards} {:keys [text cards doing]} lines]
+  (let [answers-path (tour/answers-path path)
+        acted-at (tour/acted-at (get texts answers-path))
+        answers-text (when (and cards (not open?))
+                       (tour/answers-text-after path (assoc given :cards cards-before) cards acted-at))
+        writes (cond-> {path text} answers-text (assoc answers-path answers-text))
+        listening? (listens? context path nil)]
+    {:effect {:kind :tour :path path :writes writes :doing doing :listens? listening?}
+     :text (string/join "\n" (concat lines [(waiting-on-words context path listening?)]))}))
 
 (defn- reply-answer [{:keys [focus] :as context} arguments]
   (let [{:keys [path text error problems given open?] {:keys [cards]} :tour :as reading} (reading-of context (find-tour context arguments))
@@ -421,8 +457,12 @@
   {:spec {"name" "tour_view"
           "title" "Where the person is on a tour"
           "description" (str "The slide the person is on with its code, what they picked, what they typed to you, and how to hear "
-                             "of what they do next.")
-          "inputSchema" {"type" "object" "properties" {"tour" tour-property}}
+                             "of what they do next, when they want you to listen.")
+          "inputSchema" {"type" "object"
+                         "properties" {"tour" tour-property
+                                       "listen" {"type" "boolean"
+                                                 "description" (str "true once the person wants you to hear what they pick and type, "
+                                                                    "false once they don't. It holds for this tour")}}}
           "annotations" common/read-only}
    :paths-to-read files-of-tour
    :answer view-answer})

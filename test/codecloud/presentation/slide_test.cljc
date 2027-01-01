@@ -12,7 +12,7 @@
 
 (def ^:private snapshot
   {:id :working-tree
-   :namespaces {"app.save" {:id "app.save" :name "app.save" :kind :namespace :language :clojure
+   :namespaces {"app.save" {:id "app.save" :name "app.save" :kind :namespace :namespace "app.save" :language :clojure
                             :files [{:path "src/app/save.clj" :language :clojure :content-key "k" :line-count 9}]
                             :definitions [{:name "write!" :path "src/app/save.clj" :line 3 :end-line 4}
                                           {:name "save!" :path "src/app/save.clj" :line 8 :end-line 9}]}}})

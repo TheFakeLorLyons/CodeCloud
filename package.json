@@ -2,7 +2,7 @@
   "name": "codecloud",
   "displayName": "CodeCloud",
   "description": "See a codebase as pages of real code floating among folder clouds, colored by folder or language, and zoom between the cloud and the editor.",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "publisher": "CodeCloud",
   "author": "Lorelai Lyons",
   "license": "MIT",
@@ -769,6 +769,16 @@
           ],
           "default": "fine",
           "markdownDescription": "How much of wavescope's view around a line `query_wavelet_context` and `get_cursor_context` give agents, also set from the Coworkers pane."
+        },
+        "codecloud.agents.listenOnTours": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Agents that give a tour wait for what you pick and type on its cards. Each time an agent wakes, its model gets your whole conversation with it again. Off, an agent only listens when you tell it to, in your own words or with **Ask it to listen** on a card. On, it listens until you tell it not to. Changing it holds for the next tour. Also set on a tour's first slide."
+        },
+        "codecloud.agents.showTests": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Agents connected to the hub are asked to keep the tests and experiments they write in a folder of the workspace, where the cloud shows them. Off, they are asked to keep those out of it. You can tell an agent otherwise at any time. Changing it reaches agents that connect afterwards."
         },
         "codecloud.agents.claudeCommand": {
           "type": "string",

@@ -230,6 +230,10 @@
     (str "Read the first " file-limit " source files and skipped " skipped-count
          " more. Folders under :ignore in the cloud file focus it.")))
 
+(defn- main-folder-notice [{:keys [main-folder]} paths]
+  (when (and main-folder (not-any? #(source/inside? % main-folder) paths))
+    (str "The cloud has no files in " main-folder ", the :main-folder of the cloud file. Capitals count.")))
+
 (defn- shown-files [{:keys [root-directory]} configuration]
   (task/then (task/all (for [chosen (shown-paths configuration)]
                          (if (ignored/folder-path? chosen)
@@ -391,7 +395,7 @@
   last will do to start from."
   [{:keys [known]} configuration facts options]
   (:snapshot (:last-build (swap! known update :last-build snapshot/build facts
-                                 (merge options (select-keys configuration [:weights :include-paths]))))))
+                                 (merge options (select-keys configuration [:weights :include-paths :main-folder]))))))
 
 (defn- working-snapshot [{:keys [known] :as analyzer} configuration facts [changes gone-files :as uncommitted]]
   (let [inputs [configuration (mapv (juxt :path :content-key) facts) uncommitted]
@@ -429,7 +433,8 @@
                 {:snapshot (working-snapshot analyzer configuration
                                              (wanted-facts configuration (marked-ignored facts-list shown))
                                              uncommitted)
-                 :notices (filterv some? [(limit-notice (- (+ (count own) (count shown)) (count analyzed-paths)))
+                 :notices (filterv some? [(main-folder-notice configuration analyzed-paths)
+                                          (limit-notice (- (+ (count own) (count shown)) (count analyzed-paths)))
                                           (parser-notice error)])}))))))))))
 
 (defn- commit-facts [analyzer measuring entries parse]

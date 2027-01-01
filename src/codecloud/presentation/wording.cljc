@@ -21,9 +21,10 @@
   (:words (catalog/language (page/language-of node))))
 
 (defn kind-description
-  "Such as Python module. nil for a Clojure namespace."
+  "Such as Python module. nil for a Clojure namespace that has its name."
   [node]
   (case (:kind node)
+    :namespace (when (page/named-by-path? node) (str "Declares " (:namespace node) ", as another page does"))
     :script "Script without a namespace"
     :module (let [{:keys [label words]} (catalog/language (page/language-of node))]
               (str label " " (first (:unit words))))

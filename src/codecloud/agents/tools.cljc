@@ -23,14 +23,26 @@
                   "a few words. A subagent leaves it to the agent that started it.")
       nil)))
 
+(defn- watching-guidance
+  "nil `show-tests?` is for agents that run nothing."
+  [show-tests?]
+  (case show-tests?
+    true (str "Unless they say otherwise, the person likes to watch what you try out. Keep the tests and experiments you write "
+              "in a folder of the workspace that git doesn't ignore, where the cloud shows their pages, and out of commits. "
+              "List a model they make under :models in the cloud file. Say where to look before you run them.")
+    false (str "Unless they say otherwise, the person would rather not watch what you try out. Keep experiments that aren't part "
+               "of the project in a temporary folder outside the workspace.")
+    nil))
+
 (defn instructions
-  "Sent when an agent connects."
-  [reporting]
+  "Sent when an agent connects. Claude Code cuts it after 2,048 characters."
+  [reporting show-tests?]
   (string/join
    " "
    (remove nil?
            ["CodeCloud shows the person this codebase as a cloud of pages, one for each namespace or file, and shows them where each agent works."
             (reporting-guidance reporting)
+            (watching-guidance show-tests?)
             (str "Start from the cloud's tools: cloud_overview gives the codebase's shape, page_details one page's "
                  "definitions and dependencies without reading it, uses_of every line using a definition, and "
                  "path_between why two pages are tied. Prefer page_details and uses_of to reading whole files. "

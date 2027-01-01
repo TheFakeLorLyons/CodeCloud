@@ -35,9 +35,10 @@
               [:bracket #"^[\(\)\[\]\{\}]"]
               [:string #"^\\(?:newline|space|tab|formfeed|backspace|return|u[0-9a-fA-F]{4}|o[0-7]{1,3}|.)"]
               [:reader #"^(?:~@|['`~@\^])"]
-              [:keyword #"^::?[^\s,\(\)\[\]\{\}\"';@\^`~\\]+"]
+              ;; A name may hold a quote, as step', and not begin with one.
+              [:keyword #"^::?[^\s,\(\)\[\]\{\}\";@\^`~\\]+"]
               [:number #"^[-+]?\d[^\s,\(\)\[\]\{\}\"';]*"]
-              [:word #"^[^\s,\(\)\[\]\{\}\"';@\^`~\\]+"]]
+              [:word #"^[^\s,\(\)\[\]\{\}\"';@\^`~\\][^\s,\(\)\[\]\{\}\";@\^`~\\]*"]]
    :word-kind clojure-word-kind
    :insignificant #{:space :comment}})
 

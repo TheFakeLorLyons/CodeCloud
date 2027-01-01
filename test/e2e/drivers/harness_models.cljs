@@ -67,7 +67,7 @@
   (p/let [[x y] (garden/part-point page "post")
           _ (.dblclick (.-mouse page) x y)
           focused (harness/state-becomes! page [:focused-id] #(= "orchard.harvest" %))
-          ready (wait/until #(p/let [found (dom/evaluate page "id => window.codecloudReadyToPointInto(id)" "orchard.harvest")] found) 20000)
+          ready (harness/readable! page "orchard.harvest")
           [center-x _ half-width] (harness/screen-of page "orchard.harvest")
           still-there (garden/part-point page "post")
           ;; Counted from zero.

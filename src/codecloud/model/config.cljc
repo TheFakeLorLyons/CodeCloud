@@ -66,6 +66,10 @@
     ";; C and C++ includes search the folders that compile_commands.json,"
     ";; CMakeLists.txt, Makefiles, and meson.build name, and :include-paths"
     ";; adds more, as with :include-paths [\"include\" \"third_party\"]."
+    ";; When files in several places declare the same Clojure namespace, as in a"
+    ";; project and its copy, one page has its name and the others go by their"
+    ";; paths. The names go to the folder that :main-folder tells, as with"
+    ";; :main-folder \"app\"."
     ";; :models stand among the pages: .glb and .gltf files, and Python"
     ";; scripts that build a scene in Blender, as with"
     ";;   :models [\"scene.py\" {:file \"made/hills.glb\" :scale 20 :around? true}]"
@@ -264,6 +268,10 @@
     :valid? pattern-list?
     :problem ":include-paths must be a vector of folders such as [\"include\"]."
     :clean (fn [folders] {:value (mapv normalized-folder folders)})}
+   {:key :main-folder
+    :valid? #(and (string? %) (not (string/blank? (normalized-folder %))))
+    :problem ":main-folder must be the path of a folder such as \"app\"."
+    :clean (fn [folder] {:value (normalized-folder folder)})}
    {:key :color-layers
     :valid? map?
     :problem ":color-layers must be a map from a layer's name to its :metric or :flag with :colors, or :patterns and :color."
@@ -397,21 +405,29 @@
                           (seq ignore) (conj (str ":ignore " (pr-str (vec ignore))))))
        "}"))
 
-(defn view-insertion
-  "Where a new view goes in the file's text, as {:line :column :text}, or
-  {:error message}."
+(defn view-edit
+  "The change to the cloud file's text that saves a view, as {:span :text},
+  the span [line column end-line end-column] from zero. A view that has the
+  name already gives way, and :replaced? is true. Else {:error message}."
   [text view-label selection]
   (let [{:keys [value error]} (read-edn text)
+        views (when (map? value) (:views value))
+        ;; Of a name there as a keyword and as a string, the last counts.
+        taken (when (map? views) (last (filter #(= view-label (entry-name (key %))) views)))
         entry (str (view-key-text view-label) " " (selection-text selection))]
     (cond
       error {:error (str "The cloud file could not be read: " error)}
       (not (map? value)) {:error "The cloud file must hold a map before views can be saved into it."}
+      (and (some? views) (not (map? views))) {:error "The cloud file's :views is not a map, so the view could not be added."}
+      (and taken (not (coll? (val taken)))) {:error (str "The view called " (pr-str view-label) " in the cloud file is neither a map nor a vector, so it could not be replaced.")}
+      taken (let [{:keys [row col end-row end-col]} (meta (val taken))]
+              {:span [(dec row) (dec col) (dec end-row) (dec end-col)] :text (selection-text selection) :replaced? true})
       :else
-      (let [views (:views value)
-            {:keys [col end-row end-col]} (meta (if (map? views) views value))
-            indent (apply str (repeat col " "))]
-        (cond
-          (and (map? views) (empty? views)) {:line end-row :column (dec end-col) :text entry}
-          (map? views) {:line end-row :column (dec end-col) :text (str "\n" indent entry)}
-          (some? views) {:error "The cloud file's :views is not a map, so the view could not be added."}
-          :else {:line end-row :column (dec end-col) :text (str "\n" indent ":views {" entry "}")})))))
+      (let [{:keys [col end-row end-col]} (meta (or views value))
+            before-brace [(dec end-row) (- end-col 2)]
+            new-line (str "\n" (apply str (repeat col " ")))]
+        {:span (into before-brace before-brace)
+         :text (cond
+                 (nil? views) (str new-line ":views {" entry "}")
+                 (empty? views) entry
+                 :else (str new-line entry))}))))

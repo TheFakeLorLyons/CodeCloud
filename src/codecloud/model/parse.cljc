@@ -215,7 +215,7 @@
 (defn- file-context [declaration requirements definitions]
   {:namespace-name (:name declaration)
    :aliases (ns-form/alias-table requirements)
-   :refers (ns-form/refer-table requirements)
+   :refers (update-vals (ns-form/refer-table requirements) #(string/join "/" %))
    :own-names (into #{} (map :name) definitions)
    :track-unresolved? (boolean (some #(and (:refer-all? %) (not (:js-module? %))) requirements))})
 
@@ -265,6 +265,7 @@
         context (file-context declaration requirements definitions)
         tallies (reference-tallies forms context)]
     {:namespace (:name declaration)
+     :continues? (:in-ns? declaration)
      :doc (:doc declaration)
      :requirements requirements
      :definitions definitions
@@ -283,6 +284,7 @@
 (defn- merge-passes [path extension text-lines passes]
   (merge
    (source/line-measures text-lines)
+   (when (some :continues? passes) {:continues? true})
    {:path path
     :dialect extension
     :namespace (some :namespace passes)

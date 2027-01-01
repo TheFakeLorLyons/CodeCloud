@@ -104,6 +104,15 @@
   (when (some #{level} tools/reporting-levels)
     (configuration/update-setting! section "agents.reporting" (name level))))
 
+(defn listen-on-tours? []
+  (true? (configuration/setting section "agents.listenOnTours" false)))
+
+(defn save-listen-on-tours! [listen?]
+  (configuration/update-setting! section "agents.listenOnTours" (true? listen?)))
+
+(defn show-tests? []
+  (true? (configuration/setting section "agents.showTests" true)))
+
 (defn agents-wavescope-bands
   ":fine or :all."
   []

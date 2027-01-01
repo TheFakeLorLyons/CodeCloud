@@ -277,6 +277,22 @@
     (is (= {:title "One" :say "It is."} (choices/card again)))
     (is (= {"One" ["Because." "Really."]} (get-in (after again (mistaken "a.tour.edn")) [:tour :replies])))))
 
+(deftest an-agent-shows-by-the-tour-file-alone
+  (let [by-file? (fn [state & events] (boolean (get-in (apply after state events) [:tour :by-file?])))
+        named (fn [agent-name] (assoc-in (tour-message "a.tour.edn" "One" "Two" "Three") [1 :tour :agent] agent-name))
+        answered (assoc-in (tour-message "a.tour.edn" "One" "Two" "Three") [1 :tour :cards 0 :replies] ["Because."])
+        invitation [:host {:type :host/tour-invitation :path "a.tour.edn" :title "T" :slide-count 3}]]
+    (is (= [false false false] [(by-file? first-slide) (by-file? first-slide (tour-message "a.tour.edn" "One" "Two")) (by-file? ui-state/initial-state answered)])
+        "not by a card rewritten, which anyone can do, nor by answers from another day")
+    (is (= [true true] [(by-file? first-slide answered) (by-file? first-slide (named "Codex"))]))
+    (is (by-file? first-slide answered answered) "and it is still there when the file changes again")
+    (is (not (by-file? first-slide answered [:leave-tour] answered)) "but not on another visit")
+    (is (= [true false] [(by-file? ui-state/initial-state invitation (named "Codex")) (by-file? ui-state/initial-state (named "Codex"))])
+        "who has just given a tour is there, and who gave it once need not be")
+    (is (= "Codex" (get-in (after first-slide (named "Codex") (mistaken "a.tour.edn")) [:tour :giver])) "a mistake in the file doesn't take its name")
+    (let [connected {:id "s1" :name "Codex" :connection :connected :tour "a.tour.edn"}]
+      (is (not (by-file? (assoc-in first-slide [:presence :agents] [connected]) answered)) "a connected one shows by itself"))))
+
 (deftest an-answer-on-another-slide-is-noticed
   (let [unread (fn [state] (get-in state [:tour :unread]))
         elsewhere (after first-slide [:step-slide 1] (replying "Because."))]

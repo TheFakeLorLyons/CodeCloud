@@ -55,12 +55,13 @@
      (key-row [:span.swatch.swatch-parse-error "⚠"] "Parse error"))))
 
 (defn- line-mark-rows
-  "While a page in view has changed lines."
-  [{:keys [namespaces]}]
-  (when (some #(pos? (get-in % [:metrics :changed-lines] 0)) (vals namespaces))
+  "While the Changes layer is on and a page in view has changed lines."
+  [{:keys [namespaces]} active-layers]
+  (when (and (contains? active-layers :changes)
+             (some #(pos? (get-in % [:metrics :changed-lines] 0)) (vals namespaces)))
     (for [[kind words] [[:added "Added lines"]
                         [:changed "Changed lines, deeper where they changed"]
-                        [:removed "Removed lines: a seam, or shown by Ctrl+Shift with Changes on"]]
+                        [:removed "Removed lines: a seam, or shown by Ctrl+Shift"]]
           :let [color-key (get line-marks/color-keys kind)]]
       (key-row [:span.swatch.swatch-mark {:style {"--day-color" (palette/hex-of :day color-key)
                                                   "--night-color" (palette/hex-of :night color-key)}}]
@@ -104,7 +105,10 @@
    ["Ctrl+scroll on a cell" "Zoom that grid cell"]
    ["Drag a cell's tab" "Move it to another cell"]
    ["/" "Find"]
-   ["N" "Code or names"]
+   ["N" "New file"]
+   ["W" "Windows"]
+   ["E" "The next environment"]
+   ["M" "Code or names"]
    ["L" "Show or hide the dependency lines"]
    ["A" "Arrange"]
    ["V" "Views"]
@@ -130,7 +134,7 @@
          (layer-legend dispatch layer (get layer-contexts (:key layer))))))
    [:dl.legend-marks
     (mark-rows snapshot)
-    (line-mark-rows snapshot)
+    (line-mark-rows snapshot active-layers)
     (when-not lines-hidden? (line-rows snapshot active-layers))]
    [:table.legend-keys
     [:tbody (for [[gesture action] key-rows]

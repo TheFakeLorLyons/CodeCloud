@@ -109,11 +109,19 @@
           _ (wait/until #(dom/visible? page ".hud-find") 5000)
           _ (dom/type! page "str/trim")
           boxes (wait/until #(p/let [[shown current :as boxes] (harness/find-boxes page)] (when (and (pos? shown) (= 1 current)) boxes)) 5000)
+          _ (dom/press! page "Control+h")
+          _ (wait/until #(dom/visible? page ".find-replace-row") 5000)
+          ;; Where notices stand on a slide.
+          under-pointer (dom/evaluate page "() => {
+            const {left, bottom} = document.querySelector('.board-code').getBoundingClientRect();
+            const element = document.elementFromPoint(left + 60, bottom - 60);
+            return element.closest('.hud-board') ? 'the slide' : element.className;}")
           _ (dom/press! page "Escape")
           _ (dom/press! page "Escape")
           closed (harness/state-becomes! page [:editing] nil?)
           touring (harness/state-at page [:tour :slide])]
     (check! "Ctrl+F finds in the code on the slide" (some? boxes) boxes)
+    (check! "with replace open, a click still reaches the code" (= "the slide" under-pointer) under-pointer)
     (check! "Escape closes one thing at a time" (and (nil? closed) (= 1 touring)) [closed touring])))
 
 (defn- looking-up [page]

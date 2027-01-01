@@ -7,12 +7,113 @@
             [codecloud.e2e.dom :as dom]
             [codecloud.e2e.fixtures :as fixtures]
             [codecloud.e2e.job :as job]
+            [codecloud.e2e.process :as process]
             [codecloud.e2e.vscode :as vscode]
             [codecloud.e2e.wait :as wait]
             [promesa.core :as p]))
 
 (defn- log-has? [editor text]
   (string/includes? (vscode/extension-log editor) text))
+
+(defn- shell-text [frame]
+  (p/let [rows (dom/texts frame ".hud-repl .xterm-rows")]
+    (string/replace (string/join " " rows) #"\s+" " ")))
+
+(defn- shell-shows? [frame words]
+  (wait/until #(p/let [text (shell-text frame)] (string/includes? text words)) 20000))
+
+(defn- shell-has-keyboard? [frame]
+  (dom/focused? frame "xterm-helper-textarea"))
+
+(defn- into-shell!
+  "Clicks until the shell has the keyboard. Where several VS Codes draw
+  without a graphics card, Chromium can be seconds behind and give a click
+  to VS Code's own window."
+  [frame]
+  (wait/until #(p/do (dom/click! frame ".hud-repl .terminal-host:visible")
+                     (shell-has-keyboard? frame))
+              20000))
+
+(defn- type-line! [page frame line]
+  (p/do (into-shell! frame)
+        (.type (.-keyboard page) line #js {:delay 10})
+        (.press (.-keyboard page) "Enter")))
+
+(defn- standing-becomes! [frame words]
+  ;; Claude Code counts as starting for 20 seconds.
+  (wait/until #(p/let [text (dom/text frame ".talk-standing")] (when (string/includes? (str text) words) text)) 40000))
+
+(defn- ways-to-connect
+  "What the Coworkers pane's Connect an agent offers, once the pane lists an
+  agent that isn't connected."
+  [page frame]
+  (p/let [_ (dom/click! frame ".agents-button")
+          ;; Claude Code counts as starting for 20 seconds.
+          _ (wait/until #(dom/visible? frame ".hud-coworkers .is-unconnected") 40000)
+          _ (dom/click-text! frame ".coworkers-footer button" "Connect an agent")
+          ;; A list that has closed keeps its rows, out of sight.
+          rows (wait/until #(p/let [rows (vscode/quick-pick-rows page)]
+                              (when (some (fn [row] (string/includes? row "Show the hub's log")) rows) rows))
+                           10000)
+          _ (.press (.-keyboard page) "Escape")
+          _ (dom/click! frame ".agents-button")]
+    (vec rows)))
+
+(defn- running-already
+  "Claude Code started by hand in a shell tab, before anything told it of the
+  hub, gives a tour by its file, and is then connected from there."
+  [page frame folder claude-command config-file]
+  (let [;; By a function, as by an alias, so that the line typed doesn't name
+        ;; it. On Windows only the line can tell.
+        start-line (if process/windows? (str "& '" claude-command "'") (str "helper() { sh '" claude-command "'; }; helper"))
+        tour-text (fn [card] (str "{:title \"Totals\" :cards [{:title \"How they add up\" :say \"By a fold.\"" card "}]}"))
+        tour-path "tours/totals.tour.edn"]
+    (p/let [_ (fixtures/write! folder tour-path (tour-text ""))
+            _ (dom/click! frame ".repl-button")
+            _ (wait/until #(dom/has-class? frame ".hud-repl" "is-open") 10000)
+            _ (dom/click! frame ".hud-repl .repl-add")
+            _ (dom/click-text! frame ".repl-menu-item" "Shell")
+            _ (wait/until #(p/let [text (shell-text frame)] (seq (string/trim text))) 20000)
+            ;; A prompt that is still being drawn takes no keys on a busy machine.
+            _ (wait/pause 1000)
+            ;; Claude Code keeps a registration for one folder alone.
+            _ (type-line! page frame "cd src")
+            _ (type-line! page frame start-line)
+            runs (shell-shows? frame "runs without CodeCloud's hub")
+            ways (ways-to-connect page frame)
+            _ (dom/click! frame ".tours-button")
+            _ (dom/click-text! frame ".tour-list button" "totals")
+            _ (dom/click! frame ".overview-begin")
+            seen (standing-becomes! frame "The agent (Claude Code) isn't on this tour yet")
+            _ (fixtures/write! folder tour-path (tour-text " :replies [\"Each is added to the last.\"]"))
+            answers (standing-becomes! frame "The agent (Claude Code) answers through the tour's file")
+            _ (dom/click-text! frame ".talk-who .action-button" "Connect it")
+            put (shell-shows? frame "/reload-plugins")
+            ;; Without a click, as the notice says only to press Enter.
+            ready (wait/until #(shell-has-keyboard? frame) 10000)
+            _ (.press (.-keyboard page) "Enter")
+            connects (shell-shows? frame "connected to CodeCloud's hub")
+            shell-then (shell-text frame)
+            counted (wait/until #(p/let [text (dom/text frame ".agents-count")] (when (= "1" text) text)) 15000)
+            asks (wait/until #(p/let [labels (dom/texts frame ".talk-who .action-button")] (when (some #{"Ask a connected agent"} labels) labels)) 10000)
+            _ (type-line! page frame "/exit")
+            quits (when-not process/windows? (standing-becomes! frame "Answers come through the tour's file"))]
+      (check! "the ways to connect an agent begin with the one that runs in a shell tab"
+              (string/includes? (str (first ways)) "Claude Code, running in a shell tab") ways)
+      (check! "an agent started in a shell tab is seen on a tour's card before it is connected" (and runs seen) [runs seen])
+      (check! "and that it answers, when it answers in the tour's file" (some? answers))
+      (check! "Connect it registers the hub and puts the command that takes it up in the agent's prompt" put shell-then)
+      (check! "the shell has the keyboard then, and Enter connects the agent" (and ready connects) [ready connects shell-then])
+      (check! "the agent that ran already is then connected" (and (= "1" counted) asks) [counted asks])
+      (when-not process/windows?
+        (check! "and no longer shown once it has quit" (some? quits)))
+      (fs/rmSync config-file #js {:force true})
+      ;; The steps after this start from a cloud without any of it.
+      (p/do (dom/click! frame ".board-leave")
+            (dom/click! frame ".tours-button")
+            (dom/click! frame ".hud-repl .repl-tab.is-active .repl-tab-close")
+            (dom/click! frame ".repl-button")
+            (wait/until #(p/let [open? (dom/has-class? frame ".hud-repl" "is-open")] (not open?)) 5000)))))
 
 (defn- registering [editor page config-file]
   (p/let [serving (vscode/hub-url editor)
@@ -103,10 +204,9 @@
           _ (dom/click! frame ".ask-agent")
           _ (vscode/pick-choice! page "Register the hub with Claude Code")
           _ (dom/click-text! page ".notifications-toasts .monaco-button" "Start Claude Code Here")
-          shell-text #(p/let [rows (dom/texts frame ".hud-repl .xterm-rows")] (string/replace (string/join " " rows) #"\s+" " "))
-          started (wait/until #(p/let [text (shell-text)] (string/includes? text "connected to CodeCloud's hub")) 60000)
-          _ (wait/until #(p/let [text (shell-text)] (string/includes? text "It was asked: Give me a tour")) 5000)
-          shown (shell-text)]
+          started (wait/until #(p/let [text (shell-text frame)] (string/includes? text "connected to CodeCloud's hub")) 60000)
+          _ (wait/until #(p/let [text (shell-text frame)] (string/includes? text "It was asked: Give me a tour")) 5000)
+          shown (shell-text frame)]
     (check! "Claude Code started once the hub is registered is asked for the tour"
             (and started (string/includes? shown "how totals work")) shown)))
 
@@ -118,6 +218,7 @@
            editor (vscode/launch! folder settings options)
            page (:page editor)
            frame (vscode/enter-cloud! page)
+           _ (running-already page frame folder (get settings "codecloud.agents.claudeCommand") config-file)
            registered (registering editor page config-file)
            session (connecting page frame registered)]
      (p/do (announcing frame session)

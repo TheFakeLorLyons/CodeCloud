@@ -160,8 +160,8 @@
   (into {}
         (map (fn [sky]
                (let [;; Glass is darkest and lightest at the ends of a blend's
-                     ;; The hardest to read on is at this lightness with full
-                     ;; chroma, sampled every 30 degrees of hue.
+                     ;; lightness. The hardest to read on is at one of them with
+                     ;; full chroma, sampled every 30 degrees of hue.
                      extreme-blends (for [hue (range 0 360 30)
                                           lightness [0.0 1.0]]
                                       {:blend {sky [lightness 0.2 hue]}})

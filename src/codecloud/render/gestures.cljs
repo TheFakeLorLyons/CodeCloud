@@ -351,9 +351,9 @@
                  [(- meeting-x grab-x anchor-x) (- meeting-y grab-y anchor-y) (- meeting-z grab-z anchor-z)]))))))
 
 (defn- set-down-carried! [app]
-  (when-let [{:keys [id offset]} (:carried @(:frame app))]
+  (when-let [{:keys [id offset moved?]} (:carried @(:frame app))]
     (swap! (:frame app) dissoc :carried)
-    (dispatch! app [:move-page id offset])))
+    (when moved? (dispatch! app [:move-page id offset]))))
 
 ;; The mouse's back and forward buttons
 
@@ -541,6 +541,23 @@
 
 ;; Keyboard
 
+(def ^:private letter-keys
+  "What each letter does in the cloud."
+  {"a" [:toggle-pane :arrange]
+   "c" [:toggle-pane :coworkers]
+   "e" [:cycle-sky-mode]
+   "f" [:toggle-following]
+   "g" [:toggle-grid]
+   "h" [:toggle :auto-hide-bars?]
+   "i" [:toggle :inspector-hidden?]
+   "l" [:toggle :lines-hidden?]
+   "m" [:toggle-display-mode]
+   "n" [:new-file nil]
+   "r" [:toggle-repl]
+   "t" [:toggle-pane :tours]
+   "v" [:toggle-pane :views]
+   "w" [:toggle-windows-menu]})
+
 (defn- on-key-down [app ^js event]
   (when-not (or (typing/uses-key? event) (.-ctrlKey event) (.-metaKey event) (.-altKey event)
                 (and (get-in @(:state app) [:search :open?]) (not= "Escape" (.-key event))))
@@ -555,23 +572,15 @@
                     "ArrowLeft" (dispatch! app [:step-history -1])
                     "ArrowRight" (dispatch! app [:step-history 1])
                     " " (dispatch! app [:toggle-playback])
-                    ("n" "N") (dispatch! app [:toggle-display-mode])
-                    ("a" "A") (dispatch! app [:toggle-pane :arrange])
-                    ("v" "V") (dispatch! app [:toggle-pane :views])
-                    ("r" "R") (dispatch! app [:toggle-repl])
-                    ("g" "G") (dispatch! app [:toggle-grid])
-                    ("h" "H") (dispatch! app [:toggle :auto-hide-bars?])
-                    ("t" "T") (dispatch! app [:toggle-pane :tours])
-                    ("l" "L") (dispatch! app [:toggle :lines-hidden?])
-                    ("i" "I") (dispatch! app [:toggle :inspector-hidden?])
-                    ("f" "F") (dispatch! app [:toggle-following])
-                    ("c" "C") (dispatch! app [:toggle-pane :coworkers])
                     "?" (dispatch! app [:toggle-legend])
                     "[" (dispatch! app [:step-spread -1])
                     "]" (dispatch! app [:step-spread 1])
                     ("+" "=") (navigation/zoom-about! controller (navigation/target-position controller) zoom-in-factor)
                     "-" (navigation/zoom-about! controller (navigation/target-position controller) zoom-out-factor)
-                    ::unhandled)]
+                    (if-let [letter-event (get letter-keys (string/lower-case (.-key event)))]
+                      ;; Once, however long the key is held.
+                      (when-not (.-repeat event) (dispatch! app letter-event))
+                      ::unhandled))]
       (when-not (= ::unhandled handled)
         (.preventDefault event)))))
 
@@ -722,7 +731,7 @@
                                              (.preventDefault event))))
     (.addEventListener canvas "pointermove" #(on-pointer-move app %))
     (.addEventListener canvas "pointerup" #(on-pointer-up app %))
-    (.addEventListener canvas "pointercancel" #(swap! (:frame app) dissoc :drag :carried))
+    (.addEventListener canvas "pointercancel" #(swap! (:frame app) dissoc :drag :carried :selecting))
     (.addEventListener canvas "pointerleave" #(swap! (:frame app) assoc-in [:pointer :inside?] false))
     (.addEventListener canvas "pointerenter" #(update-pointer! app %))
     (.addEventListener canvas "dblclick" #(on-double-click app %))

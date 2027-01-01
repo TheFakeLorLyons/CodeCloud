@@ -56,12 +56,16 @@
         redraws? (boolean (re-find redraw-sequence input))
         [text pending-escape] (split-escape input)
         characters (vec text)
-        character-count (count characters)]
+        ;; A return that ends the chunk may be half of a line end.
+        returns-held (count (take-while #(= \return %) (rseq characters)))
+        character-count (- (count characters) returns-held)]
     (loop [index 0
            current line
            completed []]
       (if (>= index character-count)
-        {:state {:escape pending-escape :line current} :lines (apply str completed) :redraws? redraws?}
+        {:state {:escape (str (apply str (repeat returns-held \return)) pending-escape) :line current}
+         :lines (apply str completed)
+         :redraws? redraws?}
         (let [character (nth characters index)
               following (when (< (inc index) character-count) (nth characters (inc index)))]
           (cond
@@ -81,6 +85,9 @@
             :else (recur (inc index) current completed)))))))
 
 (defn flush-line
-  "The line without a newline, such as a prompt."
-  [{:keys [line]}]
-  {:state empty-state :lines line})
+  "The line without a newline, such as a prompt. One that a return ended
+  waits, since what comes next ends or replaces it."
+  [{:keys [escape line] :as state}]
+  (if (string/starts-with? escape "\r")
+    {:state state :lines ""}
+    {:state (assoc state :line "") :lines line}))

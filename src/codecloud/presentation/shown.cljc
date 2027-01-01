@@ -19,6 +19,13 @@
   [state]
   (not (contains? #{nil :working-tree} (get-in state [:snapshot :id]))))
 
+(defn drawn-node
+  "The page as it is drawn. The boxes behind changed lines come of the last
+  commit's text, so its files have that only while the Changes layer is on."
+  [{:keys [active-layers]} node]
+  (cond-> node
+    (not (contains? active-layers :changes)) (update :files (partial mapv #(dissoc % :base-key :base-text)))))
+
 (defn drawn-source-key
   "Moves with each commit, for caches of drawings."
   [source-key node]

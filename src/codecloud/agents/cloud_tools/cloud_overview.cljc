@@ -42,7 +42,7 @@
 (defn- folder-argument [context arguments]
   (let [given (source/forward-slashes (common/text-argument arguments "folder"))]
     (-> (if (re-find common/absolute-start given) (or (first (common/cloud-paths context given)) given) given)
-        (string/replace #"^\./?|/+$" ""))))
+        (string/replace #"^\.(?:/|$)|/+$" ""))))
 
 (defn- overview [{:keys [snapshot cloud-name] :as context} arguments]
   (let [folder (folder-argument context arguments)

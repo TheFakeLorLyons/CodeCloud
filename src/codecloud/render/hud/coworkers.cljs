@@ -2,6 +2,7 @@
   "The Coworkers pane: connected agents, their pins, and recent activity."
   (:require [codecloud.agents.presence :as agent-presence]
             [codecloud.counting :refer [ago]]
+            [codecloud.presentation.agent-request :as agent-request]
             [codecloud.presentation.color :as color]
             [codecloud.presentation.panes :as panes]
             [codecloud.presentation.presence-state :as presence-state]
@@ -72,6 +73,21 @@
                                                :on-click #(dispatch (if followed? [:stop-following] [:follow-agent id]))}
         icons/follow
         (if followed? "Following" "Follow")])]))
+
+(defn connect-button [dispatch agent-id]
+  [:button.action-button {:type "button"
+                          :data-focus (str "connect:" agent-id)
+                          :title "Connected, it shows where it works, and on a tour it knows your slide and what you selected"
+                          :on-click #(dispatch [:connect-running agent-id])}
+   "Connect it"])
+
+(defn- unconnected-row [dispatch theme-key {agent-name :name :keys [id] :as agent}]
+  [:li.coworker.is-unconnected
+   (initials-mark agent theme-key true)
+   [:div.coworker-text
+    [:span.coworker-name agent-name]
+    [:span.coworker-note "Runs in a shell tab here"]]
+   (connect-button dispatch id)])
 
 (defn- pin-row [dispatch theme-key agents-by-id {:keys [id agent-id path line note]}]
   (let [agent (get agents-by-id agent-id)]
@@ -144,8 +160,9 @@
                           "tokens. The medium and coarse bands add the signatures and sections further out, which "
                           "help in a large codebase."))]]))
 
-(defn- pane-content [dispatch {:keys [agents presence]} theme-key now]
+(defn- pane-content [dispatch {:keys [agents presence] :as state} theme-key now]
   (let [{agent-list :agents :keys [pins]} presence
+        unconnected (when (:serving? agents) (agent-request/unconnected-agents state))
         listed (presence-state/listed-agents presence)
         agents-by-id (into {} (map (juxt :id identity)) agent-list)
         most-activity 12
@@ -178,6 +195,10 @@
 
        :else
        [:ul.coworkers-list (map #(agent-row dispatch presence theme-key now reporting %) (in-family-order listed))])
+     (when (seq unconnected)
+       [:section.coworkers-section
+        [:h3 "Not connected"]
+        [:ul.coworkers-list (map #(unconnected-row dispatch theme-key %) unconnected)]])
      (when (seq pins)
        [:section.coworkers-section
         [:h3 "Pins"]
@@ -188,7 +209,7 @@
         [:ul.activity-list (map #(activity-row dispatch theme-key now %) recent)]])
      (when (seq agent-list)
        [:p.pane-note "CodeCloud credits a change to the agent that last read the file, so a change's agent is a guess."])
-     (reporting-section dispatch (or (:reporting agents) :full))
+     (reporting-section dispatch reporting)
      (wavescope-section dispatch (or (:wavescope-bands agents) :fine))
      [:footer.coworkers-footer
       [:button.action-button {:type "button" :data-focus "connect" :on-click #(dispatch [:connect-agent])}
@@ -212,5 +233,5 @@
    :update (fn [{:keys [^js root dispatch shown]} {:keys [agents presence] :as state}]
              (swap! shown assoc :state state)
              (when (panes/open? state :coworkers)
-               (dom/on-change! shown :content [agents (dissoc presence :noticed-through) (dom/theme-key)]
+               (dom/on-change! shown :content [agents (dissoc presence :noticed-through) (agent-request/unconnected-agents state) (dom/theme-key)]
                                #(build! root dispatch state))))})

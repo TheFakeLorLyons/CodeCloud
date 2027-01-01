@@ -28,8 +28,12 @@
 (defn- typing [page]
   (p/let [_ (dom/click! page ".hud-repl .repl-input")
           _ (.type (keyboard page) "(+ 1 2)" #js {:delay 20})
+          _ (dom/evaluate page "() => document.activeElement.dispatchEvent(
+                new KeyboardEvent('keydown', {key: 'Enter', isComposing: true, bubbles: true, cancelable: true}))")
+          kept (.inputValue (.locator page ".hud-repl .repl-input"))
           _ (.press (keyboard page) "Enter")
           answered (wait/until #(p/let [values (dom/texts page ".hud-repl .repl-line.is-value")] (some #{"3"} values)) 5000)]
+    (check! "the Enter that takes an input method's word sends nothing" (= "(+ 1 2)" kept) kept)
     (check! "code typed into the pane evaluates there" (some? answered))))
 
 (defn- from-a-page [page]
@@ -81,6 +85,22 @@
     (check! "a shell tab draws as a terminal" drawn)
     (check! "keys typed into the terminal reach the shell and echo" (some? echoed))
     (check! "the shell's answer shows in the terminal" answered)))
+
+(defn- hiding-the-cloud
+  "VS Code gives the window of a hidden tab no size."
+  [page]
+  (p/let [_ (dom/click! page ".hud-repl .terminal-host")
+          before (dom/box page ".hud-repl")
+          window-size (.viewportSize page)
+          ;; The page hears of a new size with its next frame.
+          drawn "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(innerWidth))))"
+          _ (.setViewportSize page #js {:width 1 :height 1})
+          _ (wait/until #(p/let [width (dom/evaluate page drawn)] (= 1 width)) 5000)
+          _ (.setViewportSize page window-size)
+          _ (wait/until #(p/let [width (dom/evaluate page drawn)] (not= 1 width)) 5000)
+          same? (wait/until #(p/let [after (dom/box page ".hud-repl")] (= before after)) 5000)
+          after (dom/box page ".hud-repl")]
+    (check! "a pane that was clicked in has its size and place again once the cloud's tab shows again" same? [before after])))
 
 (defn- closing [page]
   (p/let [_ (dom/click! page ".hud-repl .repl-tab-select")
@@ -162,6 +182,7 @@
            (from-a-page page)
            (menu page)
            (shell page)
+           (hiding-the-cloud page)
            (closing page)
            (pinning page)
            (claude-code page)

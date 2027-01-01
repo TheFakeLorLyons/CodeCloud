@@ -35,12 +35,11 @@
                                  (when (some #{"orchard.harvest"} names) names))
                               5000)
           _ (.press (.-keyboard page) "Enter")
-          _ (wait/until #(harness/flying? page) 3000 50)
           _ (harness/still! page)
           after (harness/screen-of page "orchard.harvest")]
     (check! "/ opens the search with the keys in its box" (and opened focused) {:opened opened :focused focused})
     (check! "typing lists the matching pages" (some? options))
-    (check! "Enter flies to the page found, nearer the middle and larger"
+    (check! "Enter brings the page found nearer the middle, and larger"
             (and after (< (distance-from-center after) 120) (> (nth after 2) (nth before 2)))
             {:before before :after after})
     (p/let [still-open (harness/state-at page [:search :open?])]
@@ -59,6 +58,25 @@
     (p/do (.press (.-keyboard page) "Escape")
           (p/let [after-escape (harness/state-becomes! page [:focused-id] nil?)]
             (check! "Escape lets the page go" (nil? after-escape) after-escape)))))
+
+(defn- pressing-to-carry [page]
+  (p/let [_ (harness/still! page)
+          [x y] (harness/screen-of page "orchard.soil")
+          _ (harness/click-holding! page [x y] ["Control"])
+          _ (harness/drawn! page)
+          left (harness/state-at page [:moved-pages])
+          [x y half-width] (harness/screen-of page "orchard.soil")
+          ^js mouse (.-mouse page)
+          _ (.move mouse x y)
+          _ (.down (.-keyboard page) "Control")
+          _ (.down mouse)
+          _ (.move mouse (+ x half-width) y #js {:steps 5})
+          _ (.up mouse)
+          _ (.up (.-keyboard page) "Control")
+          carried (harness/state-becomes! page [:moved-pages] #(contains? % "orchard.soil"))
+          _ (harness/dispatch! page [:move-page "orchard.soil" [0 0 0]])]
+    (check! "a press with Ctrl that carries a page nowhere leaves it in its folder" (empty? left) left)
+    (check! "and a drag with Ctrl carries it" (contains? carried "orchard.soil") carried)))
 
 (defn- framed-whole? [page pressed]
   (p/let [_ (.press (.-keyboard page) pressed)
@@ -81,12 +99,12 @@
     (check! "so does Ctrl+Alt+H, for a Home key under Num Lock" (and close-up? other-keys) {:close-up? close-up?})))
 
 (defn- names-display [page]
-  (p/let [_ (.press (.-keyboard page) "n")
+  (p/let [_ (.press (.-keyboard page) "m")
           names-only (harness/state-becomes! page [:display-mode] #(= :names %))
-          _ (.press (.-keyboard page) "n")
+          _ (.press (.-keyboard page) "m")
           code (harness/state-becomes! page [:display-mode] #(= :code %))]
-    (check! "N shows names only" (= :names names-only) names-only)
-    (check! "N again shows the code" (= :code code) code)))
+    (check! "M shows names only" (= :names names-only) names-only)
+    (check! "M again shows the code" (= :code code) code)))
 
 (defn- sky [page]
   (p/let [before (harness/state-at page [:sky-mode])
@@ -180,6 +198,7 @@
      (p/do (arrival page)
            (finding page)
            (framing page)
+           (pressing-to-carry page)
            ;; From afar a click lifts a page; up close it would begin editing.
            (inspecting page)
            (names-display page)

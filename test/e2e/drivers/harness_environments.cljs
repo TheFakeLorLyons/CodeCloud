@@ -63,6 +63,22 @@
     (check! "the Night Library draws its dark wood and red carpet"
             (and (= :night-library library) (< (:luminance wood) 0.1) (> wood-red wood-blue)) wood)))
 
+(defn- by-key [page]
+  (p/let [_ (.focus (.locator page ".sky-button"))
+          _ (wait/until #(dom/visible? page ".sky-menu .sky-choice") 3000)
+          _ (dom/press! page "Tab")
+          _ (dom/press! page "Tab")
+          wanted (dom/evaluate page "() => document.activeElement.querySelector('.sky-choice-name')?.textContent")
+          _ (dom/press! page "Enter")
+          chosen (wait/until #(p/let [shown (dom/text page ".sky-menu .sky-choice.is-chosen .sky-choice-name")]
+                                (when (= wanted shown) shown))
+                             5000)
+          focused (dom/focused? page "sky-choice is-chosen")
+          open (dom/visible? page ".sky-menu .sky-choice")
+          _ (dom/evaluate page "() => document.activeElement.blur()")]
+    (check! "an environment can be chosen by key" (and wanted chosen) [wanted chosen])
+    (check! "which leaves the keyboard on it and the list open" (and focused open) {:focused focused :open open})))
+
 (defn- described-spaces [chromium]
   (p/let [page (harness/open! chromium {:data "orchard" :sky "night" :spaces "demo"})
           _ (.hover (.locator page ".sky-button"))
@@ -85,6 +101,7 @@
      (p/do (listing page)
            (simple page)
            (rooms page)
+           (by-key page)
            (check! "the page threw no errors" (empty? (harness/errors page)) (harness/errors page))
            (harness/close! page)
            (described-spaces chromium)))))

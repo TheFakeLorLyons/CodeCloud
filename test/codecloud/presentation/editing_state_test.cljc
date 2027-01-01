@@ -119,6 +119,11 @@
                             [[""] ["filled" "in"]]]]
       (is (= after (applied before (editing-state/change-between before after)))))))
 
+(deftest edits-are-made-as-read-before-any-of-them
+  (is (= ["(a b)" "c"] (editing-state/with-edits ["(a   b) c"] [{:range [0 2 0 5] :text " "} {:range [0 7 0 8] :text "\n"}])))
+  (is (= ["axyb"] (editing-state/with-edits ["ab"] [{:range [0 1 0 1] :text "x"} {:range [0 1 0 1] :text "y"}]))
+      "those at one place, in their order"))
+
 (deftest a-change-from-elsewhere-keeps-the-caret-near
   (let [rebased (editing-state/rebase (typed (editing-state/place (editing-state/buffer "abc\ndef") [1 3] false) "g") "abc")]
     (is (= ["abc"] (:lines rebased)))

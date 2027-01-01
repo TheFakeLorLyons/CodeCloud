@@ -29,6 +29,7 @@
             [codecloud.io.workshop-test]
             [codecloud.languages.c-test]
             [codecloud.languages.catalog-test]
+            [codecloud.languages.clojure-test]
             [codecloud.languages.java-test]
             [codecloud.languages.lexer-test]
             [codecloud.languages.r-test]

@@ -46,6 +46,13 @@
    :word-kind (fn [_word _previous _line _end] :string)
    :insignificant #{}})
 
+(defn- heredoc-fits?
+  "Not in the here-string cat <<< word, nor in the shift of ((1 << bits))."
+  [_previous line position]
+  (let [before (subs line 0 position)]
+    (not (or (string/ends-with? before "<")
+             (> (count (re-seq #"\(\(" before)) (count (re-seq #"\)\)" before)))))))
+
 (def ^:private shell-lexicon
   {:spans [{:open "$'" :close "'" :escape "\\" :kind :string}
            {:open "'" :close "'" :kind :string}
@@ -53,6 +60,7 @@
    :regions [{:open #"^\"" :close #"^\"" :lexicon shell-double-quoted :open-kind :string :close-kind :string}
              command-substitution
              {:open #"^<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1"
+              :fits? heredoc-fits?
               :close-for (fn [found] (re-pattern (str "^\\s*" (nth found 2) "\\s*$")))
               :next-line? true
               :lexicon heredoc-body

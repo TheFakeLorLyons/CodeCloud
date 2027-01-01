@@ -178,7 +178,12 @@
   "[[name kind]], for RATE = 250, RATE: int, and type aliases."
   [tokens depths {:keys [start end]}]
   (let [[{:keys [kind text] :as head} following after-following] (subvec tokens start (min end (+ 3 start)))
-        equals (into [] (filter #(and (= "=" (:text (nth tokens %))) (= (nth depths start) (nth depths %)))) (range start end))]
+        equals (into []
+                     (comp (filter #(= (nth depths start) (nth depths %)))
+                           ;; The = after one is of a parameter.
+                           (take-while #(not= "lambda" (:text (nth tokens %))))
+                           (filter #(= "=" (:text (nth tokens %)))))
+                     (range start end))]
     (cond
       (= :special kind) []
       (and (= "type" text) (name-like? following) (contains? #{"=" "["} (:text after-following))) [[(:text following) :type]]

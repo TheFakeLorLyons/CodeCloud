@@ -58,6 +58,7 @@
         plain-command? (and command? (not (.-altKey event)))
         step (if (.-shiftKey event) :previous :next)]
     (cond
+      (typing/composing-key? event) nil
       (and (= "Enter" key-name) command? (.-altKey event)) [:replace-all]
       (and (= "Enter" key-name) in-replacement?) [:replace-match]
       (and (= "Enter" key-name) in-query?) [:find-step step]
@@ -84,12 +85,14 @@
       (dispatch action))))
 
 (defn- count-text [find-session matches current]
-  (cond
-    (find-state/invalid? find-session) "Not a regular expression"
-    (string/blank? (:query find-session)) ""
-    (empty? matches) "No results"
-    current (str (counting/grouped-digits (inc current)) " of " (counting/grouped-digits (count matches)))
-    :else (counting/counted (count matches) "match" "matches")))
+  (let [total (str (counting/grouped-digits (count matches)) (when (= find-state/most-matches (count matches)) "+"))]
+    (cond
+      (find-state/invalid? find-session) "Not a regular expression"
+      (string/blank? (:query find-session)) ""
+      (empty? matches) "No results"
+      current (str (counting/grouped-digits (inc current)) " of " total)
+      (= 1 (count matches)) "1 match"
+      :else (str total " matches"))))
 
 (defn- show-value!
   "Only when it differs, so the caret stays put."

@@ -7,10 +7,11 @@
             [codecloud.agents.roster :as roster]))
 
 (def initial
-  ":awaiting is set while waiting to follow the next agent. :tab-agents is
-  {tab agent-id}."
+  ":awaiting is set while waiting to follow the next agent, :running? when
+  it was started before. :tab-agents is {tab agent-id}, and :started
+  {tab agent-name} for the agents running in shell tabs, connected or not."
   {:agents [] :pins [] :following nil :awaiting nil :waits-begun 0 :noticed-through nil
-   :tab-agents {}})
+   :tab-agents {} :started {}})
 
 (def read-lifetime agent-presence/read-lifetime)
 
@@ -131,7 +132,9 @@
   "The agent may connect before this is reported."
   ([presence agent-name at] (launched presence agent-name at nil))
   ([presence agent-name at tab]
-   (let [report-lag-milliseconds 5000
+   (let [running? (and tab (= agent-name (get-in presence [:started tab])))
+         presence (cond-> presence tab (assoc-in [:started tab] agent-name))
+         report-lag-milliseconds 5000
          connected (some (fn [{connected-name :name :keys [since] :as agent-entry}]
                            (when (and (string/starts-with? (str connected-name) agent-name)
                                       since
@@ -141,7 +144,22 @@
      (if connected
        (cond-> (assoc presence :following (:id connected) :awaiting nil)
          tab (assoc-in [:tab-agents tab] (:id connected)))
-       (awaiting presence agent-name tab)))))
+       (cond-> (awaiting presence agent-name tab)
+         running? (assoc-in [:awaiting :running?] true))))))
+
+(defn ended
+  "The shell in `tab` is back at its prompt."
+  [presence tab]
+  (cond-> (update presence :started dissoc tab)
+    (and tab (= tab (get-in presence [:awaiting :tab]))) (assoc :awaiting nil)))
+
+(defn unconnected
+  "{tab agent-name} of the agents running in shell tabs that the hub doesn't
+  know. One that has just started may reach it yet."
+  [{:keys [started tab-agents agents] awaited :awaiting}]
+  (let [reached? (into #{} (comp (filter #(or (connected? %) (= :reconnecting (:connection %)))) (map :id)) agents)
+        starting (when-not (:overdue? awaited) (:tab awaited))]
+    (into {} (remove (fn [[tab _agent-name]] (or (= tab starting) (reached? (get tab-agents tab))))) started)))
 
 (defn at-work
   "{:agent :tab}, {:tab} while it has yet to connect, or nil."
@@ -168,7 +186,7 @@
   (let [followed (agent-named presence following)
         awaited-name (:agent awaited)]
     (cond
-      followed (str "Following " (:name followed)
+      followed (str "Following " (roster/agent-words "the agent" (:name followed))
                     (cond
                       (= :reconnecting (:connection followed)) ", reconnecting"
                       (contains? #{:disconnected :departed} (:connection followed)) ", disconnected"
@@ -176,9 +194,9 @@
                       (:place followed) nil
                       :else ", connected and yet to read a file"))
       (:overdue? awaited) (if awaited-name
-                             (str awaited-name " has not connected to CodeCloud's hub")
+                             (str (roster/agent-words awaited-name) " has not connected to CodeCloud's hub")
                              "No agent has connected to CodeCloud's hub")
-      awaited (str "Waiting for " (or awaited-name "an agent") " to connect"))))
+      awaited (str "Waiting for " (if awaited-name (roster/agent-words "the agent" awaited-name) "an agent") " to connect"))))
 
 (defn overdue? [{:keys [following] awaited :awaiting}]
   (boolean (and (nil? following) (:overdue? awaited))))
@@ -189,24 +207,24 @@
   [agents {:keys [open-paths dirty-paths tour-paths]} noticed-through]
   (let [changes (for [{agent-name :name :keys [changes]} agents
                       change changes]
-                  (assoc change :agent-name agent-name))
+                  (assoc change :agent (roster/agent-words agent-name)))
         latest (reduce max (or noticed-through 0) (map :at changes))]
     [(if (nil? noticed-through)
        []
        (->> changes
             (filter #(and (> (:at %) noticed-through) (or (contains? open-paths (:path %)) (contains? tour-paths (:path %)))))
             (sort-by :at)
-            (map (fn [{:keys [agent-name path]}]
+            (map (fn [{:keys [agent path]}]
                    (cond
                      (contains? dirty-paths path)
-                     (str agent-name " changed " path " on disk while edits made here are unsaved. "
+                     (str agent " changed " path " on disk while edits made here are unsaved. "
                           "Saving them, VS Code asks whether to overwrite the agent's change.")
 
                      (contains? tour-paths path)
-                     (str agent-name " changed " path " by itself, outside the tour.")
+                     (str agent " changed " path " by itself, outside the tour.")
 
                      :else
-                     (str agent-name " changed " path ", which is open here."))))
+                     (str agent " changed " path ", which is open here."))))
             distinct
             vec))
      latest]))

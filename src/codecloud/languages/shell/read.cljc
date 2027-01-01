@@ -188,6 +188,15 @@
 (defn- following [words flag]
   (second (drop-while #(not= flag %) words)))
 
+(defn- runs-code?
+  "As in python -c and node -e, where code stands in place of a file."
+  [command-name rule arguments]
+  (let [code-option (cond
+                      (or (= :python rule) (contains? (:shebangs (catalog/language :shell)) command-name)) #"-[A-Za-z]*c"
+                      (= "php" command-name) #"-r"
+                      :else #"-[A-Za-z]*[eE]|-p|--eval|--print")]
+    (some #(re-matches code-option %) (take-while option? arguments))))
+
 (defn- run-of
   "{:specifier :resolver :kind}, or nil."
   [words]
@@ -196,6 +205,7 @@
         rule (get interpreters command-name)]
     (cond
       (nil? command-name) nil
+      (and (contains? #{:python :path} rule) (runs-code? command-name rule arguments)) nil
       (= :source rule) (when-let [operand (first arguments)] {:specifier operand :resolver :path :kind :source :brings-all? true})
       (= :python rule) (if-let [module (following arguments "-m")]
                          {:specifier module :resolver :python-module :kind :invoke}
@@ -205,9 +215,7 @@
                           (when-let [operand (or (following arguments "-f") (following arguments "--file")
                                                  (first (filter #(re-find #"\.(?:clj|cljc|bb)$" %) operands)))]
                             {:specifier operand :resolver :path :kind :invoke}))
-      (= :path rule) (when-let [operand (first operands)]
-                       (when-not (contains? #{"-c"} (first arguments))
-                         {:specifier operand :resolver :path :kind :invoke}))
+      (= :path rule) (when-let [operand (first operands)] {:specifier operand :resolver :path :kind :invoke})
       (string/includes? command-name "/") {:specifier command-name :resolver :path :kind :invoke})))
 
 (defn- imports-of-commands [command-list]

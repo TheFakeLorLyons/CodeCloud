@@ -57,6 +57,10 @@
     :holds "The modules a Rust file declares and the paths it writes, until Rust's :link leads them to files"}
    {:fact :java-names :optional? true
     :holds "The imports of a Java file, what its types extend and its members give, and the names it writes, until Java's :link leads them to files"}
+   {:fact :namespace :optional? true :holds "The namespace a Clojure file declares"}
+   {:fact :continues? :optional? true :holds "For a Clojure file that starts with in-ns, as one that another loads into its own namespace"}
+   {:fact :pages-meant :optional? true
+    :holds "{namespace page} for those that lead a Clojure file to a page of another name, from Clojure's :link"}
    {:fact :module :optional? true :holds "For a C++ module unit, {:name :partition :export?}"}])
 
 (defn problems

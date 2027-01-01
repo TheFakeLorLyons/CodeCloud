@@ -69,8 +69,8 @@
   (let [named (if (= :custom (:preset preset))
                 (or (second (re-find #"^https?://([^/]+)" base-url)) base-url)
                 (:label preset))
-        twins (count (filter #(= named (string/replace (:label %) #" \d+$" "")) taken))]
-    (if (zero? twins) named (str named " " (inc twins)))))
+        taken-labels (into #{} (map :label) taken)]
+    (first (remove taken-labels (cons named (map #(str named " " %) (iterate inc 2)))))))
 
 (defn- key-for!
   "Resolves to \"\" when none is needed or given, and nil when the person gives up."
@@ -227,7 +227,7 @@
 (defn- answer! [{:keys [host chat cloud-name] :as context} {:keys [id provider model conversation ^js controller]} api-key
                 {:keys [client] listed :tools}]
   (let [definitions (conversation/tool-definitions listed)
-        system (conversation/system-prompt (tools/instructions (settings/agents-reporting))
+        system (conversation/system-prompt (tools/instructions (settings/agents-reporting) nil)
                                            cloud-name
                                            (boolean (some #(= "point_out" (:name %)) definitions)))]
     (runner/answer!
@@ -269,7 +269,7 @@
                                                       :model model
                                                       :conversation (:conversation @chat)
                                                       :controller (js/AbortController.)}]
-    (swap! conversation conversation/asked question)
+    (swap! conversation #(-> % (conversation/for-model [(:id provider) model]) (conversation/asked question)))
     (swap! chat assoc :run id :controller controller :stopped? false)
     (announce! context)
     (-> (task/all [(secret-store/secret (:secrets host) (key-name (:id provider)))

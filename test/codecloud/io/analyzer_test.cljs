@@ -147,6 +147,27 @@
                       (fixtures/remove-folder! folder)
                       (done)))))))
 
+(deftest the-main-folder-of-the-cloud-file-is-heeded
+  (async done
+    (let [folder (.mkdtempSync fs (path/join (.tmpdir os) "codecloud-main-folder-"))
+          reader (analyzer/create-analyzer {:root-directory folder})
+          named-with (fn [main-folder]
+                       (-> (analyzer/analyze-working-tree reader (assoc (config/combine) :main-folder main-folder) {})
+                           (.then (fn [{:keys [snapshot notices]}]
+                                    [(get-in snapshot [:namespaces "app.core" :files 0 :path]) notices]))))]
+      (write! folder "app/src/app/core.clj" "(ns app.core)\n")
+      (write! folder "new/src/app/core.clj" "(ns app.core)\n")
+      (-> (js/Promise.all #js [(named-with nil) (named-with "new")])
+          (.then (fn [named] (is (= [["app/src/app/core.clj" []] ["new/src/app/core.clj" []]] (vec named)))))
+          (.then #(named-with "New"))
+          (.then (fn [[named notices]]
+                   (is (= "app/src/app/core.clj" named))
+                   (is (= ["The cloud has no files in New, the :main-folder of the cloud file. Capitals count."] notices))))
+          (.catch (fn [error] (is (nil? error) (str "the reading failed: " (.-message error)))))
+          (.finally (fn []
+                      (fixtures/remove-folder! folder)
+                      (done)))))))
+
 (deftest windows-line-endings-match-what-git-stores
   (async done
     (let [folder (.mkdtempSync fs (path/join (.tmpdir os) "codecloud-endings-"))

@@ -31,11 +31,21 @@
 
 (def ^:private most-neighbors 40)
 
+(defn- pages-declaring
+  "The other pages whose files declare the page's namespace."
+  [snapshot id {declared :namespace}]
+  (when declared
+    (sort (for [[other-id other] (:namespaces snapshot)
+                :when (and (= declared (:namespace other)) (not= id other-id))]
+            other-id))))
+
 (defn- summary-lines [snapshot id node several-files?]
   (let [longest-doc 400
+        most-listed 5
         files (:files node)
         {:keys [functions definitions references complection]} (:metrics node)
-        found-cycle (some #(when (= (:cycle-id node) (:id %)) %) (:cycles snapshot))]
+        found-cycle (some #(when (= (:cycle-id node) (:id %)) %) (:cycles snapshot))
+        others-declaring (pages-declaring snapshot id node)]
     (concat
      [(str id ": " (common/language-label (page/language-of node)) " " (common/kind-word node)
            (cond
@@ -43,6 +53,8 @@
                                  ", " (counted (common/page-lines node) "line") " in all.")
              (page/named-by-path? node) (str ", " (counted (common/page-lines node) "line") ".")
              :else (str " in " (:path (first files)) ", " (counted (common/page-lines node) "line") ".")))]
+     (when (seq others-declaring)
+       [(str "Its namespace is also declared in " (some-of others-declaring most-listed) ". A require leads to the nearest.")])
      (when-let [doc (some-> (:doc node) (string/replace #"\s+" " ") string/trim not-empty)]
        [(str "Its description: " (common/clipped doc longest-doc))])
      [(str "Importance " (common/hundredths (:importance node 0)) ", " (counted (or functions 0) "function") ", "

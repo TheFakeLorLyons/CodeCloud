@@ -34,7 +34,7 @@
 
 (defn kind-word [node]
   (case (:kind node)
-    :namespace "namespace"
+    :namespace (if (page/named-by-path? node) (str "namespace " (:namespace node)) "namespace")
     :script "script"
     "file"))
 

@@ -129,7 +129,7 @@
 (defn with-companions
   "Adds :file-role, and to each header its :companion, the source its page
   sits beside."
-  [file-facts _manifests]
+  [file-facts _manifests _settings]
   (let [paths (keep (fn [facts] (when-not (or (:module facts) (program? facts)) (:path facts))) file-facts)
         companion-of (into (module-pairs file-facts) (mapcat stem-pairs) (vals (group-by stem paths)))]
     (mapv (fn [{:keys [path] :as facts}]

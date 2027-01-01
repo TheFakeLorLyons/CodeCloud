@@ -4,6 +4,7 @@
             [codecloud.harness.agents :as agents]
             [codecloud.harness.common :as common]
             [codecloud.harness.editing :as editing]
+            [codecloud.presentation.line-marks :as line-marks]
             [codecloud.presentation.models :as models]
             [codecloud.render.backdrop :as backdrop]
             [codecloud.render.board :as board]
@@ -83,7 +84,13 @@
             (let [shown (filter #(.-visible ^js %) @(:fills (:find-layer started)))
                   current-strength 0.3]
               #js [(count shown) (count (filter #(> (.. ^js % -material -opacity) current-strength) shown))])))
-    (set! (.-codecloudSettled js/window) (fn [] (placement/settled? started)))
+    (set! (.-codecloudMarkedLines js/window)
+          ;; How many lines of a page are drawn with a box or a seam.
+          (fn [namespace-id]
+            (count (filter #(some % line-marks/mark-keys) (get-in (pages/page-of (:page-layer started) namespace-id) [:drawn-rows :rows])))))
+    (set! (.-codecloudSettled js/window)
+          ;; Pages also glide on their own, as one that search brings closer.
+          (fn [] (and (placement/settled? started) (not (pages/changed? (:page-layer started))))))
     (set! (.-codecloudSent js/window) (fn [] (pr-str @sent-types)))
     (set! (.-codecloudAsked js/window) (fn [] (pr-str @editing/asked-intents)))
     (set! (.-codecloudDrawing js/window)

@@ -133,6 +133,11 @@
 (defn ready? [app]
   (some? (:placement @(:frame app))))
 
+(defn current-layout
+  "Another one each time the pages are laid out anew."
+  [app]
+  (:placement @(:frame app)))
+
 ;; Spacing
 
 (defn- spacing [app]

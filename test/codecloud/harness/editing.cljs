@@ -61,7 +61,7 @@
   (let [lines (editing-state/text-lines text)
         line-count (count lines)]
     {:definitions [] :parse-error? false :name namespace-name :cycle-id nil :external-requires [] :hotspots []
-     :requires [] :id namespace-name :kind :namespace :required-by []
+     :requires [] :id namespace-name :kind :namespace :namespace namespace-name :required-by []
      :files [(merge {:path path :dialect (last (string/split path #"\.")) :content-key (str "made:" path) :parse-error nil}
                     (source/line-measures lines))]
      :doc nil :flag-counts {}

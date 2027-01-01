@@ -6,7 +6,8 @@
             [codecloud.presentation.search :as search]
             [codecloud.presentation.wording :as wording]
             [codecloud.render.dom :as dom]
-            [codecloud.render.hud.words :as words]))
+            [codecloud.render.hud.words :as words]
+            [codecloud.render.typing :as typing]))
 
 (defn- result-option [dispatch snapshot selected-index index namespace-id]
   (let [node (get-in snapshot [:namespaces namespace-id])
@@ -31,12 +32,13 @@
 (defn- on-key-down
   "Keeps the keys it answers from the cloud and VS Code."
   [dispatch ^js event]
-  (when-let [event-to-send (case (.-key event)
-                             "Enter" [:search-submit]
-                             "ArrowDown" [:search-move 1]
-                             "ArrowUp" [:search-move -1]
-                             "Escape" [:close-search]
-                             nil)]
+  (when-let [event-to-send (when-not (typing/composing-key? event)
+                             (case (.-key event)
+                               "Enter" [:search-submit]
+                               "ArrowDown" [:search-move 1]
+                               "ArrowUp" [:search-move -1]
+                               "Escape" [:close-search]
+                               nil))]
     (.preventDefault event)
     (.stopPropagation event)
     (dispatch event-to-send)))

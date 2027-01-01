@@ -25,6 +25,11 @@
 (defn- reporting [{:keys [config]}]
   (if-let [level (:reporting config)] (level) :full))
 
+(defn- wish
+  "What the person wants by a setting, nil where there are none."
+  [{:keys [config]} setting]
+  (when-let [read-setting (get config setting)] (read-setting)))
+
 (defn- wavescope-bands [{:keys [config]}]
   (if-let [bands (:wavescope-bands config)] (bands) :fine))
 
@@ -137,7 +142,7 @@
 
 (defn- show-effect!
   "What announce_work, point_out, and the tour's tools say of the agent."
-  [hub session-id {:keys [kind line intent note doing] effect-path :path named :name}]
+  [hub session-id {:keys [kind line intent note doing listens?] effect-path :path named :name}]
   (let [caller (agent-of hub session-id)
         now (js/Date.now)
         place (some-> effect-path path/normalize)
@@ -156,7 +161,7 @@
                                                             {:path place :line line :intent intent}
                                                             now)
                               :pin (presence/pinned current caller {:path place :line line :note note} now)
-                              :tour (presence/on-tour current caller {:path place :doing doing} now)
+                              :tour (presence/on-tour current caller {:path place :doing doing :listens? listens?} now)
                               current)))))
 
 (defn note-change!
@@ -249,7 +254,8 @@
                    (mcp/failed-result "No folder is open in VS Code, so there is no cloud to read.")
                    (task/then (with-texts context tool-name arguments)
                               (fn [context]
-                                (let [context (assoc context :now (js/Date.now) :presence (presence-summary hub) :caller session-id)
+                                (let [context (assoc context :now (js/Date.now) :presence (presence-summary hub) :caller session-id
+                                                     :listen-on-tours? (wish hub :listen-on-tours?))
                                       in-folder (fn [relative]
                                                   (when (and relative (:root context)) (path/resolve (:root context) relative)))
                                       {:keys [text error effect]} (cloud-tools/answer context tool-name arguments)
@@ -434,7 +440,7 @@
                           :describe (fn []
                                       (let [level (reporting hub)]
                                         {:info {"name" "codecloud" "title" "CodeCloud" "version" version}
-                                         :instructions (tools/instructions level)
+                                         :instructions (tools/instructions level (wish hub :show-tests?))
                                          :tools (into (cloud-tools/listed-tools level)
                                                       (tools/listed-wavescope-tools (wavescope-bands hub)))}))
                           :run-tool (fn [session-id call] (run-tool! hub session-id call))

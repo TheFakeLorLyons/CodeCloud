@@ -53,7 +53,7 @@
 (def ^:private clojure-snapshot
   {:namespaces {"orchard.core" {:language :clojure :files [{:path "src/orchard/core.clj"}]
                                 :aliases {"util" "orchard.util" "str" "clojure.string"}
-                                :refers {"moisture" "orchard.soil/moisture" "dig" "orchard.soil/dig"}
+                                :refers {"moisture" ["orchard.soil" "moisture"] "dig" ["orchard.soil" "dig"]}
                                 :refer-all ["orchard.trees"]
                                 :definitions [{:name "plant" :line 6 :end-line 7} {:name "join" :line 9 :end-line 10}]}
                 "orchard.util" {:language :clojure :files [{:path "src/orchard/util.clj"}] :aliases {} :refers {} :refer-all []
@@ -82,11 +82,7 @@
     (is (= [] (definitions/choices clojure-snapshot "orchard.core" "normalize" 10)) "no match by name alone")
     (is (= [] (definitions/choices clojure-snapshot "orchard.core" "Math/abs" 10)))))
 
-(defn- snapshot-of
-  "`texts` is {path text}."
-  [texts]
-  (fixtures/build-snapshot (mapv (fn [[path text]] (languages/analyze-file path text {})) texts)
-                           {:id :working-tree :label "Working tree" :time 1}))
+(def ^:private snapshot-of fixtures/snapshot-of-texts)
 
 (defn- found-from
   "[[page name line]], through the page and its imports alone."

@@ -21,12 +21,13 @@
 
 ;; Who hears it
 
-(defn- show-listener! [^js root dispatch {:keys [agent words ask shell]}]
+(defn- show-listener! [^js root dispatch {:keys [agent words ask connect? shell]}]
   (dom/replace-children! (dom/find-in root ".talk-who")
                          (list (when agent (coworkers/initials-mark agent (dom/theme-key) true))
                                [:span.talk-standing words]
                                (when ask
                                  [:button.action-button {:type "button" :on-click #(dispatch [:ask-on-tour (js/Date.now)])} ask])
+                               (when connect? (coworkers/connect-button dispatch (:id agent)))
                                (when shell
                                  [:button.action-button.talk-shell {:type "button" :title "Show or hide the shell it runs in"
                                                                     :on-click #(dispatch [:toggle-shell-on-tour shell])}

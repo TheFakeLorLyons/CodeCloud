@@ -35,7 +35,8 @@
                                (map #(assoc % :path (:path facts)) (:definitions facts)))
                              ordered-facts))]
     {:id id
-     :name (or namespace-name id)
+     :name id
+     :namespace namespace-name
      :language (:language primary :plain)
      :kind (cond
              namespace-name :namespace
@@ -53,6 +54,7 @@
      :local-references (merged-tallies (map :local-references ordered-facts))
      :unresolved (merged-tallies (map :unresolved ordered-facts))
      :resolved-references (apply merge-with (partial merge-with +) {} (keep :resolved-references ordered-facts))
+     :pages-meant (into {} (mapcat :pages-meant) ordered-facts)
      :hotspots (into []
                      (mapcat (fn [facts] (map #(assoc % :path (:path facts)) (:measured-forms facts))))
                      ordered-facts)
@@ -136,10 +138,10 @@
          vec)))
 
 (defn- names-required
-  "{:aliases {alias namespace} :refers {name qualified-name} :refer-all
-  [namespace]}."
-  [requirements]
-  {:aliases (ns-form/alias-table requirements)
+  "{:aliases {alias page} :refers {name [page name-there]} :refer-all
+  [page]}. A namespace is an alias too when its name leads elsewhere."
+  [requirements pages-meant]
+  {:aliases (merge pages-meant (ns-form/alias-table requirements))
    :refers (ns-form/refer-table requirements)
    :refer-all (into [] (comp (filter :refer-all?) (map :target) (distinct)) requirements)})
 
@@ -158,7 +160,7 @@
      :imported-pages (into [] (comp (filter :brings-all?) (map :target) (distinct)) reached)
      :outside-names outside-names}))
 
-(defn- finish-node [languages {:keys [id requirements local-references] :as node} incoming outgoing]
+(defn- finish-node [languages {:keys [id requirements local-references pages-meant] :as node} incoming outgoing]
   (let [from-elsewhere (remove #(= id (:from %)) incoming)
         uses (apply merge-with + {} (keep :uses from-elsewhere))
         count-uses (fn [{definition-name :name :as definition}]
@@ -173,10 +175,10 @@
                                              requirements))
                :inbound-references (restriction/inbound-references id incoming))
         (merge (if (= :clojure (:language node))
-                 (names-required requirements)
+                 (names-required requirements pages-meant)
                  (names-imported languages requirements)))
         (update :definitions #(mapv count-uses %))
-        (dissoc :references :local-references :unresolved :requirements :resolved-references))))
+        (dissoc :references :local-references :unresolved :requirements :resolved-references :pages-meant))))
 
 (defn build-graph
   "{:nodes {id node} :edges [edge]} from every file's facts, with the steps

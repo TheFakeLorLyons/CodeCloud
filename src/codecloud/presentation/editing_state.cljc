@@ -108,13 +108,14 @@
 
 (defn with-edits
   "`edits` are zero-based {:range :text} read in the lines before any edit,
-  as formatters return them. None overlap."
+  as formatters return them. None overlap, and those at one place come one
+  after the other."
   [lines edits]
   (reduce (fn [current {[line column end-line end-column] :range :keys [text]}]
             (first (replaced-lines current (clamp-position current [line column]) (clamp-position current [end-line end-column])
                                    (source/normalize-text (str text)))))
           (vec lines)
-          (sort-by :range #(compare %2 %1) edits)))
+          (sort-by :range #(compare %2 %1) (reverse edits))))
 
 ;; Buffers and history
 
@@ -486,56 +487,22 @@
 
 (def ^:private openers {"(" ")" "[" "]" "{" "}"})
 
-(defn- lisp-open-bracket
-  "[character column] of the innermost open bracket."
-  [lines [caret-line caret-column]]
-  (let [form-start (or (some #(when (re-find #"^[(\[{]" (nth lines %)) %) (range caret-line -1 -1)) 0)]
-    (loop [line form-start
-           column 0
-           stack ()
-           in-string? false]
-      (let [text (nth lines line)
-            at-caret? (and (= line caret-line) (>= column caret-column))]
-        (cond
-          at-caret? (first stack)
-          (>= column (count text)) (if (< line caret-line)
-                                     (recur (inc line) 0 stack in-string?)
-                                     (first stack))
-          :else
-          (let [character (character-at text column)]
-            (cond
-              in-string? (case character
-                           "\\" (recur line (+ column 2) stack true)
-                           "\"" (recur line (inc column) stack false)
-                           (recur line (inc column) stack true))
-              (= "\"" character) (recur line (inc column) stack true)
-              (= ";" character) (recur line (count text) stack false)
-              (= "\\" character) (recur line (+ column 2) stack false)
-              (contains? openers character) (recur line (inc column) (conj stack [character column]) false)
-              (contains? #{")" "]" "}"} character) (recur line (inc column) (rest stack) false)
-              :else (recur line (inc column) stack false))))))))
-
 (defn- new-line-indentation
-  "[inner outer], `outer` for the closing line between a pair of brackets."
+  "[inner outer], `outer` for the closing line between a pair of brackets.
+  For languages other than Clojure."
   [{:keys [lines caret]} language unit]
   (let [[line column] caret
         text (nth lines line)
         before (string/trimr (subs text 0 column))
         after (string/triml (subs text column))
-        current (leading-whitespace text)]
-    (if (lisp? language)
-      (let [[bracket bracket-column] (lisp-open-bracket lines caret)
-            width (cond (nil? bracket) 0
-                        (= "(" bracket) (+ bracket-column 2)
-                        :else (inc bracket-column))]
-        [(apply str (repeat width " ")) nil])
-      (let [opens? (or (re-find #"[(\[{]$" before) (some-> (:opens-block (catalog/language language)) (re-find before)))
-            closes-pair? (and opens? (seq before) (seq after)
-                              (= (get openers (subs before (dec (count before)))) (subs after 0 1)))]
-        (cond
-          closes-pair? [(str current unit) current]
-          opens? [(str current unit) nil]
-          :else [current nil])))))
+        current (leading-whitespace text)
+        opens? (or (re-find #"[(\[{]$" before) (some-> (:opens-block (catalog/language language)) (re-find before)))
+        closes-pair? (and opens? (seq before) (seq after)
+                          (= (get openers (subs before (dec (count before)))) (subs after 0 1)))]
+    (cond
+      closes-pair? [(str current unit) current]
+      opens? [(str current unit) nil]
+      :else [current nil])))
 
 (defn- spaces [width]
   (apply str (repeat width " ")))

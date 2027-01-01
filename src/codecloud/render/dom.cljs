@@ -73,7 +73,10 @@
 
 (defn fit-height! [^js text-area tallest-pixels]
   (set! (.. text-area -style -height) "auto")
-  (set! (.. text-area -style -height) (str (min tallest-pixels (.-scrollHeight text-area)) "px")))
+  (let [text-height (.-scrollHeight text-area)]
+    ;; There is none while the area isn't on screen, as when a tour opens.
+    (when (pos? text-height)
+      (set! (.. text-area -style -height) (str (min tallest-pixels text-height) "px")))))
 
 (defn replace-children! [^js parent hiccup]
   (set! (.-textContent parent) "")

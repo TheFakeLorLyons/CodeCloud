@@ -275,7 +275,7 @@
                "src/maze.rs" ["pub fn carve(x: u8) {}" "pub struct Maze;"]
                "src/level.rs" ["use crate::carve;" "pub fn draw() { carve(1); }"]}
         elsewhere (vals (facts-of {"src/main.rs" ["mod other;"] "src/other.rs" []}))
-        linked #(languages/linked (vec %) [])]
+        linked #(languages/linked (vec %) [] {})]
     (doseq [[change path lines] [["an edit within a function" "src/level.rs" ["use crate::carve;" "" "pub fn draw() { carve(1); carve(2); }"]]
                                  ["lines that move" "src/maze.rs" ["" "" "pub fn carve(x: u8) {}" "pub struct Maze;"]]
                                  ["a name that goes" "src/maze.rs" ["pub struct Maze;"]]

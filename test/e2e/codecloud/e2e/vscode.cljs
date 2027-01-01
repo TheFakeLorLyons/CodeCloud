@@ -177,15 +177,36 @@
                  (and shown (some (fn [text] (string/includes? text wanted)) found)))
               15000))
 
+(defn quick-input-keeps-keyboard?
+  "Whether what is typed goes to the box titled `title`, once VS Code has had
+  time to give the keyboard elsewhere."
+  [page title]
+  (let [settle-milliseconds 700]
+    (p/do (quick-input-asking! page title)
+          (wait/pause settle-milliseconds)
+          (dom/evaluate page "() => Boolean(document.activeElement && document.activeElement.matches('.quick-input-widget .quick-input-box input'))"))))
+
 (defn answer-input!
-  "Resolves to whether the box showed. Replaces the value it offers."
+  "Resolves to whether the box showed and took the answer. Replaces the value
+  it offers. Presses Enter again when the first went elsewhere."
   [page wanted text]
   (p/let [asking (quick-input-asking! page wanted)]
     (when asking
-      (let [field (quick-input-field page)]
-        (p/do (.fill field text)
-              (.press field "Enter")
-              true)))))
+      (p/let [field (quick-input-field page)
+              title-now #(dom/text page ".quick-input-widget .quick-input-titlebar")
+              title (title-now)
+              _ (.fill field text)
+              patience-milliseconds 4000]
+        (p/loop [attempts 2]
+          (p/let [_ (.press field "Enter")
+                  taken (wait/until #(p/let [shown (dom/visible? page ".quick-input-widget input")
+                                             next-title (title-now)]
+                                       (or (not shown) (not= title next-title)))
+                                    patience-milliseconds)]
+            (cond
+              taken true
+              (pos? attempts) (p/recur (dec attempts))
+              :else false)))))))
 
 (defn pick-choice!
   "Resolves to whether one showed. Searches the whole row, since the filter
@@ -344,7 +365,7 @@
 ;; Agents
 
 (defn hub-url [editor]
-  (wait/until #(second (re-find #"The agent hub serves MCP at (\S+?)\.?\s*$" (extension-log editor))) 30000 500))
+  (wait/until #(second (re-find #"(?m)The agent hub serves MCP at (\S+?)\.?\s*$" (extension-log editor))) 30000 500))
 
 (defn stand-in-options
   "Settings and environment that point Connect an Agent at the stand-in for

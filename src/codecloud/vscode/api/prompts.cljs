@@ -1,7 +1,8 @@
 (ns codecloud.vscode.api.prompts
   "Messages, pickers, input boxes, the output channel, the status bar, and
   the clipboard."
-  (:require [codecloud.vscode.api :as api]))
+  (:require [codecloud.io.task :as task]
+            [codecloud.vscode.api :as api]))
 
 (defn info-message
   "Resolves to the chosen button's label, or nil."
@@ -27,14 +28,36 @@
                                :openLabel button-label})
          (fn [^js chosen] (when (and chosen (pos? (.-length chosen))) (api/uri-path (aget chosen 0))))))
 
+(defonce ^:private cloud-catches-up
+  (atom (fn [] (task/resolved nil))))
+
+(defn open-boxes-after!
+  "`catch-up!` resolves once the cloud in front has handled what reached it."
+  [catch-up!]
+  (reset! cloud-catches-up catch-up!))
+
+(defn- once-focus-settles
+  "Resolves to what `open!` does, a box's answer. As a box or the command
+  palette closes, VS Code gives the focus back to the cloud, which takes it
+  when it gets to it. A box that opened meanwhile would lose the keyboard."
+  [open!]
+  (let [;; VS Code sends the focus on after 50.
+        settle-milliseconds 100
+        patience-milliseconds 2000]
+    (-> (task/pause settle-milliseconds)
+        (task/then (fn [_] (task/within patience-milliseconds (@cloud-catches-up))))
+        (task/then open!))))
+
 (defn quick-pick
   "`items` are {:label :description :value}. Resolves to the chosen :value or nil."
   [items placeholder]
-  (.then (.showQuickPick (.-window api/vscode)
-                         (clj->js (map-indexed (fn [index {:keys [label description]}]
-                                                 {:label label :description (or description "") :index index})
-                                               items))
-                         #js {:placeHolder placeholder})
+  (.then (once-focus-settles
+          (fn [_]
+            (.showQuickPick (.-window api/vscode)
+                            (clj->js (map-indexed (fn [index {:keys [label description]}]
+                                                    {:label label :description (or description "") :index index})
+                                                  items))
+                            #js {:placeHolder placeholder})))
          (fn [^js chosen] (when chosen (:value (nth items (.-index chosen)))))))
 
 (defn choose-from
@@ -43,18 +66,19 @@
   [title placeholder items-task]
   (let [separator-kind (.. api/vscode -QuickPickItemKind -Separator)
         arrived (atom [])]
-    (.then (.showQuickPick (.-window api/vscode)
-                           (.then items-task
-                                  (fn [items]
-                                    (reset! arrived (vec items))
-                                    (clj->js (map-indexed (fn [index {:keys [separator label description detail]}]
-                                                            (if separator
-                                                              {:label separator :kind separator-kind}
-                                                              {:label label :description (or description "") :detail detail :index index}))
-                                                          items))))
-                           ;; VS Code can give the focus back to the cloud
-                           ;; just after this opens, which would close it.
-                           #js {:title title :placeHolder placeholder :matchOnDescription true :ignoreFocusOut true})
+    (.then (once-focus-settles
+            (fn [_]
+              (.showQuickPick (.-window api/vscode)
+                              (.then items-task
+                                     (fn [items]
+                                       (reset! arrived (vec items))
+                                       (clj->js (map-indexed (fn [index {:keys [separator label description detail]}]
+                                                               (if separator
+                                                                 {:label separator :kind separator-kind}
+                                                                 {:label label :description (or description "") :detail detail :index index}))
+                                                             items))))
+                              ;; Else it would close when the cloud took longer.
+                              #js {:title title :placeHolder placeholder :matchOnDescription true :ignoreFocusOut true})))
            (fn [^js chosen] (when chosen (:value (nth @arrived (.-index chosen))))))))
 
 (defn choose
@@ -66,11 +90,13 @@
   "Resolves to the text or nil. `validate` says why a value can't be taken,
   and `selection` selects part of `value`."
   [{:keys [title prompt placeholder value password? validate selection]}]
-  (.then (.showInputBox (.-window api/vscode)
-                        (clj->js (cond-> {:title title :prompt prompt :placeHolder (or placeholder "") :value (or value "")
-                                          :password (boolean password?) :ignoreFocusOut true}
-                                   selection (assoc :valueSelection selection)
-                                   validate (assoc :validateInput (fn [text] (or (validate text) js/undefined))))))
+  (.then (once-focus-settles
+          (fn [_]
+            (.showInputBox (.-window api/vscode)
+                           (clj->js (cond-> {:title title :prompt prompt :placeHolder (or placeholder "") :value (or value "")
+                                             :password (boolean password?) :ignoreFocusOut true}
+                                      selection (assoc :valueSelection selection)
+                                      validate (assoc :validateInput (fn [text] (or (validate text) js/undefined))))))))
          #(when (some? %) %)))
 
 (defn confirm

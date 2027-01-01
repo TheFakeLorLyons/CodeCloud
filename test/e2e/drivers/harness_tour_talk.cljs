@@ -37,7 +37,10 @@
           _ (dom/press! page "ArrowRight")
           alone (dom/text-becomes! page ".talk-standing" "No agent is connected")
           _ (present! page (assoc claude :tour tour-path))
-          waits (dom/text-becomes! page ".talk-standing" "Claude Code waits for you")
+          deaf (dom/text-becomes! page ".talk-standing" "The agent (Claude Code) isn't listening")
+          ways (dom/texts page ".talk-who .action-button")
+          _ (present! page (assoc claude :tour tour-path :listens? true))
+          waits (dom/text-becomes! page ".talk-standing" "The agent (Claude Code) waits for you")
           _ (dom/click! page ".hud-board .compose-input")
           ;; 1 is Accept, and the arrows turn slides, but not in the box.
           _ (dom/type! page "Why 1?")
@@ -49,10 +52,11 @@
                            8000)
           slide (harness/state-at page [:tour :slide])
           picked (harness/state-at page [:tour :answers "Slugs" :picked])
-          hears (dom/text-becomes! page ".talk-standing" "Claude Code hears of it")
+          hears (dom/text-becomes! page ".talk-standing" "The agent (Claude Code) hears of it")
           sent (harness/sent page)]
     (check! "with no agent, the card says so" (some? alone))
-    (check! "and tells that one on the tour waits" (some? waits))
+    (check! "and tells that one on the tour doesn't listen, and how to ask it" (and deaf (= ["Ask it to listen"] (mapv string/trim ways))) [deaf ways])
+    (check! "or that it waits" (some? waits))
     (check! "what is typed in the box shows in the conversation, and turns no slide and picks nothing"
             (and said (= 1 slide) (nil? picked)) [said slide picked])
     (check! "the agent hears of it" (and hears (some #{:view/say} sent)) [hears sent])))
@@ -62,7 +66,7 @@
         with-replies (fn [& replies] {:tour {:title "Talk" :cards (assoc-in cards [0 :replies] (vec replies))} :answers said})]
     (p/let [_ (give! page (with-replies "Because **links** break."))
             answer (dom/text-becomes! page ".card-talk strong" "links")
-            waits (dom/text-becomes! page ".talk-standing" "Claude Code waits for you")
+            waits (dom/text-becomes! page ".talk-standing" "The agent (Claude Code) waits for you")
             _ (dom/press! page "Escape")
             _ (dom/press! page "ArrowRight")
             _ (harness/state-becomes! page [:tour :slide] #(= 2 %))
@@ -91,17 +95,57 @@
     (check! "a sketch looks like one, and isn't among those accepted at once" (and sketch (= 1 choosable)) [sketch choosable])
     (check! "let to write, the agent's new change is sent to be made at once" (and sent still-on) [sent still-on])))
 
+(defn- always-listening [page]
+  (p/let [_ (dom/press! page "Home")
+          off-at-first (harness/state-at page [:agents :listen-on-tours?])
+          _ (dom/click! page ".always-listen input")
+          on (harness/state-becomes! page [:agents :listen-on-tours?] true?)
+          asked (wait/until #(p/let [types (harness/sent page)] (some #{:view/listen-on-tours} types)) 5000)
+          _ (dom/click! page ".always-listen input")
+          off (harness/state-becomes! page [:agents :listen-on-tours?] false?)
+          checked (wait/until #(p/let [found (dom/evaluate page "() => document.querySelector('.always-listen input').checked")] (not found)) 3000)]
+    (check! "the first slide sets whether agents always listen" (and (false? off-at-first) on asked) [off-at-first on asked])
+    (check! "and shows what is set" (and (false? off) checked))))
+
 (defn- asked-on-the-tour [page]
   (p/let [_ (present! page)
           _ (dom/press! page "ArrowRight")
           _ (dom/text-becomes! page ".talk-standing" "No agent is connected")
           _ (dom/click-text! page ".talk-who .action-button" "Connect an agent")
-          starting (dom/text-becomes! page ".talk-standing" "Claude Code is starting")
+          starting (dom/text-becomes! page ".talk-standing" "The agent (Claude Code) is starting")
           shown (wait/until #(dom/visible? page ".hud-repl") 5000)
           _ (dom/click! page ".talk-shell")
           hidden (wait/until #(p/let [visible (dom/visible? page ".hud-repl")] (not visible)) 5000)]
     (check! "Connect an agent can start Claude Code, with its shell over the board" (and starting shown) [starting shown])
     (check! "and Shell hides that" hidden)))
+
+(defn- connected-from-its-shell
+  "Claude Code, started just before, runs on without having connected."
+  [page]
+  (let [labels (fn [] (dom/texts page ".talk-who .action-button"))
+        in-order? (fn [expected found] (= expected (mapv string/trim found)))]
+    (p/let [number (harness/state-at page [:presence :awaiting :number])
+            ;; What the 20 seconds it is given would end with.
+            _ (harness/dispatch! page [:awaiting-overdue number])
+            ;; It was started with the request for the tour.
+            seen (dom/text-becomes! page ".talk-standing" "The agent (Claude Code) hears of it")
+            ways (labels)
+            _ (give! page {:tour {:title "Talk" :cards (assoc-in cards [0 :replies] ["Because links break."])}})
+            answers (dom/text-becomes! page ".talk-standing" "The agent (Claude Code) answers through the tour's file")
+            answering-ways (labels)
+            _ (dom/click-text! page ".talk-who .action-button" "Connect it")
+            connecting (dom/text-becomes! page ".talk-standing" "The agent (Claude Code) is connecting")
+            shown (wait/until #(dom/visible? page ".hud-repl") 5000)
+            told (wait/until #(p/let [texts (dom/texts page ".hud-notices .notice")]
+                                (some (fn [text] (string/includes? text "Press Enter in its shell")) texts))
+                             5000)
+            _ (dom/click! page ".talk-shell")
+            _ (wait/until #(p/let [visible (dom/visible? page ".hud-repl")] (not visible)) 5000)]
+      (check! "an agent in a shell tab that isn't connected is seen on the card, to connect"
+              (and seen (in-order? ["Connect it" "Shell"] ways)) [seen ways])
+      (check! "and that it answers, once the tour's file has an answer" (and answers (in-order? ["Connect it" "Shell"] answering-ways))
+              [answers answering-ways])
+      (check! "Connect it shows its shell and says what to press" (and connecting shown told) [connecting shown told]))))
 
 (defn- asked-in-the-pane [page]
   (p/let [_ (dom/press! page "Escape")
@@ -140,7 +184,7 @@
                  (p/do (harness/dispatch! page [:wish-for-tour wish])
                        (dom/click! page ".hud-tours .compose-input")
                        (.press (.-keyboard page) "Enter")
-                       (dom/text-becomes! page ".model-at-work" "stand-in is at work")))
+                       (dom/text-becomes! page ".model-at-work" "The agent (stand-in) is at work")))
           at-work (ask! "Planting")
           said (dom/text-becomes! page ".model-said strong" "orchard.core")
           _ (ask! "An endless garden")
@@ -166,6 +210,25 @@
                              5000)]
     (check! "with lines selected, a page's menu names them" (= "Explain lines 4 to 5 of src/orchard/harvest.clj" filled) filled)))
 
+(defn- reopened
+  "Another tour between, so that the card is drawn before the board shows."
+  [page]
+  (let [height-of-a-line 30
+        left-on-its-card! (fn [path]
+                            (p/do (give! page {:path path})
+                                  (harness/state-becomes! page [:tour :path] #(= path %))
+                                  (harness/dispatch! page [:go-to-slide 1])
+                                  (wait/until #(dom/visible? page ".hud-board .compose-input") 5000)
+                                  (harness/dispatch! page [:leave-tour])
+                                  (wait/until #(p/let [visible (dom/visible? page ".hud-board")] (not visible)) 5000)))]
+    (p/let [_ (left-on-its-card! tour-path)
+            _ (left-on-its-card! "test/other.tour.edn")
+            _ (give! page {})
+            slide (harness/state-becomes! page [:tour :slide] some?)
+            _ (wait/until #(dom/visible? page ".hud-board .compose-input") 5000)
+            {:keys [height]} (dom/box page ".hud-board .compose-input")]
+      (check! "a tour that goes on at its slide has the whole box to type in" (= [1 height-of-a-line] [slide height]) [slide height]))))
+
 (check/run!
  (fn []
    (p/let [chromium (browser/launch!)
@@ -174,10 +237,13 @@
      (p/do (talking page)
            (answered page)
            (sketched-and-written page)
+           (always-listening page)
            (asked-on-the-tour page)
+           (connected-from-its-shell page)
            (asked-in-the-pane page)
            (model-asked page)
            (asked-about-lines page)
+           (reopened page)
            (p/let [errors (harness/errors page)]
              (check! "no script errors" (empty? errors) errors))
            (harness/close! page)))))

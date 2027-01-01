@@ -43,10 +43,11 @@
     (set! (.-bottom style) "auto")))
 
 (defn- keep-in-window!
-  "Goes back to the chosen place once there is room."
+  "Goes back to the chosen place once there is room. The window of a cloud
+  whose tab is hidden has no size."
   [^js root shown]
-  (when-not (string/blank? (.. root -style -top))
-    (place! root (or (second (:placement @shown)) (current-geometry root)))))
+  (when-let [geometry (second (:placement @shown))]
+    (place! root geometry)))
 
 (defn- start-drag! [dispatch ^js root ^js event]
   (when (and (zero? (.-button event)) (not (.closest (.-target event) "button")))
@@ -170,7 +171,6 @@
                                   :data-edge edge-name}])])
                   ^js header (dom/find-in root ".repl-header")
                   shown (atom {})]
-              (.addEventListener root "pointerdown" #(pin-to-corner! root) #js {:capture true})
               (.addEventListener header "pointerdown" #(start-drag! dispatch root %))
               (doseq [^js handle (array-seq (.querySelectorAll root ".repl-resize"))]
                 (.addEventListener handle "pointerdown"

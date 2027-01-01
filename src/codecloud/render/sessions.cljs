@@ -10,7 +10,8 @@
             [codecloud.render.dom :as dom]
             [codecloud.render.grid :as grid]
             [codecloud.render.terminal-view :as terminal-view]
-            [codecloud.render.text :as text]))
+            [codecloud.render.text :as text]
+            [codecloud.render.typing :as typing]))
 
 ;; A log
 
@@ -111,6 +112,8 @@
                     (.preventDefault event)
                     (.stopPropagation event))]
     (cond
+      (typing/composing-key? event) nil
+
       (and (= "Enter" typed-key) (not (.-shiftKey event)) (ready-to-send? (:kind @shown) text))
       (do (answered!)
           ;; An empty line still goes, as Enter at a prompt.

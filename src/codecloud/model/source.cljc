@@ -165,6 +165,14 @@
     (when (and dot-index (pos? dot-index))
       (string/lower-case (subs name-part (inc dot-index))))))
 
+(defn without-extension [path]
+  (string/replace path #"\.[^./]+$" ""))
+
+(defn shared-folders
+  "How many folders two paths share, more for files nearer to each other."
+  [path other-path]
+  (count (take-while true? (map = (string/split path #"/") (string/split other-path #"/")))))
+
 (defn joined
   "nil when it climbs above the root."
   [directory relative]

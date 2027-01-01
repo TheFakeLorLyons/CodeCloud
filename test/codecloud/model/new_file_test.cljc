@@ -3,11 +3,12 @@
             [codecloud.model.new-file :as new-file]))
 
 (def ^:private snapshot
-  {:namespaces {"app.core" {:name "app.core" :files [{:path "src/app/core.clj"}]}
-                "app.my-util" {:name "app.my-util" :files [{:path "src/app/my_util.cljc"}]}
-                "app.core-test" {:name "app.core-test" :files [{:path "test/app/core_test.clj"}]}
-                "lib.deep" {:name "lib.deep" :files [{:path "modules/lib/src/main/lib/deep.clj"}]}
+  {:namespaces {"app.core" {:namespace "app.core" :files [{:path "src/app/core.clj"}]}
+                "app.my-util" {:namespace "app.my-util" :files [{:path "src/app/my_util.cljc"}]}
+                "app.core-test" {:namespace "app.core-test" :files [{:path "test/app/core_test.clj"}]}
+                "lib.deep" {:namespace "lib.deep" :files [{:path "modules/lib/src/main/lib/deep.clj"}]}
                 "web/page.js" {:name "web/page.js" :kind :file :files [{:path "web/page.js"}]}
+                "old/src/app/core.clj" {:name "old/src/app/core.clj" :namespace "app.core" :files [{:path "old/src/app/core.clj"}]}
                 "pkg.mod" {:name "pkg.mod" :files [{:path "pkg/mod.py"}]}}})
 
 (deftest names-stay-inside-the-cloud
@@ -19,7 +20,7 @@
   (is (= "End the path with the file's name." (new-file/name-problem "src/app/"))))
 
 (deftest source-roots-come-from-the-namespaces
-  (is (= ["modules/lib/src/main/" "test/" "src/"] (new-file/source-roots snapshot)))
+  (is (= ["modules/lib/src/main/" "old/src/" "test/" "src/"] (new-file/source-roots snapshot)))
   (testing "files of other languages say nothing of Clojure's roots"
     (is (not-any? #{""} (new-file/source-roots snapshot)))))
 

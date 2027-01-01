@@ -43,18 +43,6 @@
 (defn save-document! [^js document]
   (.save document))
 
-(defn- apply-and-save! [^js edit ^js document]
-  (.then (.applyEdit (.-workspace api/vscode) edit)
-         (fn [applied?] (if applied? (.save document) false))))
-
-(defn insert-and-save!
-  "One-based. Resolves to true once saved."
-  [^js document line column text]
-  (let [WorkspaceEdit (.-WorkspaceEdit api/vscode)
-        ^js edit (WorkspaceEdit.)]
-    (.insert edit (.-uri document) (api/position line column) text)
-    (apply-and-save! edit document)))
-
 (defn on-document-change!
   "`handler` takes the document and whether its text changed."
   [handler]

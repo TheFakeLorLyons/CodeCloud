@@ -131,12 +131,13 @@
                (assoc-in [:agents id :touches path] now)))))
 
 (defn on-tour
-  "The agent gives the tour at `path`, or answers on it."
-  [presence agent-entry {:keys [path doing]} now]
+  "The agent gives the tour at `path`, or answers on it. It `listens?` when
+  it waits for what the person does there."
+  [presence agent-entry {:keys [path doing listens?]} now]
   (let [id (:id agent-entry)]
     (-> (with-agent presence agent-entry now)
         (active id now)
-        (update-in [:agents id] assoc :tour path :doing doing))))
+        (update-in [:agents id] assoc :tour path :doing doing :listens? (boolean listens?)))))
 
 (defn pinned
   "The oldest pins go past a limit."

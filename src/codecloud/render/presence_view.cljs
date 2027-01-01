@@ -2,6 +2,7 @@
   "Where agents work: badges at their lines, fading bands over lines read,
   glowing changes, and pins."
   (:require [clojure.string :as string]
+            [codecloud.agents.roster :as roster]
             [codecloud.collections :as collections]
             [codecloud.presentation.color :as color]
             [codecloud.presentation.page :as page]
@@ -306,7 +307,7 @@
             page-object (pages/page-of page-layer (get page-of-path path))
             point (when (showing? page-object) (line-point page-object path line true))
             {agent-name :name :keys [hue]} (get by-id agent-id)
-            title (str (or agent-name "An agent") " pointed here: " note " Click to fly to line " line ".")]
+            title (str (roster/agent-words agent-name) " pointed here: " note " Click to fly to line " line ".")]
         (if-not point
           (set! (.. element -style -display) "none")
           (do

@@ -39,6 +39,10 @@
   (is (= ["100%\n" ""] (read-all ["10%\r50%\r100%\n"])) "a progress bar keeps its last state")
   (is (= ["one\ntwo\n" ""] (read-all ["one\r\ntwo\r\n"])) "Windows line ends are line ends")
   (is (= ["kept\n" ""] (read-all ["kept\r\r\n"])) "as are line ends a terminal doubled the return of")
+  (is (= ["one\ntwo\n" ""] (read-all ["one\r" "\ntwo" "\r" "\r\n"])) "also when a chunk ends within one")
+  (is (= ["one\n" ""] (read-all ["one\r\u001b[" "0m\n"])))
+  (is (= ["100%\n" ""] (read-all ["10%\r" "50%\r" "100%\n"])) "and progress drawn chunk by chunk")
+  (is (= ["" ""] (read-all ["10%\r" "50%\r"])))
   (is (= ["cat\n" ""] (read-all ["cab\bt\n"])) "a backspace takes the character before it")
   (is (= ["a\tb\n" ""] (read-all ["a\tb\u0007\n"])) "tabs stay and bells go"))
 

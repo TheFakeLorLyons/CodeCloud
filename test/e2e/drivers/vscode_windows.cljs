@@ -63,6 +63,18 @@
                             20000)]
     (check! "a PDF picked from the windows menu draws in a window through pdf.js" drawn)))
 
+(defn- notice-from-page
+  "What the cloud shows when the page in a window sends it a notice as
+  CodeCloud's host would, written as codecloud.packed does. nil is right."
+  [frame framed]
+  (let [forged "From the page in the window"
+        message (js/JSON.stringify (clj->js [["type" "host/notice" "message"] [[0 2]] [0 [-1 1] forged]]))
+        patience-milliseconds 3000]
+    (p/let [_ (dom/evaluate framed "message => window.parent.postMessage(message, '*')" message)]
+      (wait/until #(p/let [shown (dom/evaluate frame "() => document.body.innerText")]
+                     (when (string/includes? shown forged) forged))
+                  patience-milliseconds))))
+
 (defn- web-page [page frame site]
   (p/let [port (process/free-port)
           _ (vscode/run-command! page "CodeCloud: Show a Web Page in the Cloud")
@@ -73,9 +85,11 @@
           {:keys [server]} (static-server/start! site port)
           _ (check/on-finish! #(.close server))
           framed (vscode/frame-at page (str ":" port))
-          ran (when framed (script-ran framed))]
+          ran (when framed (script-ran framed))
+          believed (when ran (notice-from-page frame framed))]
     (check! "a port alone opens a window that waits for its server" (some? waiting) waiting)
-    (check! "the window shows the page once the server answers" (some? ran) ran)))
+    (check! "the window shows the page once the server answers" (some? ran) ran)
+    (check! "the cloud takes no message from a page in a window" (and ran (nil? believed)) believed)))
 
 (defn- still-box
   "Once it has held still for a second, so a flight has ended."

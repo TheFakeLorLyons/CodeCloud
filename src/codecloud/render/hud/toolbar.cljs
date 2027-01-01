@@ -1,13 +1,11 @@
 (ns codecloud.render.hud.toolbar
   "The buttons at the top."
   (:require [clojure.string :as string]
-            [codecloud.presentation.arranging :as arranging]
             [codecloud.presentation.display-settings :as display-settings]
             [codecloud.presentation.environments :as environments]
             [codecloud.presentation.palette :as palette]
             [codecloud.presentation.panes :as panes]
             [codecloud.presentation.presence-state :as presence-state]
-            [codecloud.presentation.visibility :as visibility]
             [codecloud.presentation.windows-state :as windows-state]
             [codecloud.render.dom :as dom]
             [codecloud.render.icons :as icons]))
@@ -25,30 +23,42 @@
 (defn- environment-icon [id]
   (get environment-icons id icons/space))
 
-(defn- environment-choice [dispatch {:keys [id description] environment-name :name} chosen?]
-  [:button.sky-choice {:type "button" :role "menuitemradio" :aria-checked (str chosen?) :title description
-                       :class (when chosen? "is-chosen")
+(defn- let-go-after-click!
+  "A button clicked with the pointer gives up the focus, which would ring it
+  at the next key. Clicked by key it stays where the keyboard is."
+  [^js event]
+  (when (pos? (.-detail event))
+    (.blur (.-currentTarget event))))
+
+(defn- environment-choice [dispatch {:keys [id description] environment-name :name}]
+  [:button.sky-choice {:type "button" :role "menuitemradio" :title description :data-environment (name id)
                        :on-click (fn [^js event]
-                                   ;; After a click the menu closes as the pointer
-                                   ;; leaves it. After a key it keeps the focus.
-                                   (when (pos? (.-detail event))
-                                     (.blur (.-currentTarget event)))
+                                   ;; The menu closes as the pointer leaves it.
+                                   (let-go-after-click! event)
                                    (dispatch [:choose-sky-mode id]))}
    (environment-icon id)
    [:span.sky-choice-name environment-name]
-   [:span.sky-choice-mark (when chosen? icons/check)]])
+   [:span.sky-choice-mark icons/check]])
 
-(defn- show-environments! [root dispatch {:keys [sky-mode spaces] :as state}]
-  (let [chosen (display-settings/shown-environment state)
-        label (str "Environment: " (:name chosen) ". Click for the next one")
-        ^js button (dom/find-in root ".sky-button")
-        choices (fn [environments] (map #(environment-choice dispatch % (= sky-mode (:id %))) environments))]
-    (dom/replace-children! button (environment-icon (:id chosen)))
-    (.setAttribute button "aria-label" label)
+(defn- list-environments! [root dispatch spaces]
+  (let [choices (fn [environments] (map #(environment-choice dispatch %) environments))]
     (dom/replace-children! (dom/find-in root ".sky-menu-list")
                            (concat (choices environments/built-in)
                                    (when (seq spaces)
                                      (cons [:div.sky-menu-heading "Spaces from settings"] (choices spaces)))))))
+
+(defn- show-environment!
+  "Marks the choice where it stands, since the list closes when what has
+  the focus leaves it."
+  [^js root {:keys [sky-mode] :as state}]
+  (let [chosen (display-settings/shown-environment state)
+        ^js button (dom/find-in root ".sky-button")]
+    (dom/replace-children! (dom/find-in button ".tool-icon") (environment-icon (:id chosen)))
+    (.setAttribute button "aria-label" (str "Environment: " (:name chosen) ". Click for the next one"))
+    (doseq [^js choice (array-seq (.querySelectorAll root ".sky-choice"))
+            :let [chosen? (= (name sky-mode) (.getAttribute choice "data-environment"))]]
+      (dom/toggle-class! choice "is-chosen" chosen?)
+      (.setAttribute choice "aria-checked" (str chosen?)))))
 
 (defn- simple-color-row [dispatch]
   (let [picked (fn [^js event] (.. event -target -value))]
@@ -84,8 +94,8 @@
     (doseq [^js button (array-seq (.querySelectorAll root "[data-icon]"))]
       (set-icon-color! button (get chosen (.getAttribute button "data-icon"))))))
 
-(defn- agents-title
-  "`connected` is counted as the Coworkers pane counts."
+(defn- agents-label
+  "For screen readers. `connected` is counted as the Coworkers pane counts."
   [{:keys [serving? problem]} connected]
   (cond
     problem (str "Coworkers. The agent hub did not start: " problem)
@@ -95,7 +105,12 @@
 
 (defn- windows-menu [dispatch]
   [:div.windows-menu {:role "menu" :aria-label "Windows"}
-   [:form.windows-address-form {:on-submit (fn [^js event]
+   [:form.windows-address-form {:on-keydown (fn [^js event]
+                                              (when (= "Escape" (.-key event))
+                                                ;; The cloud's keys work again at once.
+                                                (.blur ^js (.-target event))
+                                                (dispatch [:escape])))
+                                :on-submit (fn [^js event]
                                              (.preventDefault event)
                                              (let [^js input (.querySelector (.-currentTarget event) "input")]
                                                (dispatch [:open-window {:kind :web :source (.-value input)}])
@@ -138,42 +153,67 @@
                                                                :on-click #(dispatch [:show-editor-tab tab])}
                                     [:span label]])))))
 
+(defn- keep-under-pointer!
+  "As one button opens to its name, the one left closes, and those farther
+  from the toolbar's fixed end move. Has this one open far enough to stay
+  under the pointer, which would end up on the next after a longer name."
+  [^js event]
+  (let [^js button (.-currentTarget event)
+        ^js toolbar (.closest button ".hud-toolbar")
+        ^js box (.getBoundingClientRect toolbar)
+        [before [_button & after]] (split-with (fn [^js item] (not (.contains item button))) (array-seq (.-children toolbar)))
+        [from-end between] (if (.closest toolbar ".is-flipped")
+                             [(- (.-clientX event) (.-left box)) before]
+                             [(- (.-right box) (.-clientX event)) after])
+        closed-width (.-offsetHeight button)
+        gap (js/parseFloat (.-columnGap (js/getComputedStyle toolbar)))
+        past-pointer 12]
+    (.setProperty (.-style button) "--least-width"
+                  (str (max closed-width (+ (- from-end (* (count between) (+ closed-width gap))) past-pointer)) "px"))))
+
 (defn- tool
-  "`icon-name` is what the toolbar's colors are set by. `badge` goes over
-  the icon."
-  ([class-name icon-name title icon on-click] (tool class-name icon-name title icon on-click nil))
-  ([class-name icon-name title icon on-click badge]
-   (conj (icons/button title icon on-click {:class class-name :data-icon icon-name})
-         (when badge [badge {:aria-hidden "true"}]))))
+  "A button that opens to its label and key under the pointer. `icon-name` is
+  what the toolbar's colors are set by, and a `badge` goes over the corner."
+  [icon-name icon [label key-text] {:keys [on-click] :as attributes} & [badge]]
+  [:button.icon-button (assoc attributes
+                              :type "button" :aria-label label :aria-keyshortcuts key-text :data-icon icon-name
+                              :on-pointerenter keep-under-pointer!
+                              :on-click (fn [event]
+                                          (let-go-after-click! event)
+                                          (on-click event)))
+   [:span.tool-icon icon]
+   [:span.tool-label [:span.tool-name label] (when key-text [:kbd.tool-key key-text])]
+   (when badge [badge {:aria-hidden "true"}])])
 
 (def panel
   {:id :toolbar
    :mount (fn [dispatch]
             {:root (dom/element
                     [:nav.hud-toolbar {:aria-label "Cloud controls"}
-                     (tool "search-button" "search" "Find (/)" icons/search #(dispatch [:open-search]))
-                     (tool "new-file-button" "newFile" "New file" icons/new-file #(dispatch [:new-file nil]))
-                     (tool "views-button" "views" "Views (V)" icons/views #(dispatch [:toggle-pane :views]))
-                     (tool "arrange-button" "arrange" "Arrange (A)" icons/arrange #(dispatch [:toggle-pane :arrange]))
-                     (tool "repl-button" "repl" "REPL (R)" icons/repl #(dispatch [:toggle-repl]))
-                     (tool "agents-button" "agents" "Coworkers" icons/agents #(dispatch [:toggle-pane :coworkers]) :span.agents-count)
-                     (tool "tours-button" "tours" "Tours (T)" icons/tours #(dispatch [:toggle-pane :tours]) :span.tours-waiting)
+                     (tool "search" icons/search ["Find" "/"] {:class "search-button" :on-click #(dispatch [:open-search])})
+                     (tool "newFile" icons/new-file ["New file" "N"] {:class "new-file-button" :on-click #(dispatch [:new-file nil])})
+                     (tool "views" icons/views ["Views" "V"] {:class "views-button" :on-click #(dispatch [:toggle-pane :views])})
+                     (tool "arrange" icons/arrange ["Arrange" "A"] {:class "arrange-button" :on-click #(dispatch [:toggle-pane :arrange])})
+                     (tool "repl" icons/repl ["REPL" "R"] {:class "repl-button" :on-click #(dispatch [:toggle-repl])})
+                     (tool "agents" icons/agents ["Coworkers" "C"] {:class "agents-button" :on-click #(dispatch [:toggle-pane :coworkers])}
+                           :span.agents-count)
+                     (tool "tours" icons/tours ["Tours" "T"] {:class "tours-button" :on-click #(dispatch [:toggle-pane :tours])}
+                           :span.tours-waiting)
                      [:div.windows-picker
-                      (icons/button "Windows" icons/windows #(dispatch [:toggle-windows-menu])
-                                    {:class "windows-button" :data-icon "windows" :aria-haspopup "menu"})
+                      (tool "windows" icons/windows ["Windows" "W"] {:class "windows-button" :aria-haspopup "menu"
+                                                                     :on-click #(dispatch [:toggle-windows-menu])})
                       (windows-menu dispatch)]
-                     (tool "grid-button" "grid" "Grid (G)" icons/grid #(dispatch [:toggle-grid]) :span.grid-count)
+                     (tool "grid" icons/grid ["Grid" "G"] {:class "grid-button" :on-click #(dispatch [:toggle-grid])} :span.grid-count)
                      [:div.sky-picker
-                      [:button.icon-button.sky-button {:aria-haspopup "menu" :data-icon "environment" :on-click #(dispatch [:cycle-sky-mode])}]
+                      (tool "environment" nil ["Environment" "E"] {:class "sky-button" :aria-haspopup "menu" :on-click #(dispatch [:cycle-sky-mode])})
                       [:div.sky-menu
                        [:div.sky-menu-panel
                         [:div.sky-menu-list {:role "menu" :aria-label "Environments"}]
                         (simple-color-row dispatch)]]]
-                     (tool nil "wholeCloud" "Show the whole cloud (Home)" icons/frame-all #(dispatch [:frame-all]))
-                     (tool "legend-button" "legend" "Legend (?)" icons/legend #(dispatch [:toggle-legend]))])})
+                     (tool "wholeCloud" icons/frame-all ["Whole cloud" "Home"] {:class "whole-cloud-button" :on-click #(dispatch [:frame-all])})
+                     (tool "legend" icons/legend ["Legend" "?"] {:class "legend-button" :on-click #(dispatch [:toggle-legend])})])})
    :update (fn [{:keys [root dispatch shown]}
-                {:keys [sky-mode spaces legend-open? view-filter repl tours agents presence
-                        windows windows-menu-open? grid editor-tabs]
+                {:keys [sky-mode spaces legend-open? repl tours agents presence windows windows-menu-open? grid editor-tabs]
                  :as state}]
              (dom/on-change! shown :windows windows #(show-window-list! root dispatch windows))
              (dom/on-change! shown :tabs editor-tabs #(show-editor-tabs! root dispatch editor-tabs))
@@ -182,29 +222,28 @@
                (dom/toggle-class! menu "is-open" windows-menu-open?)
                (when (and windows-menu-open? (not was-open?))
                  (js/setTimeout #(some-> (dom/find-in root "#codecloud-window-address") .focus) 0)))
-             (dom/toggle-class! (dom/find-in root ".windows-button") "is-active" (or windows-menu-open? (seq windows)))
-             (dom/toggle-class! (dom/find-in root ".grid-button") "is-active" (:shown? grid))
              (dom/set-text! (dom/find-in root ".grid-count") (if (seq (:cells grid)) (str (count (:cells grid))) ""))
-             (dom/on-change! shown :environments [sky-mode spaces] #(show-environments! root dispatch state))
+             (dom/on-change! shown :spaces [spaces] #(list-environments! root dispatch spaces))
+             (dom/on-change! shown :environments [sky-mode spaces] #(show-environment! root state))
              (show-simple-color! root state)
              (let [toolbar-colors (get-in state [:settings :toolbar-colors])]
                (dom/on-change! shown :colors [toolbar-colors] #(show-icon-colors! root toolbar-colors)))
              (set! (.-disabled (dom/find-in root ".new-file-button")) (not= :working-tree (get-in state [:snapshot :id])))
-             (dom/toggle-class! (dom/find-in root ".legend-button") "is-active" legend-open?)
-             (dom/toggle-class! (dom/find-in root ".repl-button") "is-active" (:open? repl))
-             (dom/toggle-class! (dom/find-in root ".tours-button") "is-active" (panes/open? state :tours))
              (dom/set-text! (dom/find-in root ".tours-waiting") (if (:invitation tours) "1" ""))
              (let [connected (presence-state/connected-agents presence)
                    button (dom/find-in root ".agents-button")]
                (dom/on-change! shown :agents [agents (mapv :name connected)]
                                (fn []
-                                 (let [title (str (agents-title agents connected) " (C)")]
-                                   (.setAttribute button "title" title)
-                                   (.setAttribute button "aria-label" title)
-                                   (dom/set-text! (dom/find-in root ".agents-count") (if (seq connected) (count connected) ""))
-                                   (dom/toggle-class! button "has-problem" (some? (:problem agents))))))
-               (dom/toggle-class! button "is-active" (or (panes/open? state :coworkers) (seq connected))))
-             (dom/toggle-class! (dom/find-in root ".views-button") "is-active"
-                                (or (panes/open? state :views) (visibility/filtering? view-filter)))
-             (dom/toggle-class! (dom/find-in root ".arrange-button") "is-active"
-                                (or (panes/open? state :arrange) (not (arranging/arranged-by-default? state)))))})
+                                 (.setAttribute button "aria-label" (agents-label agents connected))
+                                 (dom/set-text! (dom/find-in root ".agents-count") (if (seq connected) (count connected) ""))
+                                 (dom/toggle-class! button "has-problem" (some? (:problem agents))))))
+             ;; Lit only while what it opens is open.
+             (doseq [[button-selector open?] {".views-button" (panes/open? state :views)
+                                              ".arrange-button" (panes/open? state :arrange)
+                                              ".repl-button" (:open? repl)
+                                              ".agents-button" (panes/open? state :coworkers)
+                                              ".tours-button" (panes/open? state :tours)
+                                              ".windows-button" windows-menu-open?
+                                              ".grid-button" (:shown? grid)
+                                              ".legend-button" legend-open?}]
+               (dom/toggle-class! (dom/find-in root button-selector) "is-active" open?)))})

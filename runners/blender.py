@@ -325,6 +325,10 @@ def build(folder, script, model):
         end = follow(watcher)
         try:
             runpy.run_path(script, run_name="__main__")
+        except SystemExit as ended:
+            # sys.exit(main()) ends a script where all went well too.
+            if ended.code:
+                raise
         finally:
             end()
         watcher.finish()

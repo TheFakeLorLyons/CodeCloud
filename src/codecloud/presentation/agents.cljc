@@ -1,6 +1,7 @@
 (ns codecloud.presentation.agents
   "Following agents as they work, and the pins they leave."
-  (:require [codecloud.model.tour :as tour]
+  (:require [codecloud.agents.roster :as roster]
+            [codecloud.model.tour :as tour]
             [codecloud.presentation.agent-request :as agent-request]
             [codecloud.presentation.handling :refer [changed quietly send-effect unchanged with-notice]]
             [codecloud.presentation.navigation :as navigation]
@@ -8,6 +9,17 @@
             [codecloud.presentation.repl-state :as repl-state]
             [codecloud.presentation.shown :as shown]
             [codecloud.presentation.tour-state :as tour-state]))
+
+(defn- enter-notice [agent-name]
+  (str "Press Enter in its shell, and " (roster/agent-words "the agent" agent-name)
+       " connects to CodeCloud. Your conversation with it goes on."))
+
+(defn- without-enter-notice
+  "Once nothing is waited for anymore, as it was `before`."
+  [state {awaited :awaiting}]
+  (cond-> state
+    (and (:running? awaited) (nil? (get-in state [:presence :awaiting])))
+    (update :notices #(vec (remove #{(enter-notice (:agent awaited))} %)))))
 
 (defn- take-presence
   "During a tour the cloud is out of sight, so nothing flies there."
@@ -20,7 +32,7 @@
                                                          :tour-paths (set (tour/files-named (get-in state [:tour :cards])))}
                                                         (:noticed-through before))
         noticed (reduce with-notice
-                        (assoc state :presence (assoc after :noticed-through latest))
+                        (without-enter-notice (assoc state :presence (assoc after :noticed-through latest)) before)
                         (remove (set (:notices state)) notices))
         destination (when (and (= :working-tree (get-in state [:snapshot :id])) (not (tour-state/touring? state)))
                       (presence-state/followed-place before after (presence-state/page-index (:snapshot state)) (:visible-ids state)))]
@@ -66,6 +78,25 @@
   [state {agent-name :agent :keys [at tab]}]
   (with-overdue-check (update state :presence presence-state/launched agent-name at tab)))
 
+(defn- take-agent-end
+  "A tour that it gave by the file alone is no longer given."
+  [state {:keys [tab]}]
+  (let [agent-name (get-in state [:presence :started tab])
+        giver (get-in state [:tour :giver])]
+    (cond-> (without-enter-notice (update state :presence presence-state/ended tab) (:presence state))
+      (and agent-name (:tour state) (contains? #{nil agent-name} giver)) (update :tour dissoc :by-file?))))
+
+(defn- take-hub-command
+  "The person sends `text`, which has the agent in the shell tab look for
+  CodeCloud's hub."
+  [state {agent-name :agent :keys [tab text] :as message}]
+  (if (:terminal? (repl-state/session state tab))
+    (let [told (with-notice state (enter-notice agent-name))
+          {waiting :state effects :effects} (take-agent-launch told message)]
+      (update (repl-state/show-tab (agent-request/with-shell waiting) tab) :effects
+              (fn [shown] (into (vec effects) (conj (vec shown) [:paste-in-terminal {:tab tab :text text}])))))
+    (unchanged state)))
+
 (defn- start-claude-code
   "Opens a shell only when no Claude Code is at work or starting. `prompt`,
   when given, is its first message."
@@ -91,13 +122,17 @@
            (send-effect :view/dismiss-pin {:pin-id pin-id})))
 
 (def handlers
-  {:connect-agent (fn [state] (changed state (send-effect :view/connect-agent {})))
+  {:connect-agent (fn [state] (agent-request/connect state nil))
+   :connect-running agent-request/connect-running
    :agents-reporting (fn [state level]
                        (changed (assoc-in state [:agents :reporting] level)
                                 (send-effect :view/agents-reporting {:level level})))
    :agents-wavescope-bands (fn [state bands]
                              (changed (assoc-in state [:agents :wavescope-bands] bands)
                                       (send-effect :view/agents-wavescope-bands {:bands bands})))
+   :listen-on-tours (fn [state listen?]
+                      (changed (assoc-in state [:agents :listen-on-tours?] listen?)
+                               (send-effect :view/listen-on-tours {:listen? listen?})))
    :start-agent (fn [state] (start-claude-code state nil))
    :follow-agent follow-agent
    :follow-an-agent follow-an-agent
@@ -112,8 +147,10 @@
 
 (def message-handlers
   {:host/agents (quietly (fn [state message]
-                           (assoc state :agents (select-keys message [:serving? :url :agents :problem :reporting :wavescope-bands]))))
+                           (assoc state :agents (select-keys message [:serving? :url :agents :problem :reporting :wavescope-bands :listen-on-tours?]))))
    :host/presence take-presence
    :host/agent-launched take-agent-launch
+   :host/agent-ended (quietly take-agent-end)
+   :host/hub-command take-hub-command
    :host/start-agent (fn [state {:keys [prompt]}] (start-claude-code state prompt))
    :host/follow-an-agent (fn [state _message] (follow-an-agent state))})

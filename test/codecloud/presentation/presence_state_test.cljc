@@ -93,18 +93,18 @@
 
 (deftest the-chip-says-whom-the-cloud-follows-or-awaits
   (let [following #(assoc presence-state/initial :agents [%] :following "session-1")]
-    (is (= "Following Claude Code, reading core.clj around line 5" (presence-state/chip-words (following claude))))
-    (is (= "Following Claude Code, connected and yet to read a file"
+    (is (= "Following the agent (Claude Code), reading core.clj around line 5" (presence-state/chip-words (following claude))))
+    (is (= "Following the agent (Claude Code), connected and yet to read a file"
            (presence-state/chip-words (following (assoc claude :place nil :doing nil)))))
-    (is (= "Following Claude Code" (presence-state/chip-words (following (assoc claude :doing nil)))))
-    (is (= "Following Claude Code, reconnecting" (presence-state/chip-words (following (assoc claude :connection :reconnecting)))))
-    (is (= "Following Claude Code, disconnected" (presence-state/chip-words (following (assoc claude :connection :disconnected))))
+    (is (= "Following the agent (Claude Code)" (presence-state/chip-words (following (assoc claude :doing nil)))))
+    (is (= "Following the agent (Claude Code), reconnecting" (presence-state/chip-words (following (assoc claude :connection :reconnecting)))))
+    (is (= "Following the agent (Claude Code), disconnected" (presence-state/chip-words (following (assoc claude :connection :disconnected))))
         "an agent that left is still followed, should it come back")
-    (is (= "Waiting for Claude Code to connect" (presence-state/chip-words (presence-state/awaiting presence-state/initial "Claude Code"))))
+    (is (= "Waiting for the agent (Claude Code) to connect" (presence-state/chip-words (presence-state/awaiting presence-state/initial "Claude Code"))))
     (is (= "Waiting for an agent to connect" (presence-state/chip-words (presence-state/awaiting presence-state/initial nil))))
     (let [overdue (assoc-in (presence-state/awaiting presence-state/initial nil) [:awaiting :overdue?] true)]
       (is (= "No agent has connected to CodeCloud's hub" (presence-state/chip-words overdue)))
-      (is (= "Claude Code has not connected to CodeCloud's hub"
+      (is (= "The agent (Claude Code) has not connected to CodeCloud's hub"
              (presence-state/chip-words (assoc-in overdue [:awaiting :agent] "Claude Code"))))
       (is (presence-state/overdue? overdue))
       (is (not (presence-state/overdue? (assoc overdue :following "session-1")))))
@@ -116,13 +116,13 @@
     (is (= (* 3 minute) first-latest))
     (let [later (update opencode :changes conj {:path "src/app/db.clj" :start 9 :end 9 :added 1 :removed 1 :at (* 4 minute)})
           [notices latest] (presence-state/change-notices [later claude] {:open-paths #{"src/app/db.clj"} :dirty-paths #{}} first-latest)]
-      (is (= ["opencode changed src/app/db.clj, which is open here."] notices))
+      (is (= ["The agent (opencode) changed src/app/db.clj, which is open here."] notices))
       (is (= (* 4 minute) latest))
-      (is (= ["opencode changed src/app/db.clj on disk while edits made here are unsaved. Saving them, VS Code asks whether to overwrite the agent's change."]
+      (is (= ["The agent (opencode) changed src/app/db.clj on disk while edits made here are unsaved. Saving them, VS Code asks whether to overwrite the agent's change."]
              (first (presence-state/change-notices [later claude] {:open-paths #{"src/app/db.clj"} :dirty-paths #{"src/app/db.clj"}}
                                                    first-latest)))
           "a change under unsaved edits says what saving them will do")
-      (is (= ["opencode changed src/app/db.clj by itself, outside the tour."]
+      (is (= ["The agent (opencode) changed src/app/db.clj by itself, outside the tour."]
              (first (presence-state/change-notices [later claude] {:open-paths #{} :dirty-paths #{} :tour-paths #{"src/app/db.clj"}}
                                                    first-latest)))))
     (is (= [] (first (presence-state/change-notices [opencode] {:open-paths #{"src/app/core.clj"} :dirty-paths #{}} 0)))
@@ -182,6 +182,22 @@
     (testing "a command no tab ran links nothing"
       (is (= {} (:tab-agents (presence-state/received (presence-state/launched none-yet "Claude Code" (* 4 minute))
                                                       {:agents [arrival] :pins []})))))))
+
+(deftest an-agent-in-a-shell-tab-is-known-unconnected
+  (let [received (fn [presence & agents] (presence-state/received presence {:agents (vec agents) :pins []}))
+        started (presence-state/launched (received presence-state/initial) "Claude Code" minute "tab-2")
+        overdue (assoc-in started [:awaiting :overdue?] true)
+        arrival (assoc claude :since (+ minute 600))]
+    (is (= {} (presence-state/unconnected started)) "it may connect yet")
+    (is (= {"tab-2" "Claude Code"} (presence-state/unconnected overdue)))
+    (is (= {} (presence-state/unconnected (received started arrival)) (presence-state/unconnected (received overdue arrival))))
+    (is (= {"tab-2" "Claude Code"} (presence-state/unconnected (received (received started arrival) (assoc arrival :connection :disconnected))))
+        "its connection can go while it runs on")
+    (is (= {} (presence-state/unconnected (presence-state/ended overdue "tab-2"))))
+    (is (= [nil nil] (map (comp :awaiting #(presence-state/ended % "tab-2")) [started overdue])) "nothing is waited for that has quit")
+    (is (:awaiting (presence-state/ended started "tab-1")) "another tab's end says nothing of it")
+    (is (= {} (presence-state/unconnected (presence-state/launched presence-state/initial "Claude Code" minute)))
+        "one in a terminal elsewhere can't be reached")))
 
 (deftest where-the-agent-asked-for-is-at-work
   (let [received (fn [presence agents] (presence-state/received presence {:agents agents :pins []}))

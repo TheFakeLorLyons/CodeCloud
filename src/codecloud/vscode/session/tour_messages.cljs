@@ -96,11 +96,10 @@
                      (fn []
                        (-> (end-tour! session)
                            (task/then (fn [_] (choice-messages/read-answers! session tour-path)))
-                           (task/then (fn [answers]
-                                        (swap! state assoc :tour {:path tour-path
-                                                                  :answers answers
-                                                                  :anew? anew?
-                                                                  :watcher (folders/watch! root-directory tour-path send-again!)})
+                           (task/then (fn [kept]
+                                        (swap! state assoc :tour (merge kept {:path tour-path
+                                                                              :anew? anew?
+                                                                              :watcher (folders/watch! root-directory tour-path send-again!)}))
                                         (send-tour! session tour-path false))))))))
 
 (defmethod common/handle-message :view/open-tour [session message]
@@ -184,9 +183,9 @@
     (-> (write-tour! session uncommitted/tour-path text)
         (task/then (fn [_] (close-tour! session)))
         (task/then (fn [_] (choice-messages/read-answers! session uncommitted/tour-path)))
-        (task/then (fn [answers]
-                     (when-let [answers-text (tour/answers-text-after uncommitted/tour-path {:cards earlier-cards :answers answers}
-                                                                      cards (.toISOString (js/Date.)))]
+        (task/then (fn [{:keys [acted-at] :as kept}]
+                     (when-let [answers-text (tour/answers-text-after uncommitted/tour-path (assoc kept :cards earlier-cards)
+                                                                      cards acted-at)]
                        (agent-edits/write-text! host (files/absolute-path root-directory answers-path) answers-text)))))))
 
 (defn review-changes!

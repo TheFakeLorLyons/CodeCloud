@@ -2,6 +2,7 @@
   "The REPL pane: tabs of nREPL, Calva, and shell sessions. Functions take
   the whole view state and return {:state :effects}."
   (:require [clojure.string :as string]
+            [codecloud.languages.clojure.resolve :as resolve]
             [codecloud.model.source :as source]
             [codecloud.presentation.editing-state :as editing-state]
             [codecloud.presentation.forms-state :as forms-state]
@@ -185,6 +186,13 @@
     (unchanged state)
     (select-tab (open-pane state) tab)))
 
+(defn- without-waiting-results
+  "Of a tab that closes, since none of them will come."
+  [state tab]
+  (let [pending (:pending (session state tab))]
+    (update state :inline-results
+            #(into {} (remove (fn [[_place {:keys [id status]}]] (and (= :pending status) (contains? pending id)))) %))))
+
 (defn- close-tab [state tab]
   (if-not (session state tab)
     (unchanged state)
@@ -196,6 +204,7 @@
           item {:kind :repl :id tab}
           pinned? (windows-state/pinned? state item)
           closed (cond-> (-> state
+                             (without-waiting-results tab)
                              (update-in [:repl :sessions] dissoc tab)
                              (update :repl assoc
                                      :tabs remaining
@@ -269,7 +278,7 @@
       (let [[state id] (next-request state)]
         (changed (-> state
                      (update-in (conj (session-path tab) :history) remembered-input code)
-                     (assoc-in (conj (session-path tab) :pending id) {:origin :pane :ns namespace-name})
+                     (assoc-in (conj (session-path tab) :pending id) {:origin :pane :ns namespace-name :path ns-path})
                      (with-log tab :input (str (prompt namespace-name) code) id))
                  (send-effect :view/repl-eval (cond-> {:tab tab :id id :code code}
                                                 namespace-name (assoc :ns namespace-name)
@@ -353,6 +362,19 @@
 (defn- clojure-file [node]
   (some #(when (contains? clojure-dialects (:dialect %)) %) (:files node)))
 
+(defn- page-meant
+  "The page that code from the file at `path` means by a namespace, since a
+  project and its copy can both declare it."
+  [state path namespace-name]
+  (let [nodes (get-in state [:working-snapshot :namespaces])
+        declaring (for [[page-id {declared :namespace :keys [files]}] nodes
+                        :when (= namespace-name declared)
+                        file files]
+                    {:path (:path file) :namespace declared :unit page-id})]
+    (get nodes (or (some #(when (= path (:path %)) (:unit %)) declaring)
+                   (resolve/page-meant (resolve/shared-namespaces declaring) (str path) namespace-name)
+                   (:unit (first declaring))))))
+
 (defn default-namespace
   "What Clojure uses for a script that names none."
   [path]
@@ -387,7 +409,7 @@
         file (clojure-file node)
         tab (get-in state [:repl :evaluating])
         namespace-name (when file
-                         (if (= :namespace (:kind node)) (:name node) (default-namespace (:path file))))]
+                         (or (:namespace node) (default-namespace (:path file))))]
     (if namespace-name
       (let [following {:namespace-id namespace-id :ns namespace-name :path (:path file)}]
         (cond-> (assoc-in state [:repl :following] following)
@@ -508,7 +530,7 @@
                                   :echo (echoed code)})]
     [(-> state
          (assoc-in (conj (session-path tab) :pending id)
-                   (cond-> {:origin origin :ns namespace-name} result-key (assoc :result-key result-key)))
+                   (cond-> {:origin origin :ns namespace-name :path path} result-key (assoc :result-key result-key)))
          (with-log tab :input (str (prompt namespace-name) echo) id))
      message]))
 
@@ -568,7 +590,7 @@
             order (load-order (:working-snapshot state) namespace-id)
             paths (if (seq order) order [path])]
         (changed (-> state
-                     (assoc-in (conj (session-path tab) :pending id) {:origin :pane :ns namespace-name})
+                     (assoc-in (conj (session-path tab) :pending id) {:origin :pane :ns namespace-name :path path})
                      (with-log tab :input (str (prompt namespace-name) "Loading " namespace-name " and its requires/dependencies") id))
                  (send-effect :view/repl-load-files {:tab tab :id id :paths paths})))
       (unchanged (with-notice state "Click a Clojure page first, so the REPL knows which namespace to load.")))))
@@ -624,14 +646,15 @@
       (= :failed status) (assoc-in [:repl :open?] true))))
 
 (defn- unresolved-hint
-  "Says which file to load, or which namespaces define the name."
-  [state request-ns err]
+  "Says which file to load, or which namespaces define the name. `path` is
+  the file the code came from."
+  [state path request-ns err]
   (when-let [[_ symbol-text] (re-find #"(?:Unable to resolve symbol|Could not resolve symbol|Use of undeclared Var):? ([^\s,]+)" err)]
     (let [symbol-name (name (symbol symbol-text))
           most-named 3
           nodes (get-in state [:working-snapshot :namespaces])
           defines? (fn [node] (some #(= symbol-name (:name %)) (:definitions node)))
-          own (get nodes request-ns)]
+          own (page-meant state path request-ns)]
       (if (and own (defines? own))
         (str symbol-name " is defined in " (:path (clojure-file own)) ", which this REPL has not loaded. "
              "Ctrl+Alt+C Enter on its page loads it, as does the load button above.")
@@ -641,9 +664,9 @@
                  (when (> (count definers) most-named) ", and more") ".")))))))
 
 (defn- take-repl-output [state {:keys [tab id input out err value note] namespace-name :ns :as reply}]
-  (let [{:keys [origin result-key] request-ns :ns} (get-in state (conj (session-path tab) :pending id))
+  (let [{:keys [origin result-key path] request-ns :ns} (get-in state (conj (session-path tab) :pending id))
         words (set (:status reply))
-        hint (when err (unresolved-hint state request-ns err))
+        hint (when err (unresolved-hint state path request-ns err))
         moved? (and (= :pane origin) (not (string/blank? namespace-name)) (not= namespace-name (:ns (session state tab))))]
     (cond-> state
       note (with-log tab :info note id)
@@ -654,7 +677,7 @@
       value (with-log tab :value value id)
       moved? (update-in (session-path tab) assoc
                         :ns namespace-name
-                        :ns-path (some-> (get-in state [:working-snapshot :namespaces namespace-name]) clojure-file :path))
+                        :ns-path (:path (clojure-file (page-meant state path namespace-name))))
       (contains? words "namespace-not-found")
       (with-log tab :err (str "The REPL has not loaded " (or request-ns "that namespace") " yet. Load its file first.") id)
       (contains? words "interrupted") (with-log tab :info "Interrupted." id)

@@ -152,23 +152,25 @@
          (problem-of "{:templates {:finding {:options :accept}} :cards [{:title \"A\" :template :finding}]}"))
       "through the cards that use them"))
 
-(def ^:private written-at "2026-12-26T03:33:52.781Z")
+(def ^:private acted-at "2026-12-26T03:33:52.781Z")
 
 (deftest answers-read-back-in-the-order-of-the-cards
   (let [answers {"B \"b\"" {:picked "Later"} "A" {:said [{:text "Why?" :after 0}]} "Gone" {:picked :reject}}
         given {:cards [{:title "A"} {:title "B \"b\""} {:title "C"}] :answers answers}
-        text (tour/answers-text "tours/saving.tour.edn" given written-at)
-        first-line (str ";; What was picked and said on the cards of saving.tour.edn, as of " written-at ". CodeCloud writes this file.\n")]
+        text (tour/answers-text "tours/saving.tour.edn" given acted-at)
+        first-line (str ";; What was picked and said on the cards of saving.tour.edn, as of " acted-at ". CodeCloud writes this file.\n")]
     (is (= (str first-line "{\"A\" {:said [{:text \"Why?\", :after 0}]}\n \"B \\\"b\\\"\" {:picked \"Later\"}\n \"Gone\" {:picked :reject}}\n")
            text))
     (is (= answers (tour/read-answers text)))
-    (is (= written-at (tour/written-at text)))
+    (is (= [acted-at nil nil] (map tour/acted-at [text "{}" nil])) "an agent waits by the time that the person last did something")
+    (let [before-they-act (tour/answers-text "tours/a.tour.edn" {:answers {} :problems [{:line 3 :message "No."}]} nil)]
+      (is (string/starts-with? before-they-act ";; What was picked and said on the cards of a.tour.edn. CodeCloud writes this file.\n"))
+      (is (nil? (tour/acted-at before-they-act))))
     (testing "with what is wrong with the tour, for whoever writes it"
-      (let [with-problems (tour/answers-text "tours/saving.tour.edn" (assoc given :problems [{:line 3 :message "No."}]) written-at)]
+      (let [with-problems (tour/answers-text "tours/saving.tour.edn" (assoc given :problems [{:line 3 :message "No."}]) acted-at)]
         (is (string/ends-with? with-problems "\n :problems [{:line 3, :message \"No.\"}]}\n"))
         (is (= answers (tour/read-answers with-problems))))))
   (is (= [{} {} {} {}] (map tour/read-answers [nil "" "{\"A\"" "[1 2]"])))
-  (is (= [nil nil] (map tour/written-at [nil "{}"])))
   (is (= "tours/saving.answers.edn" (tour/answers-path "tours/saving.tour.edn"))))
 
 (deftest a-pick-holds-while-the-card-offers-the-same
@@ -186,7 +188,7 @@
 (deftest what-was-picked-on-a-closed-tour-goes-with-its-change
   (let [card {:title "A" :change [{:file "a.clj" :old "a" :new "b"}]}
         given {:cards [card] :answers {"A" {:picked :accept :said [{:text "Why?" :after 0}]}}}
-        text-after (fn [card] (tour/answers-text-after "tours/a.tour.edn" given [card] "2026-12-26T03:33:52.781Z"))]
+        text-after (fn [card] (tour/answers-text-after "tours/a.tour.edn" given [card] acted-at))]
     (is (nil? (text-after (assoc card :say "Another word."))))
     (is (= {"A" {:said [{:text "Why?" :after 0}]}} (tour/read-answers (text-after (assoc-in card [:change 0 :new] "c")))))))
 
@@ -233,9 +235,14 @@
   (is (= "saving" (tour/tour-name "tours/saving.tour.edn"))))
 
 (deftest an-invitation-says-whose-tour-it-is
-  (is (= ["Claude Code has a tour for you: " "Saving, 5 slides"]
-         (tour/invitation-words "Claude Code" {:title "Saving" :slide-count 5})))
+  (is (= ["The agent (Codex) has a tour for you: " "Saving, 5 slides"]
+         (tour/invitation-words "The agent (Codex)" {:title "Saving" :slide-count 5})))
   (is (= ["A tour for you: " "saving"] (tour/invitation-words nil {:title "saving"}))))
+
+(deftest an-agent-names-itself-in-its-tour
+  (let [giver (fn [written] (tour/giver (:tour (tour/read-tour (str "{:title \"T\" " written " :cards [{:title \"One\"}]}")))))]
+    (is (= "Codex" (giver ":agent \"Codex\"") (giver ":agent \" Codex \"") (giver ":agent Codex")))
+    (is (= [nil nil nil] (map giver ["" ":agent \" \"" ":agent 7"])))))
 
 (deftest a-new-tour-is-named-by-its-title
   (is (= "tours/how-saving-works-é2.tour.edn" (tour/path-for-title " How saving works: É2! ")))

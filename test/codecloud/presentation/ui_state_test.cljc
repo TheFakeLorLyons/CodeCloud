@@ -167,6 +167,11 @@
         (is (distinct? db-key
                        (shown/drawn-source-key db-key (changed-since "1a2b"))
                        (shown/drawn-source-key db-key (changed-since "3c4d"))))))
+    (testing "a changed page is drawn with its change only while the Changes layer is on"
+      (let [node {:files [{:path "src/app/db.clj" :base-key "1a2b" :base-text "(ns app.old)"}]}
+            drawn-with (fn [layer-keys] (shown/drawn-node {:active-layers layer-keys} node))]
+        (is (= node (drawn-with #{:changes})))
+        (is (= {:files [{:path "src/app/db.clj"}]} (drawn-with #{:folder}) (drawn-with #{})))))
     (testing "clicking again sets the page down; escape does too"
       (is (nil? (:focused-id (:state (ui-state/handle clicked [:click-namespace "app.db"])))))
       (is (some #{[:set-down "app.db"]} (:effects (ui-state/handle clicked [:escape])))))
@@ -388,6 +393,16 @@
     (testing "Shift+Alt+F formats the whole file"
       (is (= [{:type :view/format :path "src/app/db.clj" :language :clojure :revision 0 :epoch 0 :text text}]
              (sent (:effects (ui-state/handle editing [:format-code :file]))))))))
+
+(deftest escape-closes-the-windows-menu-first
+  (let [opened (:state (run-events [[:host {:type :host/snapshot :snapshot (snapshot-with-id :working-tree)}]
+                                    [:click-namespace "app.core"]
+                                    [:toggle-windows-menu]]))
+        once (:state (ui-state/handle opened [:escape]))]
+    (is (true? (:windows-menu-open? opened)))
+    (is (false? (:windows-menu-open? once)))
+    (is (= "app.core" (:focused-id once)) "before it sets the page down")
+    (is (nil? (:focused-id (:state (ui-state/handle once [:escape])))))))
 
 (deftest new-files-open-for-editing
   (let [loaded (:state (run-events [[:host {:type :host/snapshot :snapshot (snapshot-with-id :working-tree)}]]))]
@@ -737,6 +752,8 @@
         {:keys [state effects]} (ui-state/handle told [:agents-wavescope-bands :all])]
     (is (= :fine (get-in told [:agents :wavescope-bands])) "the host says which of wavescope's bands agents get")
     (is (= :all (get-in state [:agents :wavescope-bands])) "the pane shows the choice at once")
+    (is (= [{:type :view/listen-on-tours :listen? true}] (sent-messages (:effects (ui-state/handle told [:listen-on-tours true]))))
+        "and whether agents always listen is the host's to keep")
     (is (= [{:type :view/agents-wavescope-bands :bands :all}] (sent-messages effects))
         "and the host keeps it as a setting")))
 
@@ -791,7 +808,7 @@
                       (assoc-in (presence-message {:path "src/app/db.clj" :line 1} []) [:agents 0 :changes]
                                 (vec (for [at times] {:path "src/app/db.clj" :start 1 :end 1 :added 1 :removed 1 :at at}))))
             noticed (:state (event-runs/handle-all editing [[:host (changed 2000)] [:host (changed 2000 3000)]]))]
-        (is (= ["Claude Code changed src/app/db.clj, which is open here."] (:notices noticed)))))
+        (is (= ["The agent (Claude Code) changed src/app/db.clj, which is open here."] (:notices noticed)))))
     (testing "a place no page holds goes nowhere"
       (is (empty? (:effects (ui-state/handle shown [:show-place {:path "notes.txt" :line 1}])))))))
 

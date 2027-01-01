@@ -185,6 +185,7 @@
   (cond
     (:menu state) (unchanged (assoc state :menu nil))
     (:color-chooser state) (unchanged (assoc state :color-chooser nil))
+    (:windows-menu-open? state) (unchanged (assoc state :windows-menu-open? false))
     (get-in state [:find :open?]) (edit-session/close-find state)
     (and (tour-state/touring? state) (not (:editing state))) (tour-state/step-out state)
     (edit-session/without-results state) (unchanged (edit-session/without-results state))

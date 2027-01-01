@@ -83,6 +83,15 @@
   [all-facts options]
   (:snapshot (snapshot/build nil all-facts options)))
 
+(defn snapshot-of-texts
+  "`texts` is {path text}, in no language that needs a parse tree. `settings`
+  are those of a cloud file, and :ignored holds the paths that git ignores."
+  [texts & {:keys [ignored] :as settings}]
+  (build-snapshot (mapv (fn [[path text]]
+                          (cond-> (languages/analyze-file path text {}) (contains? ignored path) (assoc :ignored? true)))
+                        texts)
+                  (merge settings {:id :working-tree :label "Working tree" :time 0})))
+
 (defn snapshot-of
   "With the default configuration."
   [root]

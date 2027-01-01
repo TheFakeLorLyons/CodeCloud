@@ -133,7 +133,7 @@
         vec3 starPoint = vec3(hash13(starCell + 1.7), hash13(starCell + 3.1), hash13(starCell + 5.3));
         float starDistance = length(fract(starGrid) - starPoint);
         float twinkle = 0.65 + 0.35 * sin(time * (1.3 + starSeed * 2.3) + starSeed * 40.0);
-        float star = step(0.9862, starSeed) * smoothstep(0.17, 0.0, starDistance) * twinkle;
+        float star = step(0.9862, starSeed) * (1.0 - smoothstep(0.0, 0.17, starDistance)) * twinkle;
         color += vec3(star) * night * (1.0 - moonDisc) * smoothstep(-0.02, 0.12, elevation);
 
         float auroraBand = smoothstep(-0.02, 0.12, elevation) * (1.0 - smoothstep(0.15, 0.5, elevation));

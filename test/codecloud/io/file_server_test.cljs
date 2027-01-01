@@ -29,15 +29,18 @@
                    (-> (js/Promise.all #js [(js/fetch (str url "page.html"))
                                             (js/fetch (str url "missing.html"))
                                             (js/fetch (str url "page.html") #js {:method "POST"})
-                                            (js/fetch (str (re-find #"http://127\.0\.0\.1:\d+/" url) "page.html"))])
+                                            (js/fetch (str (re-find #"http://127\.0\.0\.1:\d+/" url) "page.html"))
+                                            (js/fetch (str url "page%00.html"))
+                                            (js/fetch (str url "page.html?preview=%E0%A4%A"))])
                        (.then (fn [responses]
-                                (let [[found missing posted unsecret] (array-seq responses)]
+                                (let [[found missing posted unsecret null-byte unreadable] (array-seq responses)]
                                   (is (= 200 (.-status found)))
                                   (is (= "text/html; charset=utf-8" (.get (.-headers found) "content-type")))
                                   (is (= "no-store" (.get (.-headers found) "cache-control")))
                                   (is (= 404 (.-status missing)))
                                   (is (= 405 (.-status posted)))
                                   (is (= 404 (.-status unsecret)) "the server answers nothing without its secret")
+                                  (is (= [400 400] [(.-status null-byte) (.-status unreadable)]) "an address that can't be read")
                                   (.text found))))
                        (.then (fn [text] (is (= "<h1>Orchard</h1>" text))))
                        (.finally close!))))

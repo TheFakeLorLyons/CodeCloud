@@ -271,15 +271,16 @@
 (defn- window-homes
   "Worked out twice a second as the cloud settles."
   [{:keys [state]} app windows now]
-  (let [{:keys [at positions for-windows]} (:homes @state)
+  (let [{:keys [at positions for-windows for-layout]} (:homes @state)
         window-keys (mapv (juxt :id :kind) windows)
+        layout (placement/current-layout app)
         refresh-milliseconds 500
         ;; World units before the first window and between windows.
         gap 40]
-    (if (and at (< (- now at) refresh-milliseconds) (= window-keys for-windows))
+    (if (and at (< (- now at) refresh-milliseconds) (= window-keys for-windows) (identical? layout for-layout))
       positions
       (let [computed (windows-state/home-positions windows (placement/box app) (/ 1 (camera/reading-pixels app)) gap)]
-        (swap! state assoc :homes {:at now :positions computed :for-windows window-keys})
+        (swap! state assoc :homes {:at now :positions computed :for-windows window-keys :for-layout layout})
         computed))))
 
 (defn- place-hole! [{:keys [^js hole kind]} position ^js camera units-per-pixel]
@@ -329,11 +330,12 @@
     (mapv #(* units-per-pixel %) (get windows-state/window-sizes kind))))
 
 (defn- fly-now!
-  "Up to one CSS pixel to a pixel. False when the window has no place yet."
+  "Up to one CSS pixel to a pixel. False when the window has no place yet,
+  or only one beside a cloud whose pages have yet to come."
   [{:keys [state]} app window-id]
   (boolean
    (when-let [{:keys [position kind]} (get-in @state [:windows window-id])]
-     (when position
+     (when (and position (:snapshot @(:state app)))
        (let [[width height] (world-size app kind)
              pixels-per-unit (min (camera/reading-pixels app) (camera/open-fitting-pixels-per-unit app width height))]
          (camera/fly-to! app position (camera/distance-for-pixels-per-unit app pixels-per-unit) 1.0)

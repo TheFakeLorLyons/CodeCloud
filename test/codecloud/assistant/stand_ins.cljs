@@ -1,6 +1,7 @@
 (ns codecloud.assistant.stand-ins
   "Stand-ins for an Anthropic and an OpenAI-style server. Each lists two
-  models, calls cloud_overview, then quotes its first line."
+  models, calls cloud_overview, then quotes its first line. The one for
+  DeepSeek also reasons, and refuses what comes back without that."
   (:require ["http" :as http]
             [clojure.string :as string]))
 
@@ -74,6 +75,17 @@
      [nil {"choices" [{"delta" {} "finish_reason" "tool_calls"}]}]
      [nil "[DONE]"]]))
 
+(defn- deepseek-events [messages]
+  (into [[nil {"choices" [{"delta" {"role" "assistant" "content" nil "reasoning_content" "Hm, "}}]}]
+         [nil {"choices" [{"delta" {"content" nil "reasoning_content" (str "message " (count messages) ".")}}]}]]
+        (openai-events messages)))
+
+(defn- without-reasoning?
+  "Whether DeepSeek would refuse the request, by its guide to thinking mode."
+  [body]
+  (and (seq (get body "tools"))
+       (some #(and (= "assistant" (get % "role")) (not (string? (get % "reasoning_content")))) (get body "messages"))))
+
 (defn- read-body [^js request on-body]
   (let [chunks #js []]
     (.on request "data" #(.push chunks %))
@@ -107,11 +119,16 @@
                      (= url "/openai/chat/completions") (send-events! response (openai-events (get body "messages")))
                      :else (send-json! response 404 {"error" {"message" "no such route"}}))
 
+                   (= url "/deepseek/chat/completions")
+                   (if (without-reasoning? body)
+                     (send-json! response 400 {"error" {"message" "The `reasoning_content` in the thinking mode must be passed back to the API."}})
+                     (send-events! response (deepseek-events (get body "messages"))))
+
                    :else (send-json! response 404 {"error" "no such route"}))))))
 
 (defn start!
-  "Resolves to {:port :requests :server}, the providers under /anthropic
-  and /openai. `requests` is an atom."
+  "Resolves to {:port :requests :server}, the providers under /anthropic,
+  /openai, and /deepseek. `requests` is an atom."
   []
   (js/Promise.
    (fn [fulfill _reject]

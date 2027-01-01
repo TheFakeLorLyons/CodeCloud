@@ -202,7 +202,7 @@
           close? (wait/until #(p/let [flying? (harness/flying? page)
                                       place (harness/screen-of page "orchard.util")]
                                 (and (not flying?) (harness/near-center? place)))
-                             8000)
+                             harness/glide-patience)
           back-to (dom/text page ".trail-back .trail-name")
           _ (dom/click! page ".trail-back")
           again (slide-becomes! page 1)]

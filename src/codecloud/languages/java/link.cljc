@@ -30,15 +30,12 @@
   [{:keys [path java-names]}]
   (or (:package java-names) (str "/" (source/directory-of path))))
 
-(defn- shared-folders [path other-path]
-  (count (take-while true? (map = (string/split path #"/") (string/split other-path #"/")))))
-
 (defn- nearest
   "The type in the file nearest to `path`, since projects in one cloud may
   each have a class of that name."
   [path types]
   (if (next types)
-    (first (sort-by (fn [[other-path]] [(- (shared-folders path other-path)) other-path]) types))
+    (first (sort-by (fn [[other-path]] [(- (source/shared-folders path other-path)) other-path]) types))
     (first types)))
 
 ;; What all files say together
@@ -47,7 +44,7 @@
   "{:types {qualified-name [type]} :members {type {own-name member}} :files
   {path java-names} :packages #{name}}. :inherited fills in as types are asked
   about."
-  [java-files _manifests]
+  [java-files _manifests _settings]
   (reduce (fn [project {:keys [path definitions java-names] :as facts}]
             (let [package (package-of facts)]
               (reduce (fn [project {:keys [kind] defined :name}]

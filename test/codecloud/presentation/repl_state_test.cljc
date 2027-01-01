@@ -7,18 +7,18 @@
 
 (def ^:private snapshot
   {:id :working-tree
-   :namespaces {"app.core" {:id "app.core" :name "app.core" :kind :namespace :language :clojure :importance 1.0
+   :namespaces {"app.core" {:id "app.core" :name "app.core" :kind :namespace :namespace "app.core" :language :clojure :importance 1.0
                             :files [{:path "src/app/core.clj" :dialect "clj"}] :requires ["app.db" "app.util"]}
-                "app.db" {:id "app.db" :name "app.db" :kind :namespace :language :clojure :importance 0.6
+                "app.db" {:id "app.db" :name "app.db" :kind :namespace :namespace "app.db" :language :clojure :importance 0.6
                           :files [{:path "src/app/db.clj" :dialect "clj"}] :requires ["app.util"]
                           :definitions [{:name "add" :kind :function :line 2 :end-line 3 :path "src/app/db.clj"}]}
-                "app.util" {:id "app.util" :name "app.util" :kind :namespace :language :clojure :importance 0.8
+                "app.util" {:id "app.util" :name "app.util" :kind :namespace :namespace "app.util" :language :clojure :importance 0.8
                             :files [{:path "src/app/util.cljc" :dialect "cljc"}] :requires []}
-                "app.ui" {:id "app.ui" :name "app.ui" :kind :namespace :language :clojure :importance 0.3
+                "app.ui" {:id "app.ui" :name "app.ui" :kind :namespace :namespace "app.ui" :language :clojure :importance 0.3
                           :files [{:path "src/app/ui.cljs" :dialect "cljs"}] :requires ["app.util" "app.core"]}
-                "app.loop-a" {:id "app.loop-a" :name "app.loop-a" :kind :namespace :language :clojure :importance 0.2
+                "app.loop-a" {:id "app.loop-a" :name "app.loop-a" :kind :namespace :namespace "app.loop-a" :language :clojure :importance 0.2
                               :files [{:path "src/app/loop_a.clj" :dialect "clj"}] :requires ["app.loop-b"]}
-                "app.loop-b" {:id "app.loop-b" :name "app.loop-b" :kind :namespace :language :clojure :importance 0.2
+                "app.loop-b" {:id "app.loop-b" :name "app.loop-b" :kind :namespace :namespace "app.loop-b" :language :clojure :importance 0.2
                               :files [{:path "src/app/loop_b.clj" :dialect "clj"}] :requires ["app.loop-a" "app.util"]}
                 "web/page.js" {:id "web/page.js" :name "web/page.js" :kind :file :importance 0.1
                                :files [{:path "web/page.js"}] :requires []}}
@@ -283,7 +283,10 @@
           (let [answered (:state (event-runs/handle-all state [[:host {:type :host/repl-output :tab "tab-1" :id "eval-0" :value "3" :ns "app.db"}]
                                                                [:host {:type :host/repl-output :tab "tab-1" :id "eval-0" :status ["done"]}]]))]
             (is (= {:status :value :text "3"} (result-of answered)))
-            (is (empty? (:inline-results (:state (ui-state/handle answered [:edit :type " "])))))))
+            (is (empty? (:inline-results (:state (ui-state/handle answered [:edit :type " "])))))
+            (is (= {:status :value :text "3"} (result-of (:state (ui-state/handle answered [:repl-close-tab "tab-1"])))))))
+        (testing "one still waited for goes with its tab"
+          (is (empty? (:inline-results (:state (ui-state/handle state [:repl-close-tab "tab-1"]))))))
         (testing "an error shows its message, and a request that never reached a server says so"
           (is (= {:status :error :text "Divide by zero"}
                  (result-of (:state (event-runs/handle-all
@@ -495,6 +498,21 @@
     (testing "in another namespace, the namespaces defining it"
       (let [elsewhere (:state (event-runs/handle-all (loaded) [[:toggle-repl] [:click-namespace "app.core"] [:repl-submit "(add 1 2)"]]))]
         (is (= [:info "add is defined in app.db."] (last (replied elsewhere "Could not resolve symbol: add\n"))))))
+    (testing "from a copy of the project, the copy's own file, and the copy that code moves into"
+      (let [copied (fn [page-id path] (assoc (get-in snapshot [:namespaces page-id]) :id path :name path :files [{:path path :dialect "clj"}]))
+            [old-core old-db] ["old/src/app/core.clj" "old/src/app/db.clj"]
+            with-copy (update snapshot :namespaces assoc old-core (copied "app.core" old-core) old-db (copied "app.db" old-db))
+            in-the-copy (after-all (connected (after-all ui-state/initial-state
+                                                         [[:host {:type :host/snapshot :snapshot with-copy}] [:toggle-repl]])
+                                              "tab-1")
+                                   [[:click-namespace old-core] [:repl-submit "(in-ns 'app.db)"]
+                                    [:host {:type :host/repl-output :tab "tab-1" :id "eval-0" :value "" :ns "app.db" :status ["done"]}]
+                                    [:repl-submit "(add 1 2)"]
+                                    [:host {:type :host/repl-output :tab "tab-1" :id "eval-1" :err "Unable to resolve symbol: add"}]])]
+        (is (= old-db (get-in in-the-copy [:repl :sessions "tab-1" :ns-path])))
+        (is (= [:info (str "add is defined in old/src/app/db.clj, which this REPL has not loaded. "
+                           "Ctrl+Alt+C Enter on its page loads it, as does the load button above.")]
+               (last (log-of in-the-copy "tab-1"))))))
     (testing "a symbol the cloud does not define gets none"
       (is (= :err (first (last (replied submitted "Unable to resolve symbol: subtract in this context\n"))))))))
 

@@ -286,19 +286,21 @@
 ;; Source text
 
 (defn- source-keys-of
-  "{:source-keys :drawn-keys}, kept while the snapshot shows."
-  [app snapshot]
-  (let [{kept-for :snapshot :as kept} (:source-keys @(:frame app))]
-    (if (identical? kept-for snapshot)
+  "{:source-keys :drawn-keys}, kept until the snapshot or the layers change."
+  [app {:keys [snapshot active-layers] :as state}]
+  (let [{kept-for :snapshot kept-layers :active-layers :as kept} (:source-keys @(:frame app))]
+    (if (and (identical? kept-for snapshot) (= kept-layers active-layers))
       kept
       (let [source-keys (into {}
                               (map (fn [namespace-id] [namespace-id (file-texts/source-key snapshot namespace-id)]))
                               (keys (:namespaces snapshot)))
             computed {:snapshot snapshot
+                      :active-layers active-layers
                       :source-keys source-keys
                       :drawn-keys (into {}
                                         (map (fn [[namespace-id node]]
-                                               [namespace-id (shown/drawn-source-key (get source-keys namespace-id) node)]))
+                                               [namespace-id (shown/drawn-source-key (get source-keys namespace-id)
+                                                                                     (shown/drawn-node state node))]))
                                         (:namespaces snapshot))}]
         (swap! (:frame app) assoc :source-keys computed)
         computed))))
@@ -348,28 +350,29 @@
   for a page being edited, shown as committed, or side by side."
   [app]
   (let [{:keys [snapshot sources buffers committed-view] :as state} @(:state app)
-        {:keys [source-keys]} (source-keys-of app snapshot)
+        {:keys [source-keys]} (source-keys-of app state)
         {:keys [side-by-side-pages]} @(:frame app)
         edited? (and (seq buffers) (= :working-tree (:id snapshot)))]
     (fn [namespace-id]
       (when-let [source-key (get source-keys namespace-id)]
         (let [files (get sources source-key)
-              node (get-in snapshot [:namespaces namespace-id])]
+              node (get-in snapshot [:namespaces namespace-id])
+              drawn-node (shown/drawn-node state node)]
           (if-let [side-by-side (get side-by-side-pages namespace-id)]
             (when (:source-key side-by-side) side-by-side)
             (or (when (and files (= namespace-id (:namespace-id committed-view)))
                   (committed-source app committed-view node files buffers))
                 (when edited?
-                  (editing-view/edited-source app namespace-id node files buffers))
+                  (editing-view/edited-source app namespace-id drawn-node files buffers))
                 (when files
                   (with-host-tokens state
-                    (with-change-bases {:source-key (shown/drawn-source-key source-key node) :files files} node)
+                    (with-change-bases {:source-key (shown/drawn-source-key source-key drawn-node) :files files} drawn-node)
                     node)))))))))
 
 (defn- drawn-key-lookup
   "(fn [namespace-id]) giving the key of the source a page draws."
-  [app snapshot]
-  (let [{:keys [drawn-keys]} (source-keys-of app snapshot)
+  [app state]
+  (let [{:keys [drawn-keys]} (source-keys-of app state)
         {:keys [side-by-side-pages]} @(:frame app)]
     (if (seq side-by-side-pages)
       (fn [namespace-id]
@@ -581,7 +584,7 @@
                                                 :up up
                                                 :positions (placement/targets app)
                                                 :source-of (source-lookup app)
-                                                :source-key-of (drawn-key-lookup app (:snapshot state))
+                                                :source-key-of (drawn-key-lookup app state)
                                                 :hovered-id (:hovered-id state)
                                                 :focus-distance (navigation/distance (:controller app))}))]
     (request-wanted-sources! app now wanted-ids)))

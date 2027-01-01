@@ -101,7 +101,7 @@
 
 (def ^:private display-switches
   "Under HUD appearance. `on?` takes the state."
-  [{:class "names-only-toggle" :label "Show names only (N)" :event [:toggle-display-mode]
+  [{:class "names-only-toggle" :label "Show names only (M)" :event [:toggle-display-mode]
     :on? #(= :names (:display-mode %))}
    {:class "hide-lines-toggle" :label "Hide the dependency lines (L)" :event [:toggle :lines-hidden?] :on? :lines-hidden?
     :title "Draws the pages alone, which is lighter on a large cloud. The inspector still lists what each page uses."}

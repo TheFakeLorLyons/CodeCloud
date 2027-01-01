@@ -5,10 +5,13 @@
             [codecloud.assistant.providers :as providers]
             [codecloud.io.task :as task]))
 
-(defn- parsed-json [text]
-  (try
-    (js->clj (js/JSON.parse text))
-    (catch :default _error nil)))
+(defn- parsed-json
+  "`otherwise` for what can't be read, nil without it."
+  ([text] (parsed-json text nil))
+  ([text otherwise]
+   (try
+     (js->clj (js/JSON.parse text))
+     (catch :default _error otherwise))))
 
 (defn- fetch!
   "Rejects with the provider's own words."
@@ -67,11 +70,16 @@
                                                 (swap! state update :reply fold parsed)))))
                               (fn [_] (providers/completed (:reply @state)))))))))
 
-(defn- with-input [{:keys [input input-json] :as call}]
-  (let [parsed (or input (parsed-json (or input-json "{}")) {})]
-    (assoc call
-           :input (if (map? parsed) parsed {})
-           :input-json (or input-json (js/JSON.stringify (clj->js parsed))))))
+(defn- with-input
+  "Without :input when that can't be read, as when the reply was cut off in
+  it. What goes back to the provider then reads as empty."
+  [{:keys [input input-json] :as call}]
+  (let [found (or input (parsed-json (or input-json "{}") :unreadable))]
+    (if (= :unreadable found)
+      (assoc call :input nil :input-json "{}")
+      (assoc call
+             :input (if (map? found) found {})
+             :input-json (or input-json (js/JSON.stringify (clj->js found)))))))
 
 (defn- result-text [result]
   (let [texts (keep #(when (= "text" (get % "type")) (get % "text")) (get result "content"))]
@@ -84,11 +92,14 @@
   (let [revise! (fn [change & arguments]
                   (on-change (apply swap! conversation change arguments)))]
     (letfn [(run-call! [{:keys [id input] tool-name :name}]
-              (task/then (if (stopped?)
-                           (task/resolved {:text "The person stopped the question before this ran." :error? true})
-                           (-> (run-tool! tool-name input)
-                               (task/then (fn [result] {:text (result-text result) :error? (true? (get result "isError"))}))
-                               (task/recover (fn [error] {:text (str "The tool failed: " (task/error-text error)) :error? true}))))
+              (task/then (cond
+                           (stopped?) (task/resolved {:text "The person stopped the question before this ran." :error? true})
+                           (nil? input) (task/resolved {:text (str "This did not run, since its input could not be read. Your reply "
+                                                                   "was probably cut off for its length, so send less at a time.")
+                                                        :error? true})
+                           :else (-> (run-tool! tool-name input)
+                                     (task/then (fn [result] {:text (result-text result) :error? (true? (get result "isError"))}))
+                                     (task/recover (fn [error] {:text (str "The tool failed: " (task/error-text error)) :error? true}))))
                          (fn [outcome]
                            (-> outcome
                                (update :text conversation/clipped-result)
@@ -110,7 +121,9 @@
                 :else
                 (-> (ask! (:turns @conversation))
                     (task/then (fn [reply]
-                                 (let [calls (mapv with-input (:tool-calls reply))]
+                                 ;; A call has to be answered, and none of a reply that
+                                 ;; failed midway is.
+                                 (let [calls (if (:error reply) [] (mapv with-input (:tool-calls reply)))]
                                    (revise! conversation/replied (assoc reply :tool-calls calls))
                                    (cond
                                      (:error reply) (revise! conversation/noted (:error reply))

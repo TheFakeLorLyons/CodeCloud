@@ -195,18 +195,33 @@
     :else (common/log! session (str "Ignored the preference " preference))))
 
 (defmethod common/handle-message :view/save-view [{:keys [document] :as session} {view-name :name :keys [selection]}]
-  (let [text (source/normalize-text (documents/document-text document))
-        {:keys [line column error] :as insertion} (config/view-insertion text view-name selection)]
+  (let [current-text (source/normalize-text (documents/document-text document))
+        {:keys [span text replaced? error]} (config/view-edit current-text view-name selection)]
     (if error
       (common/post-notice! session error)
-      (-> (documents/insert-and-save! document line column
-                                      (cond-> (:text insertion)
-                                        (documents/crlf-document? document) (string/replace "\n" "\r\n")))
+      (-> (documents/replace-ranges! [[document span text]])
+          (task/then (fn [applied?] (and applied? (documents/save-document! document))))
           (task/then (fn [saved?]
                        (common/post-notice! session (if saved?
-                                               (str "Saved the view " (pr-str view-name) " in the cloud file.")
+                                               (str (if replaced? "Replaced" "Saved") " the view " (pr-str view-name) " in the cloud file.")
                                                "VS Code did not save the view."))))
           (task/recover (fn [error] (common/post-notice! session (str "Saving the view failed: " (task/error-text error)))))))))
+
+(defn catch-up!
+  "Resolves once the view has handled what reached it, or at once when the
+  cloud isn't in front."
+  [{:keys [panel state] :as session}]
+  (if (and (:ready? @state) (panels/panel-active? panel))
+    (js/Promise. (fn [fulfill _reject]
+                   (swap! state update :catching-up conj fulfill)
+                   (common/post! session (protocol/message :host/catch-up {}))))
+    (task/resolved nil)))
+
+(defmethod common/handle-message :view/caught-up [{:keys [state]} _message]
+  (let [waiting (:catching-up @state)]
+    (swap! state dissoc :catching-up)
+    (doseq [fulfill! waiting]
+      (fulfill! nil))))
 
 (defmethod common/handle-message :view/log [session {:keys [message]}]
   (common/log! session message))
@@ -261,9 +276,8 @@
     [(documents/on-document-change! (fn [changed text-changed?]
                                       (if (same-path? (documents/document-path changed) cloud-file)
                                         (when-not (documents/document-dirty? changed) (reload!))
-                                        (do (editing-messages/follow-edited-document! session changed text-changed?)
-                                            (when text-changed?
-                                              (choice-messages/notice-undo! session))))))
+                                        (editing-messages/follow-edited-document! session changed text-changed?))))
+     (documents/on-document-edit! (fn [_changed {:keys [reason]}] (choice-messages/notice-undo! session (= :undo reason))))
      (documents/on-document-save! (fn [saved]
                                     (editing-messages/follow-edited-document! session saved false)
                                     (when (same-path? (documents/document-path saved) (path/join root-directory "deps.edn"))

@@ -103,6 +103,20 @@
                  (every? (fn [[thing-name places]] (some #(string/includes? (line-of %) thing-name) places)) found))
             found)))
 
+(defn- ends-by-itself []
+  (let [folder (path/join (job/work-directory) "ending")
+        ends-with (fn [exit-value]
+                    (let [script (path/join folder (str "exit-" exit-value ".py"))
+                          model (path/join folder (str "exit-" exit-value ".glb"))]
+                      (fs/mkdirSync folder #js {:recursive true})
+                      (fs/writeFileSync script (str "import sys\nimport bpy\nbpy.ops.mesh.primitive_cube_add()\nsys.exit(" exit-value ")\n"))
+                      (child-process/spawnSync "blender" #js ["--background" "--python" (path/join (job/root) "runners/blender.py")
+                                                              "--" folder script model]
+                                               #js {:input ""})
+                      (fs/existsSync model)))
+        built (into {} (map (juxt identity ends-with)) ["None" "0" "3"])]
+    (check! "a script that ends itself has a model unless it ends with an error" (= {"None" true "0" true "3" false} built) built)))
+
 (defn- lighthouse []
   (p/let [project (fixtures/copy! "test/e2e/fixtures/demo" "with-lighthouse")
           folder (path/join project "lighthouse-scene")
@@ -153,5 +167,6 @@
            _ (garden page frame folder)]
      (if (blender-installed?)
        (do (names-its-lines)
+           (ends-by-itself)
            (lighthouse))
        (println "Blender isn't installed, so the lighthouse is left out.")))))

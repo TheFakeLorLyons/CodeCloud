@@ -13,6 +13,14 @@
   [^js event]
   (and (or (.-ctrlKey event) (.-metaKey event)) (not (.-altKey event))))
 
+(defn composing-key?
+  "Whether the key goes to an input method, as the Enter that takes the word
+  it offers does."
+  [^js event]
+  (let [;; What browsers report as the key code then, Safari for that Enter too.
+        composition-key-code 229]
+    (or (.-isComposing event) (= composition-key-code (.-keyCode event)))))
+
 (defn committed-key?
   "The inspect key with Shift."
   [^js event]
@@ -146,11 +154,9 @@
 
 (defn- key-down! [dispatch typing ^js event]
   (let [{:keys [composing? chord-waiting?]} @typing
-        on-mac? (mac?)
-        ;; What browsers report as the key code while an input method composes.
-        composition-key-code 229]
+        on-mac? (mac?)]
     (cond
-      (or composing? (.-isComposing event) (= composition-key-code (.-keyCode event))) nil
+      (or composing? (composing-key? event)) nil
 
       ;; The second key belongs to the chord, as in VS Code.
       chord-waiting?

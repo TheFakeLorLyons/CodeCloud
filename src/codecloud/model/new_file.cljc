@@ -1,6 +1,7 @@
 (ns codecloud.model.new-file
   "What a file made from the cloud starts as."
   (:require [clojure.string :as string]
+            [codecloud.model.ns-form :as ns-form]
             [codecloud.model.source :as source]))
 
 (def ^:private namespace-extensions #{"clj" "cljs" "cljc"})
@@ -15,20 +16,14 @@
           (some #{".."} (string/split path #"[/\\]"))) "Give a path inside the cloud's folder."
       (re-find #"[/\\]$" path) "End the path with the file's name.")))
 
-(defn- without-extension [path]
-  (string/replace path #"\.[^./]+$" ""))
-
-(defn- namespace-path [namespace-name]
-  (-> namespace-name (string/replace "-" "_") (string/replace "." "/")))
-
 (defn source-roots
   "The folders the Clojure namespaces sit below, the deepest first."
   [snapshot]
-  (->> (for [[_ {namespace-name :name :keys [files]}] (:namespaces snapshot)
+  (->> (for [[_ {declared :namespace :keys [files]}] (:namespaces snapshot)
              {:keys [path]} files
-             :when (and namespace-name (contains? namespace-extensions (source/file-extension path)))
-             :let [stem (without-extension path)
-                   tail (namespace-path namespace-name)]
+             :when (and declared (contains? namespace-extensions (source/file-extension path)))
+             :let [stem (source/without-extension path)
+                   tail (ns-form/namespace-path declared)]
              :when (string/ends-with? stem tail)
              :let [root (subs stem 0 (- (count stem) (count tail)))]
              :when (or (= "" root) (string/ends-with? root "/"))]
@@ -37,7 +32,7 @@
        (sort-by count >)))
 
 (defn namespace-name [snapshot path]
-  (let [stem (without-extension path)
+  (let [stem (source/without-extension path)
         root (or (some #(when (string/starts-with? stem %) %) (source-roots snapshot))
                  (re-find #"^(?:src|test|dev)/" stem)
                  "")]

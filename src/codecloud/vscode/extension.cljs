@@ -266,6 +266,10 @@
         push! (fn [item] (.push (.-subscriptions context) item))
         git-wait-milliseconds 2500]
     (reset! running-host host)
+    (prompts/open-boxes-after! (fn []
+                                 (if-let [active @(:active-session host)]
+                                   (session/catch-up! active)
+                                   (task/resolved nil))))
     (push! (:channel host))
     (push! (:disposable (:index host)))
     (api/set-context! "codecloud.zoomedOut" false)

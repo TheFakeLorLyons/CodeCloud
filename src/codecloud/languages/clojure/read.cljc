@@ -1,7 +1,8 @@
 (ns codecloud.languages.clojure.read
   "Reads Clojure through codecloud.model.parse, and adds the JavaScript
   modules, Java classes, and scripts a namespace reaches."
-  (:require [codecloud.languages.clojure.resolve :as resolve]
+  (:require [codecloud.languages.clojure.link :as link]
+            [codecloud.languages.clojure.resolve :as resolve]
             [codecloud.languages.shell.read :as shell]
             [codecloud.model.parse :as parse]))
 
@@ -26,4 +27,4 @@
            :unit-id (or (:namespace facts) path)
            :imports (interop-imports facts))))
 
-(def adapter {:read read-namespace :index resolve/index :resolvers resolve/resolvers})
+(def adapter {:read read-namespace :link link/with-pages :index resolve/index :resolvers resolve/resolvers})

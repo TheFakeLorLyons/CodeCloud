@@ -114,7 +114,7 @@
                                                       (fn [_changed] (common/debounce! session [:window id] settle-milliseconds send!))))
     (send!)))
 
-(defn- load-as-listed! [{:keys [root-directory state] :as session} {:keys [id source] :as window} models]
+(defn- load-as-listed! [{:keys [root-directory] :as session} {:keys [id source] :as window} models]
   (let [listed (some #(when (= source (:file %)) %) models)
         maker (makers/maker-of (or listed {:file source}))]
     (cond
@@ -128,8 +128,7 @@
 
       :else (task/then (allowed! session maker source)
                        (fn [allowed?]
-                         ;; The window may have closed meanwhile.
-                         (when (and allowed? (get-in @state [:windows id]))
+                         (when (and allowed? (common/window-open? session id))
                            (keep-building! session window maker)))))))
 
 (defn load!

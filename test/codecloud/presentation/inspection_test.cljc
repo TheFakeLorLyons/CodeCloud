@@ -45,6 +45,8 @@
                   (when-let [{:keys [name start end text]} (inspection/name-at (highlight/tokenize-lines language-id lines)
                                                                                [line column] language-id)]
                     [name start end text]))]
+    (is (= ["step'" 1 6 "step'"] (name-at :clojure ["(step' x)"] 0 2)) "a Clojure name may hold a quote")
+    (is (= ["step" 7 11 "step"] (name-at :clojure ["(run #'step 'x)"] 0 8)) "but begins with none")
     (is (= [".cell" 12 16 "cell"] (name-at :html ["<p class=\"a cell\">carve</p>"] 0 13)) "one class of several")
     (is (nil? (name-at :html ["<p class=\"a cell\">carve</p>"] 0 20)) "a page's words name nothing")
     (is (= ["carve" 0 5 "carve"] (name-at :html ["<script>" "carve();" "</script>"] 1 2)) "but its scripts' do")

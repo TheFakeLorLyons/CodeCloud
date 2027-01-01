@@ -3,7 +3,8 @@
   Shift+Enter starts a line, and Escape leaves the box."
   (:require [clojure.string :as string]
             [codecloud.render.dom :as dom]
-            [codecloud.render.icons :as icons]))
+            [codecloud.render.icons :as icons]
+            [codecloud.render.typing :as typing]))
 
 (defn input
   "The text area of the box in `root`."
@@ -43,7 +44,9 @@
                     (.preventDefault event)
                     (.stopPropagation event))]
     (cond
-      (and (= "Enter" (.-key event)) (not (.-shiftKey event)) (not (.-isComposing event)))
+      (typing/composing-key? event) nil
+
+      (and (= "Enter" (.-key event)) (not (.-shiftKey event)))
       (do (answered!)
           (submit! send! event))
 

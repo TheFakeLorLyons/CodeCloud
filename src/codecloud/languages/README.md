@@ -120,7 +120,7 @@ An import names its resolver and the names it `:binds`, each `{:local :name}`, w
 
 **Project files.** The adapter's `:manifests` are the files that guide its imports and are never pages, such as a `package.json`, each with its reader.
 
-**The link.** An adapter's `:link` takes its own files' facts and the manifests, and returns the facts it changes. R's gives each file the scopes it `:shares-in` and `:sees`, since a package's files use one another's names without an import. Rust's follows paths such as `crate::level::draw()` through the tree of modules, and Java's follows names such as `level.draw()` through packages, supertypes, and the types of fields. [links.cljc](links.cljc) holds what those two share, for a language whose code leads to files by the names it writes. C's puts each header beside its source. A look's `:sourced-share-names?` shares the names of scripts that one script sources, without a link.
+**The link.** An adapter's `:link` takes its own files' facts, the manifests, and the cloud file's settings, and returns the facts it changes. R's gives each file the scopes it `:shares-in` and `:sees`, since a package's files use one another's names without an import. Rust's follows paths such as `crate::level::draw()` through the tree of modules, and Java's follows names such as `level.draw()` through packages, supertypes, and the types of fields. [links.cljc](links.cljc) has `following` for these two, for a language whose code leads to files by the names it writes, and `keeping` for any link that should keep what an edit leaves alone. C's puts each header beside its source. Clojure's tells apart the files that declare the same namespace, as those of a project and its copy, leads each requirement to the nearest, and reads the setting `:main-folder` for which of them has the namespace's name. A look's `:sourced-share-names?` shares the names of scripts that one script sources, without a link.
 
 **Names.** [names.cljc](names.cljc) says what a language's `naming` holds. Counting uses, listing them, and jumping from one all read names there.
 
@@ -128,12 +128,12 @@ An import names its resolver and the names it `:binds`, each `{:local :name}`, w
 
 **A syntax tree.** C and C++ are read through tree-sitter. A look's `:grammar` names a file in `grammars`, which the build copies, and the options a reader takes then hold `:parse-tree`.
 
-Clojure's reader stands apart. `codecloud.model.parse` reads its forms, and the graph and the counts of uses know its namespaces by name.
+Clojure's reader stands apart. `codecloud.model.parse` reads its forms, and the counts of uses know its namespaces by name.
 
 ## What keeps it fast
 
 - The view loads the looks and never the readers, so a look requires no `read.cljc`, `resolve.cljc`, or `link.cljc`, which a test checks.
-- A reader runs on threads of its own, once for each file. The link runs at every change, so a slow one should keep what an edit leaves alone, as `following` in `links.cljc` does.
+- A reader runs on threads of its own, once for each file. The link runs at every change, so a slow one should keep what an edit leaves alone, as those in `links.cljc` do.
 - The threads' script is compiled with `:advanced`, which renames what it can. Hint what a reader calls on a JavaScript library with `^js`, or the name is lost.
 
 ## What the tests check

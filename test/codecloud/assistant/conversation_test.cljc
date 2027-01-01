@@ -17,6 +17,15 @@
     (is (= [(:turns answered) "The key is refused."] ((juxt :turns :said) (conversation/noted answered "The key is refused.")))
         "the model isn't told what CodeCloud says of it")))
 
+(deftest a-model-goes-on-only-in-its-own-conversation
+  (let [begun (-> conversation/empty-conversation
+                  (conversation/for-model "deepseek-flash")
+                  (conversation/asked "What uses clamp?")
+                  (conversation/replied {:text "Two pages." :tool-calls [] :reasoning "Look at its uses."}))]
+    (is (= [nil "Look at its uses."] (map :reasoning (:turns begun))) "with the reasoning that has to go back")
+    (is (= begun (conversation/for-model begun "deepseek-flash")))
+    (is (= {:turns [] :said nil :model "test-chat"} (conversation/for-model begun "test-chat")))))
+
 (deftest results-and-prompts
   (is (string/ends-with? (conversation/clipped-result (apply str (repeat (inc conversation/most-result-characters) "x")))
                          "[The result went on; ask for less to see the rest.]"))

@@ -66,4 +66,4 @@
   (let [requirements (:requirements (ns-form/namespace-declaration
                                      '(ns a (:require [b.c :as c :refer [x y] :rename {y why}]))))]
     (is (= {"c" "b.c"} (ns-form/alias-table requirements)))
-    (is (= {"x" "b.c/x" "why" "b.c/y"} (ns-form/refer-table requirements)))))
+    (is (= {"x" ["b.c" "x"] "why" ["b.c" "y"]} (ns-form/refer-table requirements)))))

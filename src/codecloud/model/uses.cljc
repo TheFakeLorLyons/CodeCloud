@@ -87,7 +87,7 @@
                     (= path declared-path) (without-declaration definition)))]
     (cond
       (not= :clojure file-language) (by-name)
-      (clojure-namespace? page) (parse/uses-of path text (:name page) definition-name)
+      (clojure-namespace? page) (parse/uses-of path text (:namespace page) definition-name)
       :else (let [targets (module-targets path text (map :path (:files page)))]
               (if (seq targets)
                 (->> targets

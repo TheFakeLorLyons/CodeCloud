@@ -26,8 +26,8 @@
 
   :read       (fn [path text options]) giving codecloud.model.facts. `options`
               hold :flags, :complection, and :parse-tree
-  :link       (fn [file-facts manifests]) giving the facts it changes, for
-              what files say of one another. See `linked`
+  :link       (fn [file-facts manifests settings]) giving the facts it
+              changes, for what files say of one another. See `linked`
   :manifests  {file-name (fn [text])} for project files that guide imports,
               each giving a map with a :kind
   :index      (fn [index]) giving what its resolvers need added to
@@ -57,13 +57,13 @@
 (defn linked
   "Runs each language's :link once every file and manifest is known. It
   runs at every change, so a slow one should keep what an edit leaves
-  alone."
-  [file-facts manifests]
+  alone. `settings` are those of the cloud file that `snapshot/build` takes."
+  [file-facts manifests settings]
   (let [changed (into {}
                       (for [[language-id own-files] (group-by (comp catalog/loading :language) file-facts)
                             :let [link (get-in adapters [language-id :link])]
                             :when link
-                            facts (link own-files manifests)]
+                            facts (link own-files manifests settings)]
                         [(:path facts) facts]))]
     (if (empty? changed)
       file-facts

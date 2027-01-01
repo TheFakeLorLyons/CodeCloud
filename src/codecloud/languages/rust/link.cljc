@@ -585,7 +585,7 @@
      (:owners rust-paths)
      (mapv without-line (:aliases rust-paths))]))
 
-(defn- modules-and-members [rust-files manifests]
+(defn- modules-and-members [rust-files manifests _settings]
   (let [tree (crate-tree rust-files manifests)]
     {:tree tree :members (with-aliased (members-by-type tree rust-files) tree rust-files)}))
 

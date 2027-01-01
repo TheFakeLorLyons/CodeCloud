@@ -17,6 +17,8 @@ A tour is a slideshow of code on a whiteboard in CodeCloud. It is one EDN file w
    :say   "Write to one file, then rename it."}]}
 ```
 
+An agent that isn't connected to CodeCloud writes its name beside the title, as `:agent "Codex"`, when it makes a tour and when it takes one up. The tour's card then tells the person that it is there. One that is connected doesn't need to.
+
 Each map in `:cards` is a slide. Its `:code` stands on the left of the board and the rest on a card to the right. A card with neither `:code` nor a `:view` has the board to itself.
 
 | Key | Holds |
@@ -160,7 +162,7 @@ What the person picks goes to a file beside the tour, `saving.answers.edn` for `
 
 `:picked` is `:accept`, `:modify`, `:reject`, or the label of an option. After `:modify`, or with `:modified? true`, the person may have gone on editing, so read the file for the final text. A card that isn't there is still open, and a tour that was only looked at has no answers file. CodeCloud writes this file, so leave it alone. When you change what a card offers, what was picked on it is dropped.
 
-After you change a tour that is open, `:problems` in the same map tells what is wrong with it. `{:line 12 :message "…"}` is a mistake in the file, and `{:card "Who saves" :message "…"}` a card that doesn't fit the code. Once they are mended, `:problems` is gone.
+After you change a tour that is open, `:problems` in the same map tells what is wrong with it. `{:line 12 :message "…"}` is a mistake in the file, and `{:card "Who saves" :message "…"}` a card that doesn't fit the code. Once they are mended, `:problems` is gone. Waiting, as described below, doesn't tell you of it, so look a few seconds after your change, before you end your turn.
 
 ## Talking on the cards
 
@@ -192,19 +194,29 @@ Once a change was made, the next one on the same card starts from the code as it
 
 ## Waiting for what they do next
 
-The first line of the answers file says when it was written. To hear of the next thing the person picks or types, start a command in the background that ends once that time is gone, and end your turn:
+Many people only want to read a tour, so don't wait unless the person wants you to listen. They say so in words of their own, as "I'll answer on the cards" or "go through it with me", or by asking you from a card. Ask them when you can't tell. Unless they know it, tell them in a line that you can. When they have had enough, stop the command below.
+
+The first line of the answers file says when the person last picked or typed something, once they have. To hear of the next time, start a command in the background that ends once that time is gone, and end your turn:
 
 ```bash
 while grep -q '2026-12-26T03:33:52.781Z' tours/saving.answers.edn; do sleep 1; done
 ```
 
-Before there is an answers file, wait for it to appear:
+While that line has no time, or there is no answers file yet, wait for one:
 
 ```bash
-until [ -e tours/saving.answers.edn ]; do sleep 1; done
+until grep -qs '^;;.*, as of [0-9T:.-]*Z\. ' tours/saving.answers.edn; do sleep 1; done
 ```
 
-When the command ends, read the file, answer, and wait again with the time it has now. An agent that can't run commands in the background asks the person to tell it when to go on.
+When the command ends, read the file, answer, and wait again with the time it had when you read it. What the person does while you answer then wakes you at once. The time stays the same for what you do yourself.
+
+Waiting costs nothing, but each step you take once awake sends your model the whole conversation again. So take few:
+
+- Start the next wait in the same step as your answer, and end your turn. Never have two running.
+- A pick often asks nothing of you, since CodeCloud has made the change already. Then only wait again, without a word.
+- When your conversation is long already, tell the person once that a new one could give the tour from here for much less. The tour's file and its answers hold all that it needs.
+
+An agent that can't run commands in the background asks the person to tell it when to go on.
 
 ## With CodeCloud's tools
 
@@ -214,7 +226,7 @@ An agent connected to CodeCloud has tools for all of this, and needs to write no
 | --- | --- |
 | `tour_cards` | Begins a tour, adds slides, or alters the ones of the same title, where what you leave out stays as it is. It refuses slides that don't fit the code, with the reason, and says how many lines each one shows |
 | `tour_changes` | Writes the tour of what differs from the last commit, and lists its slides with their length for you to add why |
-| `tour_view` | Tells which slide the person is on, with its code and what they selected, what they picked and typed, how long each slide is, and which command to wait with |
+| `tour_view` | Tells which slide the person is on, with its code and what they selected, what they picked and typed, how long each slide is, and which command to wait with. Pass it `listen` as true once the person wants you to hear them, and as false once they don't |
 | `tour_answer` | Answers on a card |
 
 They write in the same files, so you can use both ways.

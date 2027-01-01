@@ -1,6 +1,7 @@
 (ns codecloud.model.ns-form
   "Reads ns forms and top-level requires into requirement maps."
-  (:require [codecloud.model.forms :as forms]))
+  (:require [clojure.string :as string]
+            [codecloud.model.forms :as forms]))
 
 (defn- libspec? [form]
   (or (symbol? form)
@@ -136,6 +137,12 @@
                                  (keep #(if (keyword? %) % (unquote-form %))
                                        (rest form))))))
 
+(defn namespace-path
+  "Where Clojure looks for a namespace in a source folder, but for the
+  extension."
+  [namespace-name]
+  (-> namespace-name (string/replace "-" "_") (string/replace "." "/")))
+
 (defn alias-table
   "{alias namespace}."
   [requirements]
@@ -145,7 +152,7 @@
         requirements))
 
 (defn refer-table
-  "{name qualified-name}."
+  "{name [namespace name-there]}."
   [requirements]
   (into {}
         (mapcat (fn [{:keys [refers renames target]}]
@@ -154,6 +161,6 @@
                                             renames)]
                     (map (fn [referred-name]
                            [(get local-name-of referred-name referred-name)
-                            (str target "/" referred-name)])
+                            [target referred-name]])
                          refers))))
         requirements))

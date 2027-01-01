@@ -12,6 +12,12 @@
 
 (def ^:private changed-path "src/orchard/util.clj")
 
+(def ^:private typed-in-page
+  "Another, since a page that was typed in keeps its own text."
+  "orchard.harvest")
+
+(def ^:private typed-in-path "src/orchard/harvest.clj")
+
 (defn- aspect
   "Width over height, the same however close the page is."
   [page namespace-id]
@@ -38,6 +44,58 @@
           (.press keyboard "d")
           (.up keyboard "Shift")
           (.up keyboard "Control"))))
+
+(defn- marked-lines-become! [page wanted?]
+  (p/let [_ (wait/until #(p/let [found (harness/marked-lines page typed-in-page)] (wanted? found)) 10000)]
+    (harness/marked-lines page typed-in-page)))
+
+(defn- legend-tells-of-boxes? [page]
+  (p/let [rows (dom/texts page ".legend-marks")]
+    (string/includes? (string/join rows) "Added lines")))
+
+(defn- type-a-line! [page]
+  (p/let [^js keyboard (.-keyboard page)
+          [x y] (harness/point-of page typed-in-page typed-in-path 0 2)
+          _ (.click (.-mouse page) x y)
+          _ (harness/state-becomes! page [:editing :path] #(= typed-in-path %))
+          _ (wait/until #(dom/focused? page "edit-input") 5000)
+          line-count (p/let [lines (harness/state-at page [:buffers typed-in-path :lines])] (count lines))
+          _ (.press keyboard "Home")
+          _ (.press keyboard "Enter")
+          _ (harness/state-becomes! page [:buffers typed-in-path :lines] #(< line-count (count %)))]
+    (harness/drawn! page)))
+
+(defn- take-back-the-line! [page]
+  (p/let [^js keyboard (.-keyboard page)
+          _ (.press keyboard "Control+z")
+          _ (harness/drawn! page)
+          _ (.press keyboard "Escape")]
+    (harness/state-becomes! page [:editing] nil?)))
+
+(defn- boxes-with-the-layer
+  "Starts and ends with the Changes layer on."
+  [page]
+  (p/let [_ (harness/lift-page! page typed-in-page "harvest")
+          _ (harness/dispatch! page [:toggle-legend])
+          with-layer (marked-lines-become! page pos?)
+          told (wait/until #(legend-tells-of-boxes? page) 5000)
+          _ (harness/dispatch! page [:set-color-layers [:folder]])
+          with-another (marked-lines-become! page zero?)
+          told-with-another (legend-tells-of-boxes? page)
+          _ (harness/dispatch! page [:toggle-legend])
+          _ (type-a-line! page)
+          while-typed-in (harness/marked-lines page typed-in-page)
+          _ (harness/dispatch! page [:set-color-layers [:changes]])
+          typed-with-layer (marked-lines-become! page #(= (inc with-layer) %))
+          _ (take-back-the-line! page)
+          again (marked-lines-become! page #(= with-layer %))]
+    (check! "with the Changes layer on, changed lines stand on boxes, and the legend tells of them"
+            (and (pos? with-layer) told) {:marked with-layer :told told})
+    (check! "with another layer they don't, and the legend is silent"
+            (and (zero? with-another) (not told-with-another)) {:marked with-another :told told-with-another})
+    (check! "nor while the page is typed in" (zero? while-typed-in) while-typed-in)
+    (check! "they come back with the layer, one more for a line typed in, until it is taken back"
+            (= [(inc with-layer) with-layer] [typed-with-layer again]) [with-layer typed-with-layer again])))
 
 (defn- holding [page]
   (let [^js keyboard (.-keyboard page)]
@@ -158,6 +216,7 @@
            page (harness/open! chromium {:data "orchard" :sky "simple" :changes "demo"})
            _ (harness/dispatch! page [:set-color-layers [:changes]])
            _ (harness/still! page)
+           _ (boxes-with-the-layer page)
            _ (harness/lift-page! page changed-page "util")
            _ (holding page)
            _ (harness/dispatch! page [:frame-all])

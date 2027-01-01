@@ -78,7 +78,12 @@
         "and go when the cloud file no longer names them")
     (is (= [{:title "Serve this folder" :shell "python3 -m http.server 8000" :path "src/notes/intro.clj" :line 1 :column 1}]
            (map #(dissoc % :type :protocol/version) (sent effects :view/run-page-command))))
-    (is (= ["http://localhost:8000"] (map :source (:windows state))))))
+    (is (= ["http://localhost:8000"] (map :source (:windows state))))
+    (let [hidden (:state (ui-state/handle state [:toggle-window-shown "window-1"]))
+          {shown :state again :effects} (ui-state/handle hidden [:run-page-command serve "notes.intro"])]
+      (is (= [true nil] (map (comp :hidden? first :windows) [hidden shown])) "its window shows again when it was hidden")
+      (is (= ["window-1"] (map :id (sent again :view/window-open))) "and loads the page again")
+      (is (some #{[:fly-to-window "window-1"]} again)))))
 
 (def ^:private featured
   [{:title "Calva: Load/Evaluate Current File and its Requires/Dependencies" :command "calva.loadFile" :places #{:clojure}}

@@ -9,6 +9,8 @@
 
 (def ^:private wavescope-bands (atom :fine))
 
+(def ^:private listen-on-tours? (atom false))
+
 (defn agents-message []
   {:type :host/agents
    :serving? (not= "off" (common/query-parameter "agents"))
@@ -16,6 +18,7 @@
    :agents @present-agents
    :reporting @reporting-level
    :wavescope-bands @wavescope-bands
+   :listen-on-tours? @listen-on-tours?
    :problem nil})
 
 (def acted-presence (atom {:agents [] :pins []}))
@@ -80,8 +83,15 @@
                                     :since (js/Date.now)})
         (common/later! deliver! 400 (agents-message)))))
 
+(defmethod common/answer! :view/connect-running [_bundle {:keys [agent tab]} deliver!]
+  (common/later! deliver! 200 {:type :host/hub-command :agent agent :tab tab :text "/reload-plugins" :at (js/Date.now)}))
+
 (defmethod common/answer! :view/agents-reporting [_bundle {:keys [level]} deliver!]
   (reset! reporting-level level)
+  (common/later! deliver! 200 (agents-message)))
+
+(defmethod common/answer! :view/listen-on-tours [_bundle {:keys [listen?]} deliver!]
+  (reset! listen-on-tours? listen?)
   (common/later! deliver! 200 (agents-message)))
 
 (defmethod common/answer! :view/agents-wavescope-bands [_bundle {:keys [bands]} deliver!]

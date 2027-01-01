@@ -345,12 +345,12 @@
 
 (def ^:private small-snapshot
   {:id :working-tree
-   :namespaces {"app.core" {:name "app.core" :kind :namespace :importance 1.0 :requires ["app.db"] :required-by []
+   :namespaces {"app.core" {:name "app.core" :kind :namespace :namespace "app.core" :importance 1.0 :requires ["app.db"] :required-by []
                             :files [{:path "src/app/core.clj" :line-count 80 :longest-line 70}]}
-                "app.db" {:name "app.db" :kind :namespace :importance 0.2 :requires [] :required-by ["app.core"]
+                "app.db" {:name "app.db" :kind :namespace :namespace "app.db" :importance 0.2 :requires [] :required-by ["app.core"]
                           :cycle-id 0
                           :files [{:path "src/app/db.clj" :line-count 30 :longest-line 50}]}
-                "app.ui.views" {:name "app.ui.views" :kind :namespace :importance 0.0 :requires [] :required-by []
+                "app.ui.views" {:name "app.ui.views" :kind :namespace :namespace "app.ui.views" :importance 0.0 :requires [] :required-by []
                                 :parse-error? true
                                 :files [{:path "src/app/ui/views.cljs" :line-count 12 :longest-line 40}]}
                 "build.clj" {:name "build.clj" :kind :script :importance 0.1 :requires [] :required-by []
@@ -394,8 +394,8 @@
                 (str look-name " reads a key that look-inputs leaves out"))))))))
 
 (deftest scene-view-model
-  (is (= {:prefix "app.ui." :leaf "views"} (scene/label-parts {:name "app.ui.views" :kind :namespace})))
-  (is (= {:prefix "" :leaf "user"} (scene/label-parts {:name "user" :kind :namespace})))
+  (is (= {:prefix "app.ui." :leaf "views"} (scene/label-parts {:name "app.ui.views" :kind :namespace :namespace "app.ui.views"})))
+  (is (= {:prefix "" :leaf "user"} (scene/label-parts {:name "user" :kind :namespace :namespace "user"})))
   (is (= {:prefix "scripts/" :leaf "deploy.clj"} (scene/label-parts {:name "scripts/deploy.clj" :kind :script})))
   (let [everything (set (keys (:namespaces small-snapshot)))
         page-bases (scene/page-bases small-snapshot :folders everything 0.5 nil)

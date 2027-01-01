@@ -17,12 +17,13 @@
             [codecloud.vscode.api.secret-store :as secret-store]
             [codecloud.vscode.api.terminals :as terminals]
             [codecloud.vscode.settings :as settings]
+            [codecloud.vscode.tours :as tours]
             ["crypto" :as crypto]
             ["fs" :as fs]
             ["os" :as os]
             ["path" :as path]))
 
-(declare connect-agent!)
+(declare connect-agent! connect-running!)
 
 (def ^:private token-key "codecloud.agentToken")
 
@@ -51,6 +52,7 @@
    :agents (mapv #(select-keys % [:name :since :status]) present)
    :reporting (settings/agents-reporting)
    :wavescope-bands (settings/agents-wavescope-bands)
+   :listen-on-tours? (settings/listen-on-tours?)
    :problem problem})
 
 (defn- clock-time [milliseconds]
@@ -148,6 +150,8 @@
    :carets (fn [] @carets)
    :reporting settings/agents-reporting
    :wavescope-bands settings/agents-wavescope-bands
+   :listen-on-tours? settings/listen-on-tours?
+   :show-tests? settings/show-tests?
    :on-agents #(agents-changed! host %)
    :on-presence #(reset! presence-summary %)
    :log! (:log! host)})
@@ -297,10 +301,16 @@
                                                     ;; again.
                                                     (some affects? ["codecloud.agents.reporting" "codecloud.agents.wavescopeBands"])
                                                     (do (some-> (:hub @agents) hub/tools-changed!)
-                                                        (show-status! host)))))]
+                                                        (show-status! host))
+
+                                                    (affects? "codecloud.agents.listenOnTours")
+                                                    (show-status! host))))]
       offer (conj (:disposable offer)))))
 
 ;; Connecting agents
+
+(defn- claude-code? [running]
+  (= "Claude Code" (:agent running)))
 
 (defn- copy! [text what-was-copied]
   (task/then (prompts/write-clipboard! text)
@@ -362,13 +372,22 @@
           :when (and (not internal) (or (= "IPv4" family) (= 4 family)))]
       (str "http://" address ":" (:port running) hub/endpoint))))
 
-(defn- serving-choices [{:keys [hub token]}]
-  (let [url (hub/url hub)]
+(defn- serving-choices [{:keys [agents] :as host} {:keys [prompt running]}]
+  (let [{:keys [hub token]} @agents
+        url (hub/url hub)
+        by-files (or prompt (str "I look at this codebase in CodeCloud. The file " (tours/guide-file host)
+                                 " says how you give me a tour of it there, and answer what I type on one."))]
     (concat
-     [{:label "$(plug) Claude Code" :description "Register the hub with Claude Code for this folder"
+     (when (claude-code? running)
+       [{:label "$(plug) Claude Code, running in a shell tab" :description "Connect it, and go on with your conversation"
+         :value [:connect-running]}])
+     [{:label "$(plug) Claude Code" :description "Register the hub with Claude Code for this folder, also for one that is running"
        :value [:register-claude-code]}
       {:label "$(terminal) Claude Code here" :description "Start Claude Code in a shell tab of the cloud"
        :value [:start-claude-code]}
+      {:label "$(copy) Any agent that is running" :description "Copy what to tell it, to give tours by their files"
+       :value [:copy by-files "Copied what to tell an agent. Paste it to one that works in this folder."]}
+      {:separator "By its settings"}
       {:label "$(copy) Claude Code" :description "Copy the claude mcp add command"
        :value [:copy (last (claude-code-lines url token))
                "Copied the command that connects Claude Code. Run it in the workspace folder."]}
@@ -439,13 +458,14 @@
     argument))
 
 (defn- run-claude!
-  "Resolves to {:exit :out :err}, :exit nil when it could not start."
-  [arguments]
+  "In `folder`. Resolves to {:exit :out :err}, :exit nil when it could not
+  start."
+  [folder arguments]
   (js/Promise.
    (fn [fulfill _reject]
      (let [command (settings/agents-claude-command)
            most-milliseconds 30000
-           options #js {:cwd (first (folders/workspace-folder-paths)) :timeout most-milliseconds :windowsHide true}
+           options #js {:cwd folder :timeout most-milliseconds :windowsHide true}
            finish (fn [^js error stdout stderr]
                     (fulfill {:exit (cond
                                       (nil? error) 0
@@ -459,18 +479,13 @@
 (defn- start-claude-code! [prompt]
   (api/execute-command "codecloud.startClaudeCode" prompt))
 
-(defn- offer-start! [prompt text]
-  (let [start-label "Start Claude Code Here"]
-    (task/then (prompts/info-message text start-label)
-               (fn [choice] (when (= start-label choice) (start-claude-code! prompt))))))
-
 (defn- register-claude-code!
-  "Replaces a stale registration. Offers the command to run by hand when
-  Claude Code can't be run."
-  [{:keys [agents]} prompt]
+  "For `folder` alone, since Claude Code keeps it so. Replaces a stale
+  registration. Offers the command to run by hand when Claude Code can't be
+  run. `then!` is called once Claude Code reaches the hub from there."
+  [{:keys [agents]} folder then!]
   (let [{:keys [hub token]} @agents
         url (hub/url hub)
-        folder (path/basename (or (first (folders/workspace-folder-paths)) ""))
         command (settings/agents-claude-command)
         failed! (fn [{:keys [exit err]}]
                   (let [terminal-label "Run It in a Terminal"
@@ -484,33 +499,48 @@
                                                         terminal-label copy-label)
                                (fn [choice]
                                  (cond
-                                   (= terminal-label choice) (terminals/run-in-terminal! "Claude Code" (first (folders/workspace-folder-paths))
+                                   (= terminal-label choice) (terminals/run-in-terminal! "Claude Code" folder
                                                                                          (claude-code-lines url token))
                                    (= copy-label choice) (copy! (last (claude-code-lines url token))
                                                                 "Copied the command that connects Claude Code. Run it in the workspace folder."))))))]
     (prompts/status-message-while!
      "$(sync~spin) Registering CodeCloud's hub with Claude Code"
-     (-> (run-claude! ["mcp" "get" server-name])
+     (-> (run-claude! folder ["mcp" "get" server-name])
              (task/then (fn [{:keys [exit out] :as found}]
                           (cond
                             (nil? exit) found
                             (and (zero? exit) (string/includes? out url) (string/includes? out token)) :registered
-                            :else (-> (run-claude! ["mcp" "remove" server-name "--scope" "local"])
+                            :else (-> (run-claude! folder ["mcp" "remove" server-name "--scope" "local"])
                                       (task/then (fn [_]
-                                                   (run-claude! ["mcp" "add" "--transport" "http" "--scope" "local" server-name url
+                                                   (run-claude! folder ["mcp" "add" "--transport" "http" "--scope" "local" server-name url
                                                                  "--header" (str "Authorization: Bearer " token)])))
                                       (task/then (fn [{:keys [exit] :as added}] (if (= 0 exit) :added added)))))))
              (task/then (fn [outcome]
-                          (case outcome
-                            :registered (offer-start! prompt (str "Claude Code already reaches CodeCloud's hub from " folder ". "
-                                                                  "Claude Code started there connects as it starts."))
-                            :added (offer-start! prompt (str "Claude Code reaches CodeCloud's hub from " folder " now. "
-                                                             "Claude Code started there connects as it starts."))
+                          (if (contains? #{:registered :added} outcome)
+                            (then!)
                             (failed! outcome))))))))
 
-(defn- act! [{:keys [channel] :as host} prompt [action & details]]
+(def ^:private take-up-command
+  "Has a running Claude Code read its MCP servers again."
+  "/reload-plugins")
+
+(defn- tell-registered! [prompt folder]
+  (let [copy-label (str "Copy " take-up-command)
+        start-label "Start Claude Code Here"]
+    (task/then (prompts/info-message (str "Claude Code reaches CodeCloud's hub from " (path/basename folder) " now. One that is running there connects "
+                                          "once you type " take-up-command " in it, and one you start there connects by itself.")
+                                     copy-label start-label)
+               (fn [choice]
+                 (condp = choice
+                   copy-label (copy! take-up-command (str "Copied " take-up-command ". Send it in Claude Code."))
+                   start-label (start-claude-code! prompt)
+                   nil)))))
+
+(defn- act! [{:keys [channel] :as host} {:keys [prompt] :as request} [action & details]]
   (case action
-    :register-claude-code (register-claude-code! host prompt)
+    :connect-running (connect-running! host request)
+    :register-claude-code (let [folder (or (first (folders/workspace-folder-paths)) "")]
+                            (register-claude-code! host folder #(tell-registered! prompt folder)))
     :start-claude-code (start-claude-code! prompt)
     :copy (let [[text what-was-copied] details]
             (copy! text what-was-copied))
@@ -528,12 +558,22 @@
 
 (defn connect-agent!
   "`prompt` is what Claude Code is asked first, when it is started from
-  here."
-  ([host] (connect-agent! host nil))
-  ([{:keys [agents] :as host} prompt]
+  here. `running` is an agent in a shell tab that isn't connected, as
+  `connect-running!` takes it."
+  ([host] (connect-agent! host {}))
+  ([{:keys [agents] :as host} request]
    (let [current @agents]
      (task/then (prompts/choose "Connect an agent to CodeCloud"
                                 (connect-placeholder current)
-                                (if (= :serving (:status current)) (serving-choices current) (stopped-choices current)))
+                                (if (= :serving (:status current)) (serving-choices host request) (stopped-choices current)))
                 (fn [choice]
-                  (when choice (act! host prompt choice)))))))
+                  (when choice (act! host request choice)))))))
+
+(defn connect-running!
+  "`running` is {:agent :folder}, the folder it runs in, and `hub-command!`
+  takes what the person is to send to it. Other agents than Claude Code take
+  up the hub only from their settings, so the menu tells what goes there."
+  [{:keys [agents] :as host} {:keys [running hub-command!] :as request}]
+  (if (and (claude-code? running) (= :serving (:status @agents)))
+    (register-claude-code! host (:folder running) #(hub-command! take-up-command))
+    (connect-agent! host (dissoc request :running))))

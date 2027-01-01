@@ -26,8 +26,7 @@
 (defn- root-prefix
   "The first name segment most pages share, such as malli."
   [snapshot]
-  (let [names (keep (fn [node] (when (= :namespace (:kind node)) (:name node)))
-                    (vals (:namespaces snapshot)))
+  (let [names (into [] (comp (remove page/named-by-path?) (map :name)) (vals (:namespaces snapshot)))
         first-segments (keep (fn [namespace-name]
                                (let [dot-index (string/index-of namespace-name ".")]
                                  (when (and dot-index (pos? dot-index)) (subs namespace-name 0 dot-index))))
@@ -44,26 +43,32 @@
   (let [node (get-in snapshot [:namespaces id])]
     (into #{} (concat (:requires node) (:required-by node)))))
 
+(defn- words-of [query]
+  (remove string/blank? (string/split (string/lower-case (or query "")) #"\s+")))
+
+(defn- holds-each? [words text]
+  (let [lowered (string/lower-case text)]
+    (every? #(string/includes? lowered %) words)))
+
 (defn search-matches
-  "Pages whose name holds every word of `query`."
+  "Pages whose name, with their namespace's, holds every word of `query`."
   [snapshot query]
-  (let [words (remove string/blank? (string/split (string/lower-case (or query "")) #"\s+"))]
+  (let [words (words-of query)]
     (if (empty? words)
       #{}
       (into #{}
-            (comp (filter (fn [[_id node]]
-                            (let [lowered (string/lower-case (:name node))]
-                              (every? #(string/includes? lowered %) words))))
+            (comp (filter (fn [[_id node]] (holds-each? words (str (:name node) " " (:namespace node)))))
                   (map key))
             (:namespaces snapshot)))))
 
 (defn search-results
-  "Most important first."
+  "Those found by their own name first, the most important of them leading."
   [snapshot query candidate-ids]
-  (sort-by (fn [id]
-             (let [{:keys [importance] namespace-name :name} (get-in snapshot [:namespaces id])]
-               [(- (or importance 0)) namespace-name]))
-           (filter candidate-ids (search-matches snapshot query))))
+  (let [words (words-of query)]
+    (sort-by (fn [id]
+               (let [{:keys [importance] page-name :name} (get-in snapshot [:namespaces id])]
+                 [(not (holds-each? words page-name)) (- (or importance 0)) page-name]))
+             (filter candidate-ids (search-matches snapshot query)))))
 
 (defn- emphasis-for
   "From pushed back to 1. A lift dims what is unrelated, hovering only hints."

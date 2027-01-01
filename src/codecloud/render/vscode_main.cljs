@@ -14,13 +14,19 @@
     (catch :default _error nil)))
 
 (defn- vscode-transport []
-  (let [^js api (js/acquireVsCodeApi)]
-    {:send! (fn [message] (.postMessage api (protocol/encode message)))
+  (let [^js api (js/acquireVsCodeApi)
+        send! (fn [message] (.postMessage api (protocol/encode message)))]
+    {:send! send!
      :subscribe! (fn [handler]
                    (.addEventListener js/window "message"
                                       (fn [^js event]
-                                        (when-let [message (protocol/decode (.-data event))]
-                                          (handler message)))))
+                                        ;; A page in a window of the cloud can send messages
+                                        ;; too. Only VS Code's frame shares the cloud's origin.
+                                        (when-let [message (when (= js/window.origin (.-origin event))
+                                                             (protocol/decode (.-data event)))]
+                                          (if (= :host/catch-up (:type message))
+                                            (send! (protocol/message :view/caught-up {}))
+                                            (handler message))))))
      :view-state (saved-view-state api)
      :save-view-state! (fn [view-state] (.setState api (pr-str view-state)))}))
 

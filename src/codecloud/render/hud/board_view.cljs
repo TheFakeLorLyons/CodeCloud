@@ -167,9 +167,16 @@
                             (leave-button dispatch)]
                            [:div.overview-tools
                             [:div.overview-many]
-                            [:label.agent-writes {:title "What it proposes from now on is made at once, and each change can be undone. Off, it waits until you accept it."}
-                             [:input {:type "checkbox" :on-change #(dispatch [:let-agent-write (.. ^js % -currentTarget -checked)])}]
-                             "Let the agent write"]]
+                            [:div.overview-switches
+                             [:label.overview-switch.always-listen
+                              {:title (str "On every tour from the next one on, its agent waits for what you pick and type. Each time it wakes, its model "
+                                           "gets your whole conversation with it again. Off, it listens once you ask it to.")}
+                              [:input {:type "checkbox" :on-change #(dispatch [:listen-on-tours (.. ^js % -currentTarget -checked)])}]
+                              "Agents always listen"]
+                             [:label.overview-switch.agent-writes
+                              {:title "What it proposes from now on is made at once, and each change can be undone. Off, it waits until you accept it."}
+                              [:input {:type "checkbox" :on-change #(dispatch [:let-agent-write (.. ^js % -currentTarget -checked)])}]
+                              "Let the agent write"]]]
                            [:div.overview-slides]]]])
                   shown (atom {})]
               (card-talk/watch-listener! root dispatch shown)
@@ -207,6 +214,7 @@
                                                              (map (partial small-slide dispatch) (iterate inc 1) cards looks)))
                      (dom/on-change! shown :many many #(show-many! root dispatch many))
                      (set! (.-checked (dom/find-in root ".agent-writes input")) (boolean (:agent-writes? tour)))
+                     (set! (.-checked (dom/find-in root ".always-listen input")) (boolean (get-in state [:agents :listen-on-tours?])))
                      (dom/on-change! shown :standings [cards looks (:answers tour) (:chosen tour) (:unread tour)] #(show-standings! root state))))
                  (dom/toggle-class! (dom/find-in root ".overview-slides") "has-many" (> (count cards) 9))
                  (dom/set-text! (dom/find-in root ".overview-title") title)

@@ -21,6 +21,10 @@
    "gemini-cli-mcp-client" "Gemini CLI"
    "mcp-inspector" "MCP Inspector"})
 
+(def ^:private unnamed
+  "An agent that doesn't introduce itself."
+  "An agent")
+
 (defn agent-name
   "`client-info` is from initialize, with string keys."
   [client-info]
@@ -28,7 +32,16 @@
     (or (get client-names (get client "name"))
         (not-empty (get client "title"))
         (not-empty (get client "name"))
-        "An agent")))
+        unnamed)))
+
+(defn agent-words
+  "How a sentence names an agent, whichever it is, as \"The agent (Codex)\".
+  Lists and badges have the name alone. `noun` is for the middle of one."
+  ([agent-name] (agent-words "The agent" agent-name))
+  ([noun agent-name]
+   (if (contains? #{nil unnamed} agent-name)
+     noun
+     (str noun " (" agent-name ")"))))
 
 (def reconnect-grace-milliseconds
   "How long an agent counts as reconnecting after its last stream closed."

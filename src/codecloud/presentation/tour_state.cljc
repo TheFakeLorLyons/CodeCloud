@@ -53,8 +53,9 @@
 (def ^:private of-one-sitting
   "What of a tour stays while its file changes: when something was last
   :said-at, the titles of cards with an :unread answer, whether the agent's
-  :shell? shows over the board, and whether :agent-writes?."
-  [:said-at :unread :shell? :agent-writes?])
+  :shell? shows over the board, whether :agent-writes?, and whether one
+  answers :by-file?."
+  [:said-at :unread :shell? :agent-writes? :by-file?])
 
 (defn- newly-answered
   "The titles of cards that got an answer while another was shown."
@@ -63,6 +64,19 @@
         :when (and (> (count texts) (count (get-in tour [:replies title])))
                    (not= title (:title (choices/card state))))]
     title))
+
+(defn- by-file?
+  "Whether an agent that isn't connected has just shown that it is there:
+  by its answer or its name in the tour's file, or by the new tour itself."
+  [{:keys [tour tours presence]} {:keys [path] sent :tour}]
+  (let [giver (tour/giver sent)
+        reply-count (fn [replies] (reduce + (map count replies)))
+        on-tour (presence-state/agent-on-tour (presence-state/connected-agents presence) path)]
+    (and (nil? on-tour)
+         (if (= path (:path tour))
+           (or (and giver (not= giver (:giver tour)))
+               (> (reply-count (map :replies (:cards sent))) (reply-count (vals (:replies tour)))))
+           (and giver (= path (get-in tours [:invitation :path])))))))
 
 (defn- slide-of
   "The number of the slide with the card called `title`, or nil."
@@ -152,8 +166,10 @@
                    :tour (merge (when same-card? (select-keys tour of-one-slide))
                                 (when again? (update (select-keys tour of-one-sitting) :unread (fnil into #{}) (newly-answered state replies)))
                                 (when returning-to (select-keys returning-to [:asides]))
+                                (when (by-file? state message) {:by-file? true})
                                 {:path path
                                  :title title
+                                 :giver (if sent (tour/giver sent) (when again? (:giver tour)))
                                  :cards (or cards [])
                                  :replies replies
                                  :problems problems
@@ -273,13 +289,15 @@
   [state]
   (let [at-code (put-aside state)
         path (:file (first (:change (choices/proposal at-code (choices/card at-code)))))
-        {made :state effects :effects} (if (proposal/open? at-code) (proposal/make-change at-code path) (unchanged at-code))]
+        open? (proposal/open? at-code)
+        {made :state effects :effects} (if open? (proposal/make-change at-code path) (unchanged at-code))
+        told (when open? (tour-agent/told-of-pick state [(:title (choices/card state))] :modify))]
     (if (proposal/open? made)
       {:state made :effects effects}
       (if-let [{changed-path :path position :position} (proposal/changed-place made)]
         (let [begun (:state (edit-session/begin-on-slide made {:piece (kept-parts/piece-showing made changed-path)
                                                                :path changed-path :position position}))]
-          (apply changed begun (conj effects [:focus-editor])))
+          (apply changed begun (concat effects [told [:focus-editor]])))
         (unchanged (with-notice made "It isn't clear any more where this change went."))))))
 
 (defn- pick
@@ -290,7 +308,7 @@
         {gone :state effects :effects} (if target
                                          (go-to-slide state (slide-of (:cards tour) target))
                                          (unchanged state))]
-    (apply changed gone (send-effect :view/pick {:titles titles :picked picked}) effects)))
+    (apply changed gone (send-effect :view/pick {:titles titles :picked picked}) (tour-agent/told-of-pick state titles picked) effects)))
 
 (defn- choose-cards
   "Chooses them all, or none of them when all are chosen."
@@ -321,7 +339,7 @@
       (unchanged state)
       (changed (update state :tour #(assoc (tour/with-said % title said reply-count) :said-at now))
                (send-effect :view/say {:title title :text said :after reply-count})
-               (tour-agent/told-on-card state title said now)))))
+               (tour-agent/told-on-cards state [title] (str "typed: " said))))))
 
 ;; Finding and making
 
@@ -380,7 +398,10 @@
    :modify modify
    :say-on-card say-on-card
    :let-agent-write (quietly (fn [state writes?] (assoc-in state [:tour :agent-writes?] writes?)))
-   :undo-picks (fn [state titles] (changed state (send-effect :view/undo-picks {:titles titles})))
+   :undo-picks (fn [state titles]
+                 (changed state
+                          (send-effect :view/undo-picks {:titles titles})
+                          (tour-agent/told-on-cards state titles "took back what I had picked.")))
    :try-option (quietly (fn [state option] (assoc-in (put-aside (shown/stop-editing state)) [:tour :trying] option)))
    :step-back step-back
    :open-seam (quietly kept-parts/open-seam)

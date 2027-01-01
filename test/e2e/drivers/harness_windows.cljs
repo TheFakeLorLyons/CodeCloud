@@ -162,9 +162,33 @@
           after (harness/state-becomes! page [:windows] #(< (count %) (count before)))]
     (check! "closing a window takes it away" (= (dec (count before)) (count after)))))
 
+(def ^:private open-before-the-pages
+  "Once the cloud has heard from its host, and before its first pages."
+  "(() => {
+     const timer = setInterval(() => {
+       if (!window.codecloudStateAt || window.codecloudStateAt('[:cloud-name]') === 'nil') return;
+       clearInterval(timer);
+       window.openedBefore = window.codecloudStateAt('[:snapshot :id]') === 'nil';
+       window.codecloudDispatch('[:open-window {:kind :html :source \"page.html\"}]');
+     }, 5);
+   })()")
+
+(defn- opened-early
+  "The flight once went to where the window stood beside an empty cloud."
+  [chromium]
+  (p/let [page (harness/open! chromium {:data "orchard" :sky "night"} {:script open-before-the-pages})
+          _ (harness/still! page)
+          before? (dom/evaluate page "() => window.openedBefore")
+          {:keys [x y width height] :as shown} (dom/box page ".cloud-window")
+          middle (when shown [(+ x (/ width 2)) (+ y (/ height 2))])]
+    (check! "a window opened before the pages come is flown to once they have"
+            (and before? middle (harness/near-center? middle)) {:before? before? :middle middle})
+    (harness/close! page)))
+
 (check/run!
  (fn []
    (p/let [chromium (browser/launch!)
+           _ (opened-early chromium)
            page (harness/open! chromium {:data "orchard" :sky "night"})
            _ (harness/still! page)]
      (p/do (menu page)
